@@ -1,6 +1,7 @@
 # nanort: bare-metal runtime for the iPod nano 7G, booted via the xboot handoff.
 #   make            -> build/nanort/nanort-demo.bin (test pattern + touch)
 #   make run        -> boot it in NanoEmu
+#   make tinyllm MODEL=15M|42M|260K -> Tiny LLM in full-memory mode (see README)
 CROSS   ?= arm-none-eabi-
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
@@ -34,7 +35,40 @@ run: $(OUT)/nanort-demo.bin
 	$(QEMU) -M nano7,entry=0x09e00000,cpsr=0xd3 \
 	  -device loader,file=$<,addr=0x09e00000,force-raw=on $(EMU_ARGS)
 
+# ---- Tiny LLM (nano7kit, MIT) in full-memory mode ----
+# Sources are fetched at build time from github.com/Shimku/nano7kit at a
+# pinned commit; the model is made from karpathy/tinyllamas by its mkmodel.py.
+TLLM_REPO   ?= https://raw.githubusercontent.com/Shimku/nano7kit
+TLLM_COMMIT ?= 5b8af5c9a547d636a3fbd585645f08d8017784d6
+TLLM_DIR    := $(OUT)/tinyllm
+MODEL       ?= 15M
+TLLM_SRCS   := $(TLLM_DIR)/src/tinyllm.c $(TLLM_DIR)/src/tllm.c
+HB          := hb/hb_compat.c
+
+$(TLLM_DIR)/src/%:
+	@mkdir -p $(dir $@)
+	curl -fsSL $(TLLM_REPO)/$(TLLM_COMMIT)/nanoapps/apps/tinyllm/$* -o $@
+
+$(TLLM_DIR)/nanort-tinyllm.elf: $(CORE) $(HB) $(TLLM_SRCS) $(TLLM_DIR)/src/tllm.h $(TLLM_DIR)/src/mkmodel.py nanort.ld
+	$(CC) $(CFLAGS) -Ihb -I$(TLLM_DIR)/src -DHB_FS_MAP -Wno-unused-parameter $(LDFLAGS) \
+	  -o $@ $(CORE) $(HB) $(TLLM_SRCS) $(LIBGCC)
+
+$(TLLM_DIR)/nanort-tinyllm.raw: $(TLLM_DIR)/nanort-tinyllm.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(TLLM_DIR)/model-$(MODEL).bin: $(TLLM_DIR)/src/mkmodel.py
+	sh tinyllm-model.sh $(MODEL) $(TLLM_DIR) $@
+
+$(TLLM_DIR)/nanort-tinyllm-$(MODEL).bin: $(TLLM_DIR)/nanort-tinyllm.raw $(TLLM_DIR)/model-$(MODEL).bin pack.py
+	python3 pack.py $< $@ --base 0x08200000 --file /Apps/Data/TinyLLM/model.bin=$(TLLM_DIR)/model-$(MODEL).bin
+
+tinyllm: $(TLLM_DIR)/nanort-tinyllm-$(MODEL).bin
+
+run-tinyllm: tinyllm
+	$(QEMU) -M nano7,entry=0x08200000,cpsr=0xd3 \
+	  -device loader,file=$(TLLM_DIR)/nanort-tinyllm-$(MODEL).bin,addr=0x08200000,force-raw=on $(EMU_ARGS)
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean
+.PHONY: all run clean tinyllm run-tinyllm

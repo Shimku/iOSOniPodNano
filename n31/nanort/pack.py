@@ -13,7 +13,11 @@ Files are not copied: they stay inside the loaded bundle and the file table
 points at them, so nothing is held twice. The heap starts after the image
 and skips the bundle.
 
-Usage: pack.py nanort.bin OUT.bin [--file /path/on/device=host_file ...]
+The bundle normally loads at 0x09e00000 like xnu_ios.bin. Bundles with big
+files can be built for a lower address with --base (NanoEmu's loader takes
+any address; the stub is position independent).
+
+Usage: pack.py nanort.bin OUT.bin [--base ADDR] [--file /path/on/device=host_file ...]
 """
 import argparse
 import os
@@ -43,6 +47,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--file", action="append", default=[], help="/device/path=host_file")
     ap.add_argument("--cmdline", default="")
+    ap.add_argument("--base", type=lambda v: int(v, 0), default=BUNDLE_BASE)
     args = ap.parse_args()
 
     stub_tmp = args.out + ".stub.bin"
@@ -73,16 +78,19 @@ def main():
     img_off = put(image)
     ba_off = put(boot_args)
     # file table is written after we know where the files go
-    dir_size = 16 + 64 * len(files)
+    base = args.base
+    if base & 0xFFF or base < IMAGE_PA + align(len(image), 4096) + 0x100000:
+        raise SystemExit("--base must be 4 KiB aligned and leave 1 MiB after the image for .bss")
+    dir_size = 32 + 64 * len(files)
     dir_off = put(b"\x00" * dir_size)
     entries = []
     for dev, data in files:
         off = put(data, 4096)
-        entries.append((dev, BUNDLE_BASE + off, len(data)))
-    bundle_end = BUNDLE_BASE + len(out)
+        entries.append((dev, base + off, len(data)))
+    bundle_end = base + len(out)
     if bundle_end > LIMIT_PA:
         raise SystemExit(f"bundle too big: ends at 0x{bundle_end:08x}")
-    d = struct.pack("<4I", NRFS_MAGIC, len(entries), bundle_end, BOOTARGS_PA)
+    d = struct.pack("<8I", NRFS_MAGIC, len(entries), base, bundle_end, BOOTARGS_PA, 0, 0, 0)
     for dev, addr, size in entries:
         d += struct.pack("<56s2I", dev.encode(), addr, size)
     out[dir_off:dir_off + len(d)] = d
@@ -95,7 +103,7 @@ def main():
         hdr += struct.pack("<4I", *r)
     out[pack_bundle.STUB_AREA:pack_bundle.STUB_AREA + len(hdr)] = hdr
     open(args.out, "wb").write(out)
-    print(f"{args.out}: {len(out)} bytes, image {len(image)} bytes, {len(entries)} file(s), "
+    print(f"{args.out}: load at 0x{base:08x}, {len(out)} bytes, image {len(image)} bytes, {len(entries)} file(s), "
           f"bundle ends 0x{bundle_end:08x}")
     for dev, addr, size in entries:
         print(f"  {dev}: 0x{addr:08x} ({size} bytes)")

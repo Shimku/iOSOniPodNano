@@ -54,7 +54,7 @@ int strncmp(const char *a, const char *b, size_t n)
 #define NRFS_ADDR 0x0bd00000u
 #define NRFS_MAGIC 0x5346524eu /* "NRFS" */
 typedef struct { char path[56]; uint32_t addr, size; } nrfs_entry;
-typedef struct { uint32_t magic, count, bundle_end, bootargs; nrfs_entry e[]; } nrfs_dir;
+typedef struct { uint32_t magic, count, bundle_start, bundle_end, bootargs, pad[3]; nrfs_entry e[]; } nrfs_dir;
 
 const void *nr_file(const char *path, uint32_t *size)
 {
@@ -90,9 +90,11 @@ static void add_arena(uintptr_t lo, uintptr_t hi, blk **tail)
 static void heap_init(void)
 {
     const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
-    uintptr_t bend = (d->magic == NRFS_MAGIC && d->bundle_end) ? d->bundle_end : NR_BUNDLE_BASE;
+    int ok = d->magic == NRFS_MAGIC && d->bundle_end;
+    uintptr_t bstart = ok ? d->bundle_start : NR_BUNDLE_BASE;
+    uintptr_t bend = ok ? d->bundle_end : NR_BUNDLE_BASE;
     blk *tail = 0;
-    add_arena((uintptr_t)__heap_start, NR_BUNDLE_BASE, &tail);
+    add_arena((uintptr_t)__heap_start, bstart, &tail);
     add_arena((bend + 4095) & ~4095u, NR_RESERVED, &tail);
 }
 
