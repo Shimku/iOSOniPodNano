@@ -7,6 +7,7 @@ Automatically clones NanoApps as a dependency for building the untethered iOS.na
 Commands:
   ./start                     Interactive menu
   ./start emu [ver]           Quick emulator flow (default: 6; uses vendored NanoEmu)
+  ./start emu [ver] --release Run the published release image in NanoEmu (macOS or Linux, no kernel build)
   ./start install [ver]       Build rootfs + safe wave-deploy to /iOS/ + install & launch iOS.nanoapp
   ./start deploy [ver]        Build rootfs + safe wave-deploy to <iPod>/iOS/iOS <ver>.img [--size 6G]
   ./start boot [ver]          Boot <iPod>/iOS/iOS <ver>.img via untethered iOS.nanoapp (or --dfu)
@@ -311,8 +312,40 @@ def ensure_kernel_and_tools(need_uboot: bool = False):
         _run([_venv_python(), str(N31 / "uboot/build_uboot.py")], env=env)
 
 
+LINUX_EMU_TOOLS = [("cc", "build-essential"), ("make", "build-essential"), ("ninja", "ninja-build"),
+                   ("pkg-config", "pkg-config"), ("python3", "python3"), ("git", "git")]
+LINUX_EMU_PKGS = "build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev zlib1g-dev libsdl2-dev python3-venv git"
+
+
+def check_linux_emu_deps() -> bool:
+    """Linux: NanoEmu only needs a C toolchain, ninja and glib/pixman/zlib (SDL2 for a window)."""
+    ok = True
+    for binary, pkg in LINUX_EMU_TOOLS:
+        if _have(binary):
+            print(f"  {binary:<22} ok")
+        else:
+            print(f"  {binary:<22} MISSING (apt: {pkg})")
+            ok = False
+    if _have("pkg-config"):
+        for lib in ("glib-2.0", "pixman-1", "zlib", "sdl2"):
+            found = subprocess.run(["pkg-config", "--exists", lib]).returncode == 0
+            print(f"  {lib:<22} {'ok' if found else 'MISSING'}")
+            if not found and lib != "sdl2":
+                ok = False
+    if not ok:
+        print(f"\n  On Debian or Ubuntu: sudo apt install {LINUX_EMU_PKGS}")
+    return ok
+
+
 def ensure_nanoemu():
-    cmd_deps(check_only=False, need_emu=True)
+    if platform.system() == "Linux":
+        if QEMU_BIN.is_file():
+            return
+        print("\n=== Checking Linux emulator prerequisites ===")
+        if not check_linux_emu_deps():
+            sys.exit("ERROR: install the missing packages above, then run ./start build-emu again.")
+    else:
+        cmd_deps(check_only=False, need_emu=True)
     if QEMU_BIN.is_file():
         return
     print("\n=== Building Vendored NanoEmu Emulator (first time takes ~2-4 min) ===")
@@ -415,6 +448,102 @@ def pack_emu_bundle(ver: str, screenshot_mode: bool = False) -> Path:
     return bundle
 
 
+def _emu_display_args() -> list[str]:
+    if platform.system() == "Darwin":
+        return ["-display", "cocoa,show-cursor=on"]
+    return ["-display", "sdl,show-cursor=on"]
+
+
+RELEASE_URL = "https://github.com/nfzerox/iOSOniPodNano/releases/latest/download"
+
+
+def _download(url: str, dst: Path):
+    import urllib.request
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    print(f"  Downloading {url}")
+    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if total:
+                print(f"\r  {done >> 20} / {total >> 20} MiB", end="", flush=True)
+    print()
+    tmp.rename(dst)
+
+
+def _extract_sparse(zf, member: str, dst: Path):
+    """Extract one zip member, skipping all-zero 1 MiB blocks (the 4 GiB images are mostly empty)."""
+    zero = bytes(1 << 20)
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    with zf.open(member) as src, open(tmp, "wb") as out:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                break
+            if chunk == zero[:len(chunk)]:
+                out.seek(len(chunk), os.SEEK_CUR)
+            else:
+                out.write(chunk)
+        out.truncate()
+    tmp.rename(dst)
+
+
+def ensure_release_image(ver: str) -> tuple[Path, Path]:
+    """Download and unpack the published iOS_<ver>.zip into build/release/ (once)."""
+    import zipfile
+    v = ipod_vol.normalize_os_ver(ver)
+    rel = BUILD / "release"
+    rel.mkdir(parents=True, exist_ok=True)
+    img = rel / ipod_vol.ipod_img_name(v)
+    kernel = rel / "xnu_ios.bin"
+    if img.is_file() and kernel.is_file():
+        return img, kernel
+    zip_name = f"iOS_{v.replace('.', '_')}.zip"
+    zpath = rel / zip_name
+    if not zpath.is_file():
+        _download(f"{RELEASE_URL}/{zip_name}", zpath)
+    print(f"  Unpacking {zip_name}")
+    with zipfile.ZipFile(zpath) as zf:
+        names = zf.namelist()
+        img_member = next((n for n in names if n.endswith(f"/{img.name}")), None)
+        if img_member is None:
+            sys.exit(f"ERROR: {zip_name} has no {img.name}")
+        _extract_sparse(zf, img_member, img)
+        kmember = next((n for n in names if n.endswith("/xnu_ios.bin")), None)
+        if kmember:
+            kernel.write_bytes(zf.read(kmember))
+    if not kernel.is_file():
+        _download(f"{RELEASE_URL}/xnu_ios.bin", kernel)
+    return img, kernel
+
+
+def cmd_emu_release(ver: str, screenshot_mode: bool = False):
+    """Run a published release in NanoEmu. Needs no kernel or rootfs build, so it works on Linux."""
+    v = ipod_vol.normalize_os_ver(ver)
+    _, label, _, tier, _ = OS_MAP[v]
+    print(f"\n=== Emulator Flow (release image): {label} ({tier}) ===")
+    ensure_nanoemu()
+    img, kernel = ensure_release_image(v)
+    bundle = BUILD / "release" / f"xnu_ios_{v.replace('.', '_')}_emu.bin"
+    _run([sys.executable, str(N31 / "xboot/set_bootargs.py"), str(kernel),
+          "--bootargs", emu_bootargs(v, screenshot_mode=screenshot_mode), "--out", str(bundle)])
+    print(f"\nLaunching {label} in vendored NanoEmu...")
+    print("  Controls: click/drag = touch screen, 'h' = Home button, 'p' = Power/Sleep")
+    print(f"  Image:    {img} (read-write)")
+    print(f"  Bundle:   {bundle}\n")
+    env = os.environ.copy()
+    env["NANO7_BLK_IMAGE"] = str(img)
+    env["NANO7_BLK_RW"] = "1"
+    _run([str(QEMU_BIN), "-M", "nano7,entry=0x09e00000,cpsr=0xd3",
+          "-device", f"loader,file={bundle},addr=0x09e00000,force-raw=on",
+          *_emu_display_args()], env=env, check=False)
+
+
 def cmd_emu(ver: str, rebuild_rootfs: bool = False, screenshot_mode: bool = False):
     v = ipod_vol.normalize_os_ver(ver)
     _, label, _, tier, _ = OS_MAP[v]
@@ -436,7 +565,7 @@ def cmd_emu(ver: str, rebuild_rootfs: bool = False, screenshot_mode: bool = Fals
             str(QEMU_BIN),
             "-M", "nano7,entry=0x09e00000,cpsr=0xd3",
             "-device", f"loader,file={bundle},addr=0x09e00000,force-raw=on",
-            "-display", "cocoa,show-cursor=on",
+            *_emu_display_args(),
         ],
         env=env,
         check=False,
@@ -696,6 +825,8 @@ def main():
     p_emu.add_argument("--rebuild-rootfs", action="store_true")
     p_emu.add_argument("--screenshot-mode", action="store_true",
                        help="Pin status bar clock to 9:41 and battery to 100%% (not charging)")
+    p_emu.add_argument("--release", action="store_true",
+                       help="Run the published release image instead of building one (works on Linux)")
 
     p_inst = sub.add_parser("install", help="Build rootfs, wave-deploy to /iOS/, install iOS.nanoapp & boot")
     p_inst.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
@@ -761,7 +892,10 @@ def main():
     elif args.cmd == "rootfs":
         ensure_rootfs(args.ver, force=args.force)
     elif args.cmd == "emu":
-        cmd_emu(args.ver, rebuild_rootfs=args.rebuild_rootfs, screenshot_mode=args.screenshot_mode)
+        if args.release or (platform.system() == "Linux" and not args.rebuild_rootfs):
+            cmd_emu_release(args.ver, screenshot_mode=args.screenshot_mode)
+        else:
+            cmd_emu(args.ver, rebuild_rootfs=args.rebuild_rootfs, screenshot_mode=args.screenshot_mode)
     elif args.cmd == "deploy":
         cmd_deploy(args.ver, rebuild_rootfs=args.rebuild_rootfs, size=args.size, disk=args.disk, ask_size=(args.size is None))
     elif args.cmd == "boot":

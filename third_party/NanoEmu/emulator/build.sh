@@ -38,6 +38,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
     # macOS: use Homebrew pkg-config/glib/pixman instead of the .deb sysroot
     BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
     export PATH="$BREW_PREFIX/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists glib-2.0 pixman-1 zlib; then
+    # Linux with the distro's dev packages installed (e.g. Debian/Ubuntu:
+    # libglib2.0-dev libpixman-1-dev zlib1g-dev libsdl2-dev): use them directly
+    echo "[build] using system pkg-config (glib, pixman, zlib found)"
+    USE_SYSTEM_PKGCONFIG=1
 elif [ ! -x "$SYSROOT/root/usr/bin/pkg-config" ]; then
     echo "[build] fetching build-dep .debs into local sysroot"
     mkdir -p "$SYSROOT/debs" "$SYSROOT/root"
@@ -126,7 +131,7 @@ grep -q "SDL_RenderSetIntegerScale" "$QEMU_DIR/ui/sdl2-2d.c" || \
 &|' "$QEMU_DIR/ui/sdl2-2d.c"
 
 # --- configure & build ------------------------------------------------------
-if [ "$(uname -s)" = "Darwin" ]; then
+if [ "$(uname -s)" = "Darwin" ] || [ -n "${USE_SYSTEM_PKGCONFIG:-}" ]; then
     export PKG_CONFIG="pkg-config"
 else
     export PATH="$HERE/tools:$PATH"   # pkg-config wrapper
@@ -138,6 +143,8 @@ if [ "$(uname -s)" = "Darwin" ]; then
     [ -x /opt/homebrew/bin/python3.12 ] && PYFLAG="--python=/opt/homebrew/bin/python3.12"
     SDLFLAG="--enable-sdl"
     AUDIODRV="coreaudio"        # host sound (nano7 audiodev=, Session 66)
+elif [ -n "${USE_SYSTEM_PKGCONFIG:-}" ] && pkg-config --exists sdl2; then
+    SDLFLAG="--enable-sdl"      # Linux desktop window (./start emu uses -display sdl)
 fi
 CONF=(--target-list=arm-softmmu
       --disable-user --disable-docs --disable-guest-agent
