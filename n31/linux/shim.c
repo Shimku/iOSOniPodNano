@@ -12,7 +12,13 @@
  */
 #include <stdint.h>
 
+#ifndef SHIM_HOST
 #define REG32(a)   (*(volatile uint32_t *)(uintptr_t)(a))
+#else   /* tests/host_linux.c: registers are simulated, a refusal returns */
+volatile uint32_t *shim_host_reg(uint32_t a);
+void shim_host_fail(uint32_t rgb, const char *why) __attribute__((noreturn));
+#define REG32(a)   (*shim_host_reg(a))
+#endif
 #define UART3      0x3dd00000u
 #define TIMER      0x3c700000u
 #define WDT        0x3c800000u
@@ -85,6 +91,9 @@ static void show(uint32_t rgb)
 
 static void fail(uint32_t rgb, const char *why)
 {
+#ifdef SHIM_HOST
+    shim_host_fail(rgb, why);
+#endif
     puts_("[linux-shim] not started: ");
     puts_(why);
     puts_("\n[linux-shim] the iPod restarts in 10 seconds\n");
@@ -106,6 +115,9 @@ static uint32_t crc32_update(uint32_t c, const uint8_t *p, uint32_t n)
 
 void shim_check(void)
 {
+#ifdef SHIM_TEST_DIRTY
+    uint32_t t1;
+#endif
     const volatile uint32_t *t = (const volatile uint32_t *)NRFS_PA;
     puts_("[linux-shim] checking the bundle\n");
     /* header: magic, count, bundle_start, bundle_end, bootargs, crc, dir_off, dir_size */
@@ -136,4 +148,25 @@ void shim_check(void)
         fail(0xffff00u, "CRC-32 does not match (damaged, or loaded at another address)");
     }
     puts_("[linux-shim] bundle OK, starting Linux\n");
+#ifdef SHIM_TEST_DIRTY
+    /* Test build only (make dirty): leave the hardware the way the iPod
+     * software might: timer channels running with interrupts on and
+     * pending, interrupt lines enabled, the priority mask closed, the edge
+     * glue changed, and the DSI bridge left on in the middle of a frame. */
+    static const uint16_t ch[] = { 0x00, 0x40, 0x60, 0xa0, 0xc0 };
+    for (unsigned i = 0; i < sizeof ch / sizeof ch[0]; i++) {
+        REG32(TIMER + ch[i] + 0x08) = 3000u;
+        REG32(TIMER + ch[i] + 0x00) = 0x7000u | (1u << 6);
+        REG32(TIMER + ch[i] + 0x04) = 3u;
+    }
+    REG32(0x38e00010u) = 0xffffffffu;   /* VIC0 enable all */
+    REG32(0x38e01010u) = 0xffffffffu;   /* VIC1 enable all */
+    REG32(0x38e00024u) = 0u;            /* priority mask closed */
+    REG32(0x38e01024u) = 0u;
+    REG32(0x38e02008u) = 0u;
+    REG32(DSI_BRIDGE + 0x80) = 1;
+    t1 = now_us();
+    while (now_us() - t1 < 50000u) { }  /* let interrupts become pending */
+    puts_("[linux-shim] test build: hardware left dirty\n");
+#endif
 }

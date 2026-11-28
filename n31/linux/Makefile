@@ -109,6 +109,18 @@ $(OUT)/shim.bin: shim.S shim.c shim.ld pack_linux.py
 $(OUT)/linux-nano7.bin: $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb pack_linux.py
 	python3 pack_linux.py $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb $@
 
+# Test only: a shim that leaves timers, interrupts and the DSI bridge dirty
+# before Linux starts (see SHIM_TEST_DIRTY in shim.c). Never for the iPod.
+dirty: $(OUT)/linux-nano7.bin
+	$(CROSS)gcc -mcpu=cortex-a5 -marm -mfloat-abi=soft -Os -ffreestanding -nostdlib -Wall \
+	  -DDTB_PA=0x09f00000 -DZIMAGE_PA=0x09001000 -DSHIM_STACK=0x0bdfc000 -DSHIM_TEST_DIRTY \
+	  -T shim.ld -o $(OUT)/shim-dirty.elf shim.S shim.c $$($(CROSS)gcc -mcpu=cortex-a5 -mfloat-abi=soft -print-libgcc-file-name)
+	$(CROSS)objcopy -O binary $(OUT)/shim-dirty.elf $(OUT)/shim-dirty.bin
+	python3 pack_linux.py $(OUT)/shim-dirty.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb $(OUT)/linux-nano7-dirty-TEST.bin
+
+test: $(OUT)/linux-nano7.bin
+	sh tests/run.sh $<
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -117,5 +129,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean FORCE_KCHECK
+.PHONY: all run clean dirty test FORCE_KCHECK
 FORCE_KCHECK:
