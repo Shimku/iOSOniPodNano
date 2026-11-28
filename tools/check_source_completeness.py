@@ -182,11 +182,17 @@ def strip_comments(text: str) -> str:
     return "".join(chars)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    skip_manifest = "--skip-manifest" in args
     hard_errors: list[str] = []
     warnings: list[str] = []
 
-    manifest_count, manifest_errors = manifest_check()
+    if skip_manifest:
+        # For checkouts without the published SOURCE-MANIFEST.sha256 (e.g. CI on main).
+        manifest_count, manifest_errors = 0, []
+    else:
+        manifest_count, manifest_errors = manifest_check()
     hard_errors.extend(manifest_errors)
 
     arch_sources: dict[str, list[Path]] = {}
@@ -269,7 +275,10 @@ def main() -> int:
             if line.lstrip().startswith('#include "') or include_name.startswith(LOCAL_ANGLE_PREFIXES):
                 unresolved.add((relative(source), line_number, include_name))
 
-    print(f"Manifest: {manifest_count} entries; {'OK' if not manifest_errors else 'ERROR'}")
+    if skip_manifest:
+        print("Manifest: skipped (--skip-manifest)")
+    else:
+        print(f"Manifest: {manifest_count} entries; {'OK' if not manifest_errors else 'ERROR'}")
     for arch in ARCHES:
         print(
             f"files.{arch}: {len(arch_sources[arch]) + len(arch_missing[arch])} source rows; "
