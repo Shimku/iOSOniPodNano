@@ -78,6 +78,10 @@ extern int close(int fd);
 #define GL_INFO_LOG_LENGTH           0x8B84
 #define GL_CURRENT_PROGRAM           0x8B8D
 #define GL_MAX_VERTEX_ATTRIBS        0x8869
+#define GL_ACTIVE_UNIFORMS           0x8B86
+#define GL_ACTIVE_UNIFORM_MAX_LENGTH 0x8B87
+#define GL_ACTIVE_ATTRIBUTES         0x8B89
+#define GL_ACTIVE_ATTRIBUTE_MAX_LENGTH 0x8B8A
 #define GL_MAX_TEXTURE_IMAGE_UNITS   0x8872
 #define GL_MAX_COMBINED_TEX_UNITS    0x8B4D
 #define GL_MAX_VERTEX_TEX_UNITS      0x8B4C
@@ -166,6 +170,13 @@ enum {
     SLOT_GET_UNIFORM_LOC       = 625,
     SLOT_BIND_ATTRIB_LOC       = 630,
     SLOT_GET_ATTRIB_LOC        = 632,
+    /* Not verified against a DSC: placed by the GLIFunctionDispatch order
+     * (..., get_uniform_location 625, get_active_uniform, get_uniformfv,
+     * get_uniformiv, get_shader_source, bind_attrib_location 630,
+     * get_active_attrib, get_attrib_location 632), which every verified slot
+     * from 591 to 632 above follows. */
+    SLOT_GET_ACTIVE_UNIFORM    = 626,
+    SLOT_GET_ACTIVE_ATTRIB     = 631,
     SLOT_BIND_BUFFER           = 642,
     SLOT_DELETE_BUFFERS        = 643,
     SLOT_BUFFER_DATA           = 646,
@@ -243,6 +254,11 @@ enum {
     ULOC_WEIGHT0       = 17,
     ULOC_WEIGHT1       = 18,
     ULOC_UNKNOWN       = 19,
+    /* app shaders (non-QuartzCore names) */
+    ULOC_VMAT_PART0    = 20, /* first matrix in "gl_Position = A * B * C * attr" */
+    ULOC_VMAT_PART1    = 21,
+    ULOC_VMAT_PART2    = 22,
+    ULOC_UCOLOR        = 23, /* vec4 uniform multiplied into gl_FragColor */
 };
 
 /* Blur kernel layouts used by iOS 7/8/9/10 QuartzCore & CoreImage */
@@ -282,6 +298,27 @@ enum {
 #define MAX_PROGRAMS 64
 #define MAX_ATTRIBS  8
 
+/* Declarations parsed from app shaders, so names other than QuartzCore's
+ * ("a_position", "u_MVPMatrix", "u_texture", ...) can be mapped to the
+ * fixed-function pipeline and listed by glGetActiveAttrib/Uniform. */
+#define MAX_DECLS     16
+#define DECL_NAME_LEN 32
+typedef struct {
+    char     name[DECL_NAME_LEN];
+    uint32_t type;
+    uint8_t  is_attr;
+} N31Decl;
+typedef struct {
+    N31Decl  d[MAX_DECLS];
+    uint8_t  n;
+    uint8_t  npos;                         /* matrices in the gl_Position product */
+    char     pos_mat[3][DECL_NAME_LEN];
+    char     ucolor[DECL_NAME_LEN];        /* vec4 uniform in the gl_FragColor expression */
+    char     sampler[2][DECL_NAME_LEN];    /* sampler2D uniforms in declaration order */
+    uint8_t  nsamp;
+    uint8_t  frag_vec4_varying;            /* fragment shader reads a vec3/vec4 varying */
+} N31Decls;
+
 typedef struct {
     int used;
     uint32_t type; /* GL_VERTEX_SHADER or GL_FRAGMENT_SHADER */
@@ -291,6 +328,7 @@ typedef struct {
     uint8_t s1_mod;
     uint8_t has_t0;
     uint8_t has_t1;
+    N31Decls decls;
 } N31Shader;
 
 typedef struct {
@@ -320,6 +358,11 @@ typedef struct {
     uint8_t has_vmat;
     uint8_t has_tm0;
     uint8_t has_tm1;
+    /* app shaders */
+    N31Decls decls;
+    float vm_part[3][16];
+    float ucolor[4];
+    uint8_t has_ucolor;
 } N31Program;
 
 typedef struct {
@@ -705,6 +748,8 @@ static void init_program_defaults(N31Program *p) {
     p->texmat1[0] = p->texmat1[1] = 1.0f;
     p->tex0_unit = 0;
     p->tex1_unit = 1;
+    for (int k = 0; k < 3; k++)
+        p->vm_part[k][0] = p->vm_part[k][5] = p->vm_part[k][10] = p->vm_part[k][15] = 1.0f;
 }
 
 static uint8_t parse_sample_mod(const char *src, const char *s_name) {
@@ -743,6 +788,8 @@ static uint8_t parse_sample_mod(const char *src, const char *s_name) {
 static void parse_fragment_shader(N31Shader *sh, const char *src) {
     sh->has_t0 = (strstr(src, "texture0") != NULL || strstr(src, "image") != NULL);
     sh->has_t1 = (strstr(src, "texture1") != NULL);
+    int app_tex = !sh->has_t0 && strstr(src, "texture2D") != NULL; /* app sampler name */
+    if (app_tex) sh->has_t0 = 1;
     sh->s0_mod = parse_sample_mod(src, "s0");
     sh->s1_mod = parse_sample_mod(src, "s1");
     sh->blur_kind = BLUR_NONE;
@@ -808,8 +855,169 @@ static void parse_fragment_shader(N31Shader *sh, const char *src) {
         sh->frag_mode = FRAG_S0;
     else if (strstr(out, "= color;") || strstr(out, "= color0;"))
         sh->frag_mode = FRAG_COLOR;
+    else if (app_tex)
+        /* app shader: "texture2D(...)" alone, or multiplied by a color */
+        sh->frag_mode = strchr(out, '*') ? FRAG_COLOR_MUL_S0 : FRAG_S0;
     else
         sh->frag_mode = sh->has_t0 ? FRAG_COLOR_MUL_S0 : FRAG_COLOR;
+}
+
+
+/* ---- App shader declarations (non-QuartzCore naming) ---- */
+
+static int is_ident_ch(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+/* next identifier/number token at or after *pp; returns its length (0 at end) */
+static int next_tok(const char **pp, const char *end, const char **tok) {
+    const char *q = *pp;
+    while (q < end) {
+        if (q + 1 < end && q[0] == '/' && q[1] == '/') { while (q < end && *q != '\n') q++; continue; }
+        if (q + 1 < end && q[0] == '/' && q[1] == '*') {
+            q += 2;
+            while (q + 1 < end && !(q[0] == '*' && q[1] == '/')) q++;
+            q += 2;
+            continue;
+        }
+        if (is_ident_ch(*q)) break;
+        if (*q == ';' || *q == ',' || *q == '=' || *q == '{' || *q == '}') { *tok = q; *pp = q + 1; return 1; }
+        q++;
+    }
+    if (q >= end) { *pp = end; return 0; }
+    const char *b = q;
+    while (q < end && is_ident_ch(*q)) q++;
+    *tok = b;
+    *pp = q;
+    return (int)(q - b);
+}
+static int tok_is(const char *t, int n, const char *w) {
+    return (int)strlen(w) == n && memcmp(t, w, (size_t)n) == 0;
+}
+static uint32_t glsl_type(const char *t, int n) {
+    static const struct { const char *s; uint32_t e; } tab[] = {
+        { "float", 0x1406 }, { "vec2", 0x8B50 }, { "vec3", 0x8B51 }, { "vec4", 0x8B52 },
+        { "int", 0x1404 }, { "ivec2", 0x8B53 }, { "ivec3", 0x8B54 }, { "ivec4", 0x8B55 },
+        { "bool", 0x8B56 }, { "mat2", 0x8B5A }, { "mat3", 0x8B5B }, { "mat4", 0x8B5C },
+        { "sampler2D", 0x8B5E }, { "samplerCube", 0x8B60 },
+    };
+    for (size_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++)
+        if (tok_is(t, n, tab[i].s)) return tab[i].e;
+    return 0;
+}
+static N31Decl *decl_find(N31Decls *ds, const char *name, int n) {
+    for (int i = 0; i < ds->n; i++)
+        if ((int)strlen(ds->d[i].name) == n && memcmp(ds->d[i].name, name, (size_t)n) == 0)
+            return &ds->d[i];
+    return NULL;
+}
+static void decl_add(N31Decls *ds, const char *name, int n, uint32_t type, uint8_t is_attr) {
+    if (n <= 0 || n >= DECL_NAME_LEN || ds->n >= MAX_DECLS || decl_find(ds, name, n)) return;
+    N31Decl *d = &ds->d[ds->n++];
+    memcpy(d->name, name, (size_t)n);
+    d->name[n] = '\0';
+    d->type = type;
+    d->is_attr = is_attr;
+}
+/* "attribute T a;" and "uniform [precision] T u, v[4];" */
+static void parse_decls(N31Decls *ds, const char *src, uint32_t shader_type) {
+    const char *q = src, *end = src + strlen(src), *t;
+    int n;
+    while ((n = next_tok(&q, end, &t)) > 0) {
+        int is_attr = tok_is(t, n, "attribute");
+        if (tok_is(t, n, "varying") && shader_type == GL_FRAGMENT_SHADER) {
+            while ((n = next_tok(&q, end, &t)) > 0) {
+                if (tok_is(t, n, "lowp") || tok_is(t, n, "mediump") || tok_is(t, n, "highp")) continue;
+                if (tok_is(t, n, "vec4") || tok_is(t, n, "vec3")) ds->frag_vec4_varying = 1;
+                break;
+            }
+            continue;
+        }
+        if (!is_attr && !tok_is(t, n, "uniform")) continue;
+        uint32_t type = 0;
+        while ((n = next_tok(&q, end, &t)) > 0) {
+            if (tok_is(t, n, "lowp") || tok_is(t, n, "mediump") || tok_is(t, n, "highp")) continue;
+            type = glsl_type(t, n);
+            break;
+        }
+        if (!type) continue;
+        while ((n = next_tok(&q, end, &t)) > 0 && *t != ';') {
+            if (*t == ',' || (*t >= '0' && *t <= '9')) continue;
+            decl_add(ds, t, n, type, (uint8_t)is_attr);
+            if (type == 0x8B5E && !is_attr && shader_type == GL_FRAGMENT_SHADER && ds->nsamp < 2) {
+                memcpy(ds->sampler[ds->nsamp], t, (size_t)n);
+                ds->sampler[ds->nsamp][n] = '\0';
+                ds->nsamp++;
+            }
+        }
+    }
+    /* expression assigned to gl_Position / gl_FragColor */
+    const char *key = shader_type == GL_VERTEX_SHADER ? "gl_Position" : "gl_FragColor";
+    const char *e = strstr(src, key);
+    if (!e && shader_type == GL_FRAGMENT_SHADER) e = strstr(src, "gl_FragData[0]");
+    if (!e) return;
+    e = strchr(e, '=');
+    if (!e) return;
+    const char *stop = strchr(e, ';');
+    if (!stop) stop = end;
+    q = e + 1;
+    while ((n = next_tok(&q, stop, &t)) > 0) {
+        N31Decl *d = decl_find(ds, t, n);
+        if (!d || d->is_attr) continue;
+        if (shader_type == GL_VERTEX_SHADER && d->type == 0x8B5C && ds->npos < 3) {
+            memcpy(ds->pos_mat[ds->npos++], d->name, DECL_NAME_LEN);
+        } else if (shader_type == GL_FRAGMENT_SHADER && d->type == 0x8B52 && !ds->ucolor[0] &&
+                   strcmp(d->name, "function_arg") != 0 && strncmp(d->name, "texmat", 6) != 0 &&
+                   strncmp(d->name, "weight", 6) != 0 && strncmp(d->name, "offset", 6) != 0) {
+            memcpy(ds->ucolor, d->name, DECL_NAME_LEN);
+        }
+    }
+}
+static void merge_decls(N31Decls *dst, const N31Decls *src, uint32_t shader_type) {
+    for (int i = 0; i < src->n; i++)
+        decl_add(dst, src->d[i].name, (int)strlen(src->d[i].name), src->d[i].type, src->d[i].is_attr);
+    if (shader_type == GL_VERTEX_SHADER) {
+        dst->npos = src->npos;
+        memcpy(dst->pos_mat, src->pos_mat, sizeof(dst->pos_mat));
+    } else {
+        memcpy(dst->ucolor, src->ucolor, sizeof(dst->ucolor));
+        memcpy(dst->sampler, src->sampler, sizeof(dst->sampler));
+        dst->nsamp = src->nsamp;
+        dst->frag_vec4_varying = src->frag_vec4_varying;
+    }
+}
+/* attribute role from an app's name: 0 position, 1 color, 2 texcoord0, 3 texcoord1, -1 other */
+static int attr_role(const char *name) {
+    char lc[DECL_NAME_LEN];
+    size_t i;
+    for (i = 0; name[i] && i + 1 < sizeof(lc); i++)
+        lc[i] = (name[i] >= 'A' && name[i] <= 'Z') ? (char)(name[i] + 32) : name[i];
+    lc[i] = '\0';
+    if (strstr(lc, "normal") || strstr(lc, "tangent") || strstr(lc, "weight") || strstr(lc, "index"))
+        return -1;
+    if (strstr(lc, "texcoord") || strstr(lc, "tex_coord") || strstr(lc, "uv") ||
+        (strstr(lc, "tex") && strstr(lc, "coord")))
+        return (i > 0 && lc[i - 1] == '1') ? 3 : 2;
+    if (strstr(lc, "color") || strstr(lc, "colour") || strstr(lc, "col"))
+        return 1;
+    if (strstr(lc, "pos") || strstr(lc, "vert"))
+        return 0;
+    return -1;
+}
+static int is_mvp_name(const char *name) {
+    char lc[DECL_NAME_LEN];
+    size_t i;
+    for (i = 0; name[i] && i + 1 < sizeof(lc); i++)
+        lc[i] = (name[i] >= 'A' && name[i] <= 'Z') ? (char)(name[i] + 32) : name[i];
+    lc[i] = '\0';
+    return strstr(lc, "mvp") || strstr(lc, "modelviewprojection");
+}
+static void mat4_mul(float *o, const float *a, const float *b) {
+    float r[16];
+    for (int c = 0; c < 4; c++)
+        for (int rr = 0; rr < 4; rr++)
+            r[c * 4 + rr] = a[rr] * b[c * 4] + a[4 + rr] * b[c * 4 + 1] +
+                            a[8 + rr] * b[c * 4 + 2] + a[12 + rr] * b[c * 4 + 3];
+    memcpy(o, r, 64);
 }
 
 static void gli_klog(const char *msg);
@@ -834,9 +1042,8 @@ static void gl2_shader_source(void *ctx, uint32_t shader, int count,
                               const char *const *strings, const int *lengths) {
     N31GL2Ctx *st = find_ctx(ctx);
     if (!st || shader == 0 || shader >= MAX_SHADERS || !st->shaders[shader].used) return;
-    if (st->shaders[shader].type != GL_FRAGMENT_SHADER) return;
 
-    char buf[2048];
+    char buf[4096];
     size_t pos = 0;
     for (int i = 0; i < count && pos + 1 < sizeof(buf); i++) {
         const char *s = strings ? strings[i] : NULL;
@@ -847,7 +1054,10 @@ static void gl2_shader_source(void *ctx, uint32_t shader, int count,
         pos += len;
     }
     buf[pos] = '\0';
-    parse_fragment_shader(&st->shaders[shader], buf);
+    memset(&st->shaders[shader].decls, 0, sizeof(st->shaders[shader].decls));
+    parse_decls(&st->shaders[shader].decls, buf, st->shaders[shader].type);
+    if (st->shaders[shader].type == GL_FRAGMENT_SHADER)
+        parse_fragment_shader(&st->shaders[shader], buf);
 }
 
 static void gl2_compile_shader(void *ctx, uint32_t shader) {
@@ -877,6 +1087,7 @@ static void gl2_attach_shader(void *ctx, uint32_t prog, uint32_t shader) {
     N31Program *p = get_prog(st, prog);
     if (!p || shader == 0 || shader >= MAX_SHADERS || !st->shaders[shader].used) return;
     N31Shader *sh = &st->shaders[shader];
+    merge_decls(&p->decls, &sh->decls, sh->type);
     if (sh->type == GL_FRAGMENT_SHADER) {
         p->frag_mode = sh->frag_mode;
         p->blur_kind = sh->blur_kind;
@@ -904,6 +1115,10 @@ static void gl2_bind_attrib_location(void *ctx, uint32_t prog, uint32_t idx, con
         p->attr_tc1 = (int8_t)idx;
     else if (strcmp(name, "vertex_texcoord2") == 0)
         p->attr_tc2 = (int8_t)idx;
+    else if (attr_role(name) == 2)
+        p->attr_tc0 = (int8_t)idx;
+    else if (attr_role(name) == 3)
+        p->attr_tc1 = (int8_t)idx;
 }
 
 static int gl2_get_attrib_location(void *ctx, uint32_t prog, const char *name) {
@@ -915,6 +1130,20 @@ static int gl2_get_attrib_location(void *ctx, uint32_t prog, const char *name) {
     if (strcmp(name, "vertex_texcoord0") == 0) return p->attr_tc0;
     if (strcmp(name, "vertex_texcoord1") == 0) return p->attr_tc1;
     if (strcmp(name, "vertex_texcoord2") == 0) return p->attr_tc2;
+    /* app names: by role, or a spare index for attributes the MBX cannot use */
+    switch (attr_role(name)) {
+    case 0: return p->attr_pos;
+    case 1: return p->attr_col;
+    case 2: return p->attr_tc0;
+    case 3: return p->attr_tc1;
+    default: break;
+    }
+    int spare = 5;
+    for (int i = 0; i < p->decls.n; i++) {
+        if (!p->decls.d[i].is_attr || attr_role(p->decls.d[i].name) >= 0) continue;
+        if (strcmp(p->decls.d[i].name, name) == 0) return spare < MAX_ATTRIBS ? spare : -1;
+        spare++;
+    }
     return -1;
 }
 
@@ -949,11 +1178,53 @@ static void gl2_get_shaderiv(void *ctx, uint32_t shader, uint32_t pname, int *pa
 }
 
 static void gl2_get_programiv(void *ctx, uint32_t prog, uint32_t pname, int *params) {
-    (void)ctx; (void)prog;
     if (!params) return;
+    if (pname == GL_ACTIVE_ATTRIBUTES || pname == GL_ACTIVE_UNIFORMS ||
+        pname == GL_ACTIVE_ATTRIBUTE_MAX_LENGTH || pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        N31Program *p = get_prog(find_ctx(ctx), prog);
+        int want_attr = (pname == GL_ACTIVE_ATTRIBUTES || pname == GL_ACTIVE_ATTRIBUTE_MAX_LENGTH);
+        int count = 0, maxlen = 0;
+        for (int i = 0; p && i < p->decls.n; i++) {
+            if (p->decls.d[i].is_attr != want_attr) continue;
+            int l = (int)strlen(p->decls.d[i].name) + 1;
+            count++;
+            if (l > maxlen) maxlen = l;
+        }
+        *params = (pname == GL_ACTIVE_ATTRIBUTES || pname == GL_ACTIVE_UNIFORMS) ? count : maxlen;
+        return;
+    }
     if (pname == GL_LINK_STATUS) *params = GL_TRUE;
     else if (pname == GL_INFO_LOG_LENGTH) *params = 0;
     else *params = 0;
+}
+
+static void get_active(void *ctx, uint32_t prog, uint32_t index, int want_attr, int bufsize,
+                       int *length, int *size, uint32_t *type, char *name) {
+    N31Program *p = get_prog(find_ctx(ctx), prog);
+    if (length) *length = 0;
+    if (name && bufsize > 0) name[0] = '\0';
+    for (int i = 0, k = 0; p && i < p->decls.n; i++) {
+        if (p->decls.d[i].is_attr != want_attr) continue;
+        if ((uint32_t)k++ != index) continue;
+        int l = (int)strlen(p->decls.d[i].name);
+        if (name && bufsize > 0) {
+            if (l > bufsize - 1) l = bufsize - 1;
+            memcpy(name, p->decls.d[i].name, (size_t)l);
+            name[l] = '\0';
+            if (length) *length = l;
+        }
+        if (size) *size = 1;
+        if (type) *type = p->decls.d[i].type;
+        return;
+    }
+}
+static void gl2_get_active_attrib(void *ctx, uint32_t prog, uint32_t index, int bufsize,
+                                  int *length, int *size, uint32_t *type, char *name) {
+    get_active(ctx, prog, index, 1, bufsize, length, size, type, name);
+}
+static void gl2_get_active_uniform(void *ctx, uint32_t prog, uint32_t index, int bufsize,
+                                   int *length, int *size, uint32_t *type, char *name) {
+    get_active(ctx, prog, index, 0, bufsize, length, size, type, name);
 }
 
 static void gl2_get_info_log(void *ctx, uint32_t obj, int maxLen, int *len, char *log) {
@@ -984,6 +1255,15 @@ static int gl2_get_uniform_location(void *ctx, uint32_t prog, const char *name) 
     if (strcmp(name, "offset[7]") == 0) return ULOC_OFFSET7;
     if (strcmp(name, "weight") == 0 || strcmp(name, "weight[0]") == 0) return ULOC_WEIGHT0;
     if (strcmp(name, "weight[1]") == 0) return ULOC_WEIGHT1;
+    /* app names */
+    const N31Decls *ds = &p->decls;
+    for (int k = 0; k < ds->npos; k++)
+        if (strcmp(name, ds->pos_mat[k]) == 0)
+            return ds->npos == 1 ? ULOC_VERTEX_MATRIX : ULOC_VMAT_PART0 + k;
+    if (ds->npos == 0 && is_mvp_name(name)) return ULOC_VERTEX_MATRIX;
+    if (ds->nsamp > 0 && strcmp(name, ds->sampler[0]) == 0) return p->has_t0 ? ULOC_TEXTURE0 : -1;
+    if (ds->nsamp > 1 && strcmp(name, ds->sampler[1]) == 0) return p->has_t1 ? ULOC_TEXTURE1 : ULOC_UNKNOWN;
+    if (ds->ucolor[0] && strcmp(name, ds->ucolor) == 0) return ULOC_UCOLOR;
     return ULOC_UNKNOWN;
 }
 
@@ -1035,7 +1315,11 @@ static void gl2_uniform4f(void *ctx, int loc, float v0, float v1, float v2, floa
     N31GL2Ctx *st = find_ctx(ctx);
     N31Program *p = get_prog(st, st ? st->current_prog : 0);
     if (!p) return;
-    if (loc == ULOC_TEXMAT0) {
+    if (loc == ULOC_UCOLOR) {
+        memcpy(p->ucolor, v, 16);
+        p->has_ucolor = 1;
+        st->state_dirty = 1;
+    } else if (loc == ULOC_TEXMAT0) {
         memcpy(p->texmat0, v, 16);
         p->has_tm0 = 1;
         st->state_dirty = 1;
@@ -1114,7 +1398,11 @@ static void gl2_uniform4fv(void *ctx, int loc, int count, const float *v) {
     N31GL2Ctx *st = find_ctx(ctx);
     N31Program *p = get_prog(st, st ? st->current_prog : 0);
     if (!p || !v || count <= 0) return;
-    if (loc == ULOC_TEXMAT0) {
+    if (loc == ULOC_UCOLOR) {
+        memcpy(p->ucolor, v, 16);
+        p->has_ucolor = 1;
+        st->state_dirty = 1;
+    } else if (loc == ULOC_TEXMAT0) {
         memcpy(p->texmat0, v, 16);
         p->has_tm0 = 1;
         st->state_dirty = 1;
@@ -1146,6 +1434,20 @@ static void gl2_uniform_matrix4fv(void *ctx, int loc, int count, uint8_t transpo
                 for (int c = 0; c < 4; c++)
                     p->vertex_matrix[c * 4 + r] = v[r * 4 + c];
         }
+        p->has_vmat = 1;
+        st->state_dirty = 1;
+    } else if (loc >= ULOC_VMAT_PART0 && loc <= ULOC_VMAT_PART2) {
+        float *m = p->vm_part[loc - ULOC_VMAT_PART0];
+        if (!transpose) {
+            memcpy(m, v, 64);
+        } else {
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 4; c++)
+                    m[c * 4 + r] = v[r * 4 + c];
+        }
+        memcpy(p->vertex_matrix, p->vm_part[0], 64);
+        for (int k = 1; k < p->decls.npos && k < 3; k++)
+            mat4_mul(p->vertex_matrix, p->vertex_matrix, p->vm_part[k]);
         p->has_vmat = 1;
         st->state_dirty = 1;
     }
@@ -2121,8 +2423,10 @@ static int apply_gl2_state(N31GL2Ctx *st, void *ctx) {
         }
     }
 
-    /* 3. Vertex color */
-    if (p->attr_col >= 0 && p->attr_col < MAX_ATTRIBS && attrs[p->attr_col].enabled &&
+    /* 3. Vertex color (an app shader that colors with a uniform and has no
+     *    color varying ignores the per-vertex colors) */
+    if (!(p->has_ucolor && !p->decls.frag_vec4_varying) &&
+        p->attr_col >= 0 && p->attr_col < MAX_ATTRIBS && attrs[p->attr_col].enabled &&
         attrs[p->attr_col].size == 4 && is_gl1_col_type(attrs[p->attr_col].type) &&
         (attrs[p->attr_col].vbo ? vbo_has_data(attrs[p->attr_col].vbo) : (attrs[p->attr_col].ptr != NULL))) {
         N31Attrib *a = &attrs[p->attr_col];
@@ -2141,6 +2445,9 @@ static int apply_gl2_state(N31GL2Ctx *st, void *ctx) {
         if (p->attr_col >= 0 && p->attr_col < MAX_ATTRIBS) {
             float *c = attrs[p->attr_col].const_val;
             c0 = c[0]; c1 = c[1]; c2 = c[2]; c3 = c[3];
+        }
+        if (p->has_ucolor) {
+            c0 *= p->ucolor[0]; c1 *= p->ucolor[1]; c2 *= p->ucolor[2]; c3 *= p->ucolor[3];
         }
         if (!st->cached_col4_valid ||
             st->cached_col4[0] != c0 || st->cached_col4[1] != c1 ||
@@ -3385,6 +3692,8 @@ static void patch_dispatch_table(void **d) {
     d[SLOT_ATTACH_SHADER]     = (void *)gl2_attach_shader;
     d[SLOT_BIND_ATTRIB_LOC]   = (void *)gl2_bind_attrib_location;
     d[SLOT_GET_ATTRIB_LOC]    = (void *)gl2_get_attrib_location;
+    d[SLOT_GET_ACTIVE_ATTRIB] = (void *)gl2_get_active_attrib;
+    d[SLOT_GET_ACTIVE_UNIFORM] = (void *)gl2_get_active_uniform;
     d[SLOT_LINK_PROGRAM]      = (void *)gl2_link_program;
     d[SLOT_USE_PROGRAM]       = (void *)gl2_use_program;
     d[SLOT_GET_SHADERIV]      = (void *)gl2_get_shaderiv;
