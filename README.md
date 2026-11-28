@@ -18,6 +18,15 @@ To restart from iOS back to nanoOS, press and hold Home and Power. To allow iPod
 
 iPhone OS 2 and iPhone OS 3 are recommended for optimal performance. iOS 4 up to iOS 6 trades performance for app compatibility. iOS 7 up to iOS 10 are extremely slow and mostly provided for hobbyists to experiment with. iPhone OS 1 exhibits graphical corruption issues.
 
+If you have this repository and Python 3 on your computer, step 2 can also be done from a terminal on macOS, Windows or Linux. It finds the iPod, keeps 256 MB free for nanoOS, splits images too big for a FAT32 iPod into parts, checks every copied file, and ejects the iPod when done:
+
+```
+python3 start install-release ~/Downloads/iOS-3.zip      # macOS or Linux
+py start install-release %USERPROFILE%\Downloads\iOS-3.zip  # Windows
+```
+
+`python3 start status` (or `py start status` on Windows) lists the connected iPod and the iOS images on it.
+
 All iOS releases share the same xnu_ios.bin kernel file, and you can have multiple iOS filesystem images under the "iOS" folder at the top level of your iPod's disk. You can switch between them in the iOS app, or choose to automatically boot to iOS instead of nanoOS.
 
 If you run into issues or need help with setup, point [Codex](https://chatgpt.com/codex), [Antigravity](https://antigravity.google), or [Claude Code](https://claude.com/product/claude-code) at this repository, then ask it to diagnose live and fix the issue. Because many issues can be specific to your setup, or apps and games you'd like to run, this is usually the easiest way to fix issues. If you find a solution, please [open a pull request](https://github.com/nfzerox/iOSOniPodNano/pulls). Contributions are welcome!

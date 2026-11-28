@@ -164,8 +164,31 @@ def _is_ipod_mount(mount: Path) -> bool:
     )
 
 
-def find_ipod_volumes() -> list[dict]:
-    """Return metadata dicts for all currently mounted iPod nano volumes on macOS."""
+def _host_os() -> str:
+    """'Darwin', 'Windows' or 'Linux' (any other Unix is treated like Linux)."""
+    import platform
+    sysname = platform.system()
+    return sysname if sysname in ("Darwin", "Windows") else "Linux"
+
+
+def _volume_dict(mount: Path, dev: str, whole: str, fs_type: str, name: str,
+                 uuid: str = "", part_offset_bytes: int = 0) -> dict:
+    st = shutil.disk_usage(mount)
+    return {
+        "mount": mount,
+        "dev": dev,
+        "whole_disk": whole or dev,
+        "fs_type": fs_type,
+        "free_bytes": st.free,
+        "total_bytes": st.total,
+        "name": name,
+        "uuid": uuid,
+        "part_offset_bytes": part_offset_bytes,
+        "images": list_installed_images(mount),
+    }
+
+
+def _find_ipod_volumes_macos() -> list[dict]:
     vols: list[dict] = []
     volumes_dir = Path("/Volumes")
     if not volumes_dir.is_dir():
@@ -183,27 +206,135 @@ def find_ipod_volumes() -> list[dict]:
         # Confirm it's an Apple iPod external disk (never touch internal macOS volumes)
         if info.get("Internal", False):
             continue
-        fs_type = _detect_fs_type(info)
-        st = shutil.disk_usage(entry)
-        vols.append({
-            "mount": entry,
-            "dev": dev,
-            "whole_disk": f"/dev/{whole}" if whole else dev,
-            "fs_type": fs_type,
-            "free_bytes": st.free,
-            "total_bytes": st.total,
-            "name": entry.name,
-            "uuid": str(info.get("VolumeUUID") or ""),
-            "part_offset_bytes": int(info.get("PartitionOffset") or 0),
-            "images": list_installed_images(entry),
-        })
+        vols.append(_volume_dict(
+            entry, dev, f"/dev/{whole}" if whole else dev, _detect_fs_type(info), entry.name,
+            uuid=str(info.get("VolumeUUID") or ""),
+            part_offset_bytes=int(info.get("PartitionOffset") or 0),
+        ))
     return vols
+
+
+# Filesystems an iPod nano 7G disk can be formatted with, as named in /proc/mounts.
+LINUX_IPOD_FS = {"vfat": "FAT32", "msdos": "FAT32", "hfsplus": "HFS+"}
+
+
+def _unescape_mount_field(field: str) -> str:
+    """Undo the octal escapes /proc/mounts uses for spaces, tabs and backslashes."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def parse_linux_mounts(text: str) -> list[tuple[str, Path, str]]:
+    """Return (device, mount point, fs type) for every iPod-capable filesystem in a /proc/mounts dump."""
+    out: list[tuple[str, Path, str]] = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        dev, mnt, fstype = _unescape_mount_field(fields[0]), _unescape_mount_field(fields[1]), fields[2]
+        if fstype not in LINUX_IPOD_FS or not dev.startswith("/dev/") or mnt == "/":
+            continue
+        out.append((dev, Path(mnt), LINUX_IPOD_FS[fstype]))
+    return out
+
+
+def _linux_whole_disk(dev: str) -> str:
+    """/dev/sdb2 -> /dev/sdb, using sysfs so nvme/mmc names are handled too."""
+    name = os.path.basename(os.path.realpath(dev))
+    sys_path = Path("/sys/class/block") / name
+    if (sys_path / "partition").is_file():
+        return "/dev/" + sys_path.resolve().parent.name
+    return dev
+
+
+def _linux_dev_uuid(dev: str) -> str:
+    by_uuid = Path("/dev/disk/by-uuid")
+    if by_uuid.is_dir():
+        real = os.path.realpath(dev)
+        for link in by_uuid.iterdir():
+            if os.path.realpath(link) == real:
+                return link.name
+    return ""
+
+
+def _find_ipod_volumes_linux(mounts_text: str | None = None) -> list[dict]:
+    if mounts_text is None:
+        try:
+            mounts_text = Path("/proc/self/mounts").read_text()
+        except OSError:
+            return []
+    vols: list[dict] = []
+    seen: set[str] = set()
+    for dev, mnt, fs_type in parse_linux_mounts(mounts_text):
+        if str(mnt) in seen or not _is_ipod_mount(mnt):
+            continue
+        seen.add(str(mnt))
+        vols.append(_volume_dict(mnt, dev, _linux_whole_disk(dev), fs_type, mnt.name,
+                                 uuid=_linux_dev_uuid(dev)))
+    return vols
+
+
+def _windows_drive_info(root: str) -> tuple[int, str, str, str]:
+    """Return (drive type, volume label, filesystem name, serial) for a root like 'E:\\'."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    drive_type = int(k32.GetDriveTypeW(ctypes.c_wchar_p(root)))
+    label = ctypes.create_unicode_buffer(261)
+    fsname = ctypes.create_unicode_buffer(261)
+    serial = ctypes.c_uint32(0)
+    ok = k32.GetVolumeInformationW(ctypes.c_wchar_p(root), label, 261, ctypes.byref(serial),
+                                   None, None, fsname, 261)
+    if not ok:
+        return drive_type, "", "", ""
+    return drive_type, label.value, fsname.value, f"{serial.value >> 16:04X}-{serial.value & 0xFFFF:04X}"
+
+
+def _find_ipod_volumes_windows() -> list[dict]:
+    import ctypes
+    DRIVE_REMOVABLE, DRIVE_FIXED = 2, 3
+    system_drive = os.environ.get("SystemDrive", "C:").upper().rstrip("\\")
+    mask = int(ctypes.windll.kernel32.GetLogicalDrives())
+    vols: list[dict] = []
+    for i in range(26):
+        if not mask & (1 << i):
+            continue
+        letter = chr(ord("A") + i) + ":"
+        if letter == system_drive:
+            continue
+        root = letter + "\\"
+        try:
+            drive_type, label, fsname, serial = _windows_drive_info(root)
+        except OSError:
+            continue
+        if drive_type not in (DRIVE_REMOVABLE, DRIVE_FIXED) or not fsname:
+            continue
+        mount = Path(root)
+        if not _is_ipod_mount(mount):
+            continue
+        vols.append(_volume_dict(mount, letter, letter, _detect_fs_type({"FilesystemType": fsname}),
+                                 label or letter, uuid=serial))
+    return vols
+
+
+def find_ipod_volumes() -> list[dict]:
+    """Return metadata dicts for all currently mounted iPod nano volumes.
+
+    macOS: /Volumes + diskutil. Linux: /proc/self/mounts (FAT32 or HFS+ mounts that look
+    like an iPod). Windows: drive letters (removable or external disks that look like an iPod).
+    """
+    host = _host_os()
+    if host == "Darwin":
+        return _find_ipod_volumes_macos()
+    if host == "Windows":
+        return _find_ipod_volumes_windows()
+    return _find_ipod_volumes_linux()
 
 
 def _match_volume(vols: list[dict], spec: str) -> dict | None:
     s = spec.strip()
     if not s:
         return None
+    if _host_os() == "Windows" and re.fullmatch(r"[A-Za-z]:?[\\/]?", s):
+        s = s[0].upper() + ":"  # Windows drive letter: 'e', 'E:', 'E:\\' -> 'E:'
     for v in vols:
         if s in (str(v["mount"]), v["name"], v["dev"], v["whole_disk"], v.get("uuid", ""),
                  os.path.basename(v["dev"]), os.path.basename(v["whole_disk"])):
@@ -218,6 +349,15 @@ def _match_volume(vols: list[dict], spec: str) -> dict | None:
 
 def try_mount_ipod(disk_spec: str | None = None, nanoapps_dir: Path | None = None) -> None:
     """Attempt to mount an unmounted/ejected iPod nano volume cleanly."""
+    host = _host_os()
+    if host == "Windows":
+        return  # Windows mounts the iPod's disk by itself when it is plugged in
+    if host == "Linux":
+        # udisks mounts as the desktop user would (no root needed); otherwise leave it to the user
+        if disk_spec and disk_spec.startswith("/dev/") and shutil.which("udisksctl"):
+            subprocess.run(["udisksctl", "mount", "-b", disk_spec],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     if disk_spec:
         if disk_spec.startswith("/dev/"):
             subprocess.run(["diskutil", "mountDisk", disk_spec], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -290,9 +430,63 @@ def select_ipod_volume(
         time.sleep(0.8)
 
 
+def _linux_dev_for_mount(mount: Path) -> str:
+    try:
+        text = Path("/proc/self/mounts").read_text()
+    except OSError:
+        return ""
+    for dev, mnt, _ in parse_linux_mounts(text):
+        if mnt == Path(mount):
+            return dev
+    return ""
+
+
+def _clean_unmount_linux(mount: Path, eject: bool) -> None:
+    dev = _linux_dev_for_mount(mount)
+    if not dev:
+        return  # already unmounted
+    if shutil.which("udisksctl"):
+        cmd = ["udisksctl", "unmount", "-b", dev]
+    else:
+        cmd = ["umount", str(mount)]
+    for i in range(10):
+        r = subprocess.run(cmd, text=True, capture_output=True)
+        if r.returncode == 0 or not _linux_dev_for_mount(mount):
+            break
+        print(f"  unmount retry {i+1}: {r.stderr.strip()}", flush=True)
+        time.sleep(1.2)
+    else:
+        raise RuntimeError(f"Failed to cleanly unmount {mount}")
+    if eject and shutil.which("udisksctl"):
+        subprocess.run(["udisksctl", "power-off", "-b", _linux_whole_disk(dev)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _clean_unmount_windows(mount: Path) -> None:
+    """Ask Explorer to eject the drive (same as 'Eject' in File Explorer; no admin rights needed)."""
+    letter = str(mount)[:2].upper()
+    ps = ("(New-Object -ComObject Shell.Application).Namespace(17)"
+          f".ParseName('{letter}').InvokeVerb('Eject')")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(25):
+        if not Path(letter + "\\").exists():
+            return
+        time.sleep(0.4)
+    raise RuntimeError(f"{letter} is still in use. Close any windows using the iPod, "
+                       "then use 'Eject' in File Explorer.")
+
+
 def clean_unmount(mount: Path, eject: bool = False) -> None:
     """Cleanly sync and unmount/eject an iPod volume (NEVER uses force!)."""
+    host = _host_os()
+    if host == "Windows":
+        _clean_unmount_windows(mount)
+        return
     subprocess.run(["sync"], check=False)
+    if host == "Linux":
+        _clean_unmount_linux(mount, eject)
+        return
     verb = "eject" if eject else "unmount"
     for i in range(10):
         r = subprocess.run(["diskutil", verb, str(mount)], text=True, capture_output=True)
