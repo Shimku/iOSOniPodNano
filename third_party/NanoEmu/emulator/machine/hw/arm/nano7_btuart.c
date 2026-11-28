@@ -1004,6 +1004,14 @@ static bool bt_peer_command(Nano7BtUartState *s, uint16_t op,
             return false;
         }
         bt_cmd_status(s, op, 0);
+        if (bt_headset) {           /* headphones are a 2.0 device: no SSP */
+            uint8_t h[8];
+
+            memcpy(h, f, 8);
+            h[6] &= ~0x08;
+            bt_link_event(s, 0x0b, 0, h, 8);
+            return true;
+        }
         bt_link_event(s, 0x0b, 0, f, 8);
         return true;
     }
@@ -1017,7 +1025,10 @@ static bool bt_peer_command(Nano7BtUartState *s, uint16_t op,
         }
         if (e[0] == 0) {
             memcpy(e + 2, f0, 8);
-        } else if (e[0] == 1) {
+            if (bt_headset) {
+                e[8] &= ~0x08;      /* 2.0 headphones: no SSP */
+            }
+        } else if (e[0] == 1 && !bt_headset) {
             e[2] = 0x01;            /* Secure Simple Pairing (host) */
         }
         bt_cmd_status(s, op, 0);
