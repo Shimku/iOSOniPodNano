@@ -44,7 +44,7 @@ kernel: $(LD64_BIN)
 	  OTHER_CXXFLAGS="-std=gnu++98 -Wno-error -Wno-ignored-optimization-argument -Wno-register -Wno-c++11-narrowing" \
 	  TARGET_CONFIGS="DEVELOPMENT ARM S5L8740_N31" all
 
-tools: $(LD64_BIN) $(BUILD)/vfdecrypt $(BUILD)/nano_scsi $(BUILD)/n31_bluetool $(BUILD)/n31_bluetool_xpc $(BUILD)/libn31bt_sk.dylib $(BUILD)/libn31ui.dylib $(BUILD)/libn31tls.dylib $(BUILD)/libn31gles2.dylib $(BUILD)/libn31gles2_ios6.dylib $(BUILD)/libn31ui_ios2.dylib $(BUILD)/libn31tls_ios2.dylib $(BUILD)/n31_mac_bt_hotspot $(BUILD)/bootstrap.bin
+tools: $(LD64_BIN) $(BUILD)/vfdecrypt $(BUILD)/nano_scsi $(BUILD)/n31_bluetool $(BUILD)/n31_bluetool_xpc $(BUILD)/libn31bt_sk.dylib $(BUILD)/libn31ui.dylib $(BUILD)/libn31tls.dylib $(BUILD)/libn31gles2.dylib $(BUILD)/libn31gles2_ios6.dylib $(BUILD)/libn31vdec.dylib $(BUILD)/libn31ui_ios2.dylib $(BUILD)/libn31tls_ios2.dylib $(BUILD)/n31_mac_bt_hotspot $(BUILD)/bootstrap.bin
 
 $(BUILD)/dylib1_ios2.o: $(N31)/sdk/dylib1_ios2.S
 	@mkdir -p $(BUILD)
@@ -135,6 +135,17 @@ $(BUILD)/libn31gles2_ios6.dylib: $(BUILD)/libn31gles2.dylib
 	$(LD_WRAPPER) -arch armv6 -dylib -iphoneos_version_min 4.0 \
 	  -install_name /System/Library/Frameworks/OpenGLES.framework/MBXGLEngine.bundle/MBXGL \
 	  $(BUILD)/n31_gles2_mbx.o $(N31)/sdk/armv6/libSystem.B.dylib -o $@
+
+$(BUILD)/libn31vdec.dylib: $(N31)/tools/n31_vdec.c $(N31)/tools/build_h264bsd.sh
+	@mkdir -p $(BUILD)
+	@test -f $(N31)/sdk/armv6/libSystem.B.dylib || sh $(N31)/sdk/build_stubs.sh
+	@bash $(N31)/tools/build_h264bsd.sh
+	clang -target armv6-apple-ios3.0 -O2 -ffreestanding -nostdinc -isystem $(CLANG_RES)/include \
+	  -I$(N31)/tools/n31_vdec_compat -I$(BUILD)/h264bsd-42bcb5d753ad86d84903354bf3c68423c28adb7b/src \
+	  -fno-stack-protector -Wall -c $< -o $(BUILD)/n31_vdec.o
+	$(LD_WRAPPER) -arch armv6 -dylib -iphoneos_version_min 3.1 \
+	  -install_name /usr/lib/libn31vdec.dylib \
+	  $(BUILD)/n31_vdec.o $(BUILD)/libh264bsd_n31.a $(N31)/sdk/armv6/libSystem.B.dylib -o $@
 
 $(BUILD)/bootstrap.bin: $(N31)/chainloader/bootstrap.S
 	@mkdir -p $(BUILD)
