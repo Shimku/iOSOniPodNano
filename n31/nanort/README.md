@@ -27,6 +27,33 @@ Files can be packed in with `pack.py IMAGE OUT --file /path=host_file`; apps
 get them with `nr_file()`. They are not copied at boot: the file table points
 into the loaded bundle.
 
+## Running a nano7kit app: Tiny LLM
+
+`hb/` is a small stand-in for the NanoApps SDK (raw surface, touch, files,
+heap, font, time), enough for an unchanged nano7kit app to link against
+nanort. Tiny LLM is the first one:
+
+```
+make -C n31/nanort tinyllm MODEL=15M       # or 42M, or 260K
+make -C n31/nanort run-tinyllm MODEL=15M
+```
+
+The app's sources are downloaded at build time from github.com/Shimku/nano7kit
+at a pinned commit (MIT). `tinyllm-model.sh` downloads the TinyStories
+checkpoint (karpathy/tinyllamas) and converts it with nano7kit's
+`mkmodel.py`; set `TLLM_CACHE` to a folder that already has the downloads to
+skip them. No model files are kept in this repository.
+
+The model stays where the bundle put it; only the working memory is
+allocated. Measured in NanoEmu (emulator speed, not iPod speed):
+
+| Model | File | Working memory | Heap left | Speed in NanoEmu |
+|---|---|---|---|---|
+| stories15M | 15.8 MB | 2.3 MB | 44 MB | 26.2 tokens/s |
+| stories42M | 42.4 MB | 4.7 MB | 16 MB | 9.8 tokens/s |
+
+For comparison, the 260K model is what fits inside a normal NanoApps app.
+
 Status: tested in NanoEmu only. It has not been run on an iPod, and nothing
 here writes to flash: nanort has no NAND or USB driver at all.
 
