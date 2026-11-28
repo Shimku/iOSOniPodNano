@@ -122,6 +122,7 @@ typedef struct Nano7BtUartState {
     uint16_t ch_psm[4], ch_hcid[4]; /* L2CAP channels; ours = 0x40 + i */
     uint8_t ch_state[4];            /* 0 free, 1 config, 2 open */
     uint8_t ch_mine[4];             /* the peer opened it */
+    uint16_t ch_omtu[4];            /* the iPod's MTU for it (0 = 672) */
     /* HID gamepad */
     bool hid_up;
     uint16_t pad_buttons;
@@ -866,6 +867,7 @@ static void bt_peer_open(Nano7BtUartState *s, uint16_t psm)
             s->ch_hcid[i] = 0;
             s->ch_state[i] = 1;
             s->ch_mine[i] = 1;
+            s->ch_omtu[i] = 0;
             bt_sig_send(s, 0x02, ++s->sig_id, d, 4);
             info_report("nano7-bt: peer opens L2CAP PSM 0x%04x", psm);
             return;
@@ -1592,7 +1594,7 @@ static void sdp_put_record(SdpW *w, const SdpRecord *r, const uint32_t *rng,
 }
 
 static void bt_sdp_pdu(Nano7BtUartState *s, uint16_t host_cid,
-                       const uint8_t *p, uint16_t n)
+                       uint16_t mtu, const uint8_t *p, uint16_t n)
 {
     uint8_t full[1600], out[700];
     SdpW w = { full, 0, sizeof(full) };
@@ -1724,7 +1726,9 @@ reply:
     if (off > w.n || w.n > (int)sizeof(full)) {
         off = 0;
     }
-    chunk = MIN((int)MIN(maxb, 600), w.n - off);
+    /* the whole response PDU (5-byte header, 2-byte count, up to 3 bytes
+     * of continuation) must fit the iPod's L2CAP MTU: iOS 3 asks for 256 */
+    chunk = MIN((int)MIN(maxb, MIN(600, MAX(mtu, 48) - 10)), w.n - off);
     o = 0;
     out[o++] = resp;
     out[o++] = tid >> 8;
@@ -1995,7 +1999,8 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                 continue;
             }
             if (s->ch_psm[i] == 0x01) {
-                bt_sdp_pdu(s, s->ch_hcid[i], pl, len);
+                bt_sdp_pdu(s, s->ch_hcid[i], s->ch_omtu[i] ? s->ch_omtu[i] : 672,
+                           pl, len);
             } else if ((s->ch_psm[i] == 0x11 || s->ch_psm[i] == 0x13) &&
                        len >= 1) {
                 bt_hidp(s, s->ch_psm[i], s->ch_hcid[i], pl, len);
@@ -2036,6 +2041,7 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                     s->ch_psm[slot] = psm;
                     s->ch_hcid[slot] = d[2] | d[3] << 8;
                     s->ch_state[slot] = 1;
+                    s->ch_omtu[slot] = 0;
                     o[0] = 0x40 + slot;
                 } else {
                     o[4] = 0x02;    /* refused: PSM not supported */
@@ -2086,6 +2092,17 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
 
                 if (dcid >= 0x40 && dcid < 0x44 && s->ch_state[dcid - 0x40]) {
                     uint16_t h = s->ch_hcid[dcid - 0x40];
+                    const uint8_t *opt = d + 4;
+                    uint16_t ol = cl - 4;
+
+                    /* MTU option: the most the iPod accepts in one SDU */
+                    while (ol >= 2 && ol >= 2 + opt[1]) {
+                        if ((opt[0] & 0x7f) == 0x01 && opt[1] == 2) {
+                            s->ch_omtu[dcid - 0x40] = opt[2] | opt[3] << 8;
+                        }
+                        ol -= 2 + opt[1];
+                        opt += 2 + opt[1];
+                    }
 
                     o[0] = h;
                     o[1] = h >> 8;
