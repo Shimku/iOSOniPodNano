@@ -13,9 +13,10 @@
 #        put at Apps/Data/TinyLLM/model.bin). Skipped without NANOAPPS_IOS_C.
 #  crc:  a damaged map is refused; none: no map, no device.
 set -u
-B=$1; Q=$2; W=$3; M=$4; A=${5:-}
-T=$(dirname "$0")
-mkdir -p "$W"
+mkdir -p "$3"
+B=$(realpath "$1"); Q=$(realpath "$2"); W=$(realpath "$3"); M=$(realpath "$4")
+A=${5:+$(realpath "$5")}
+T=$(realpath "$(dirname "$0")")
 fail=0
 say() { echo "  $*"; }
 bad() { echo "  FAIL: $*"; fail=1; }
@@ -24,18 +25,19 @@ boot() {	# name dir commands...
 	n=$1; d=$2; shift 2
 	: > "$W/$n.in"
 	sha256sum "$d/store.bin" > "$W/$n.store.sha"
-	NANO7_FMC_TRACE="$W/$n.fmc" NANO7_CTL_FILE="$W/$n.in" timeout -s KILL 120 "$Q" \
+	# run in WORKDIR: NanoEmu keeps its saved state in the current folder
+	(cd "$W" && exec env NANO7_FMC_TRACE="$W/$n.fmc" NANO7_CTL_FILE="$W/$n.in" timeout -s KILL 120 "$Q" \
 	  -M nano7,entry=0x0a000000,cpsr=0xd3,nand-store="$d/store.bin" \
 	  -device loader,file="$B",addr=0x0a000000,force-raw=on \
 	  -device loader,file="$d/map.bin",addr=0x0be80000,force-raw=on \
-	  -display none > "$W/$n.log" 2>&1 &
+	  -display none > "$W/$n.log" 2>&1) &
 	pid=$!
 	i=0; until grep -aq 'Run /init' "$W/$n.log" || [ $i -ge 60 ]; do sleep 1; i=$((i+1)); done
 	sleep 3
 	for c in "$@"; do printf '%s\n' "$c" >> "$W/$n.in"; done
 	printf 'echo TEST""_END\n' >> "$W/$n.in"
 	i=0; until grep -aq 'TEST_END' "$W/$n.log" || [ $i -ge 90 ]; do sleep 1; i=$((i+1)); done
-	kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null
+	kill $pid 2>/dev/null; wait $pid 2>/dev/null   # timeout passes it on to NanoEmu
 	grep -av 'nano7-fmc\|nano7-touch' "$W/$n.log" > "$W/$n.out"
 	sha256sum -c --quiet "$W/$n.store.sha" || bad "$n: the flash store file changed"
 	# every command byte written to the FMC must be a read command
