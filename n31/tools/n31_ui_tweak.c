@@ -73,6 +73,7 @@ extern int class_addMethod(Class cls, SEL name, IMP imp, const char *types);
 extern const char *method_getTypeEncoding(Method m);
 extern int strcmp(const char *a, const char *b);
 extern int strncmp(const char *a, const char *b, unsigned long n);
+extern int strcasecmp(const char *a, const char *b);
 extern char *strstr(const char *a, const char *b);
 extern int printf(const char *f, ...);
 extern void *dlopen(const char *path, int mode);
@@ -3493,6 +3494,62 @@ static void hook_win_makekey_orderfront(id self, SEL _cmd, id sender) {
     apply_window_gpu_scale(self);
 }
 
+/* Developer opt-in: an app can choose its own default zoom mode in Info.plist,
+ * so apps laid out for the 240x432 nano screen do not need a com.n31. bundle ID:
+ *
+ *   <key>N31DisplayMode</key><string>native</string>
+ *
+ * Values: "native" (Sharper Text, 240x432 UIKit layout), "compatible" (More
+ * Compatible), "fit" (Scale to Fit), "fill" (Scale to Fill), "stretch" (Stretch
+ * to Fill). A user choice in Settings -> Zoom still wins over this. Returns -1
+ * when the app does not set the key or its Info.plist cannot be found. */
+static int n31_mode_from_name(const char *v) {
+    if (!v) return -1;
+    if (!strcasecmp(v, "native"))     return N31_SCALE_NATIVE;
+    if (!strcasecmp(v, "compatible")) return N31_SCALE_COMPAT;
+    if (!strcasecmp(v, "fit"))        return N31_SCALE_FIT;
+    if (!strcasecmp(v, "fill"))       return N31_SCALE_FILL;
+    if (!strcasecmp(v, "stretch"))    return N31_SCALE_STRETCH;
+    return -1;
+}
+
+static id n31_info_dict_for_bundle_id(const char *bid) {
+    /* Inside the app itself: its own main bundle. */
+    Class clsBundle = objc_getClass("NSBundle");
+    if (!clsBundle) return NULL;
+    id mb = MSG_ID((id)clsBundle, sel_registerName("mainBundle"));
+    id mbid = mb ? MSG_ID(mb, sel_registerName("bundleIdentifier")) : NULL;
+    const char *ms = mbid ? MSG_CSTR(mbid, sel_registerName("UTF8String")) : NULL;
+    if (ms && strcmp(ms, bid) == 0)
+        return MSG_ID(mb, sel_registerName("infoDictionary"));
+    /* In SpringBoard (launch image scaling): look the app up by identifier. */
+    Class clsCtl = objc_getClass("SBApplicationController");
+    if (!clsCtl) return NULL;
+    id ctl = MSG_ID((id)clsCtl, sel_registerName("sharedInstance"));
+    if (!ctl) return NULL;
+    id app = NULL;
+    SEL sByBid  = sel_registerName("applicationWithBundleIdentifier:");
+    SEL sByDisp = sel_registerName("applicationWithDisplayIdentifier:");
+    if (MSG_BOOL1(ctl, sel_registerName("respondsToSelector:"), (id)sByBid))
+        app = MSG_ID1(ctl, sByBid, nsstr(bid));
+    else if (MSG_BOOL1(ctl, sel_registerName("respondsToSelector:"), (id)sByDisp))
+        app = MSG_ID1(ctl, sByDisp, nsstr(bid));
+    if (!app || !MSG_BOOL1(app, sel_registerName("respondsToSelector:"), (id)sel_registerName("path")))
+        return NULL;
+    id path = MSG_ID(app, sel_registerName("path"));
+    id b = path ? MSG_ID1((id)clsBundle, sel_registerName("bundleWithPath:"), path) : NULL;
+    return b ? MSG_ID(b, sel_registerName("infoDictionary")) : NULL;
+}
+
+static int n31_info_plist_mode(const char *bid) {
+    id info = n31_info_dict_for_bundle_id(bid);
+    if (!info) return -1;
+    id v = MSG_ID1(info, sel_registerName("objectForKey:"), nsstr("N31DisplayMode"));
+    if (!v || !MSG_BOOL1(v, sel_registerName("respondsToSelector:"), (id)sel_registerName("UTF8String")))
+        return -1;
+    return n31_mode_from_name(MSG_CSTR(v, sel_registerName("UTF8String")));
+}
+
 /* Built-in default scaling mode when user has no override in com.n31.appscaling.plist */
 static int default_mode_for_bundle_id(const char *bid) {
     if (!bid || !bid[0]) return N31_SCALE_NATIVE;
@@ -3514,6 +3571,10 @@ static int default_mode_for_bundle_id(const char *bid) {
      * default to Native 240x432 (Adaptive: Sharper Text). */
     if (strncmp(bid, "com.apple.", 10) == 0 || strncmp(bid, "com.n31.", 8) == 0)
         return N31_SCALE_NATIVE;
+
+    /* Third-party apps that declare N31DisplayMode in their Info.plist */
+    int declared = n31_info_plist_mode(bid);
+    if (declared >= 0) return declared;
 
     /* Third-party apps & games: default to Scale to Fill */
     return N31_SCALE_FILL;
