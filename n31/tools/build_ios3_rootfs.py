@@ -94,6 +94,22 @@ BTSERVER_PATCHES = [
         bytes.fromhex("0c009de5803383e0003082e50000a0e10000a0e1"),
         "A2DPService::SendThread RTP timestamp in audio samples (SBC num_frames*128)",
     ),
+    # The H4 UART reader gives each incoming HCI packet 10 ms (20 ms in its twin) to be read
+    # and handled, else it calls the transport broken and resets the controller. Handling the
+    # pairing result (keychain writes) took seconds in NanoEmu while SpringBoard was busy, so the
+    # A2DP connection after pairing died with OI_SLOG_ERROR 58,398 and BM3 STATUS 129. Allow ~2 s.
+    (
+        0xC4110,
+        bytes.fromhex("0a00a0e325ffffeb"),
+        bytes.fromhex("7f0ea0e325ffffeb"),
+        "BLUEmagic H4 receive: per-packet timeout 10 ms -> 2032 ms",
+    ),
+    (
+        0xC4BB8,
+        bytes.fromhex("1400a0e319ffffeb"),
+        bytes.fromhex("7f0ea0e319ffffeb"),
+        "BLUEmagic H4 receive (twin): per-packet timeout 20 ms -> 2032 ms",
+    ),
 ]
 
 # Skip registering nonexistent IOAudio2Transformer HW codecs in AudioCodecs
