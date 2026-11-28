@@ -1,0 +1,56 @@
+/* nanort: a small bare-metal runtime for the iPod nano 7G, booted by the
+ * same xboot handoff as iOS, so an app gets the whole 64 MiB of DRAM. */
+#ifndef NANORT_H
+#define NANORT_H
+#include <stdint.h>
+#include <stddef.h>
+
+#define NR_LCD_W 240
+#define NR_LCD_H 432
+
+/* memory map (physical = virtual) */
+#define NR_DRAM_BASE   0x08000000u
+#define NR_BUNDLE_BASE 0x09e00000u   /* where the bundle is loaded */
+#define NR_RESERVED    0x0bd00000u   /* page table + stacks above this */
+#define NR_FB0         0x0be00000u   /* 240 x 432 x 4 = 414720 bytes */
+#define NR_FB1         0x0bd20000u   /* second buffer, inside the reserved area */
+#define NR_LOGBUF      0x0bf00000u
+
+/* console / time */
+void     nr_putc(char c);
+void     nr_puts(const char *s);
+void     nr_printf(const char *fmt, ...);
+uint64_t nr_time_us(void);
+void     nr_delay_us(uint32_t us);
+
+/* display: draw into nr_fb(), then nr_present() */
+uint32_t *nr_fb(void);
+void      nr_present(void);
+void      nr_dcache_clean_range(const void *p, uint32_t n);
+
+/* touch: returns 1 and fills x/y/down when a new report arrived */
+typedef struct { int x, y, down; } nr_touch_t;
+int  nr_touch_init(void);
+int  nr_touch_poll(nr_touch_t *t);
+
+/* memory: everything not used by the image, the bundle files and the
+ * frame buffer is one heap */
+void    *nr_alloc(uint32_t n);
+void     nr_free(void *p);
+uint32_t nr_heap_free(void);
+uint32_t nr_heap_largest(void);
+
+/* files packed into the bundle by pack.py (read-only) */
+const void *nr_file(const char *path, uint32_t *size);
+
+/* boot args command line from the bundle */
+const char *nr_cmdline(void);
+
+void *memset(void *d, int c, size_t n);
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+int   memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+int   strcmp(const char *a, const char *b);
+int   strncmp(const char *a, const char *b, size_t n);
+#endif
