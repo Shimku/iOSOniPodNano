@@ -159,8 +159,12 @@ test: $(OUT)/linux-nano7.bin
 	sh tests/nand_ro_build.sh $(KSRC) $(KOUT) $(CROSS)
 
 # NanoEmu test of the read-only flash driver (needs mkfs.fat and mtools)
-nand-test: $(OUT)/linux-nano7.bin
-	sh tests/nand_emu.sh $< $(QEMU) $(OUT)/nand-test
+# NANOAPPS_IOS_C=/path/to/NanoApps/apps/ios/ios.c adds the test of the iOS
+# app's own map code (NanoApps branch cursor/linux-nand-map).
+NANOAPPS_IOS_C ?=
+nand-test: $(OUT)/linux-nano7.bin $(TLLM_DIR)/model-260K.bin
+	rm -rf $(OUT)/nand-test
+	sh tests/nand_emu.sh $< $(QEMU) $(OUT)/nand-test $(TLLM_DIR)/model-260K.bin $(NANOAPPS_IOS_C)
 
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)

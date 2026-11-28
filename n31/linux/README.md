@@ -3,7 +3,8 @@
 A mainline Linux kernel started by the same xboot handoff that starts iOS
 and nanort. It runs from memory only: a busybox shell on the iPod's screen
 and on the serial console, the touch screen and buttons as input devices.
-There is no storage driver, so nothing is ever written to the iPod.
+The iPod's own files can be read (read-only flash driver, below); the
+driver has no way to write or erase the flash.
 
 Status: runs in NanoEmu. Not yet run on an iPod.
 
@@ -81,6 +82,29 @@ Each one follows what iOS does on the same hardware
   It uses `n31_touch_transport.c` from this repository (MIT), copied into
   the kernel tree at build time.
 
+- `nand.c`: the iPod's flash, read-only, as `/dev/nanda` (the iPod's data
+  volume). Same reads as the iOS kernel (`n31_nand.c` in this repository's xnu): the
+  iOS app looks every block of the volume up in the iPod software's own
+  tables before Linux starts and leaves a map ("N31N" v1, with a CRC) at
+  0x0be80000; the driver checks the map, finds the read mode with a test
+  read, and reads 16 KB flash pages by DMA. Every 4 KB block carries its
+  FTL tag (its block number); a wrong tag gives an I/O error, never wrong
+  data. Linux mounts the volume read-only at `/mnt/ipod` at start.
+  No write path is compiled in at all:
+  - only read commands (0x90 ID, 0x0a/0x37 read setup, 0x77/0x7d/0x79/0x7a
+    status and start) and read transfer values can be sent, checked at
+    build time (`BUILD_BUG_ON_MSG`, one function does every register write,
+    and only to read registers);
+  - no reset, no set-feature, no program, no erase;
+  - `tools/check_nand_ro.py` checks the source before every kernel build,
+    and `tests/nand_ro_build.sh` (in `make test`) plants 20 kinds of write
+    path in a copy of the driver and checks that each one stops the build;
+  - the block device is read-only (writes refused, `EROFS` on open for
+    writing, the disk marked read-only).
+  No map (older app, other flash geometry, more than 32000 runs) means no
+  device. `/sys/block/nanda/nand_stats` shows reads, cache hits and tag
+  errors.
+
 `kernel/0001-arm-add-mach-nano7.patch` adds the folder to the kernel's ARM
 build. `kernel/nano7.config` is the kernel configuration (on top of
 `allnoconfig`).
@@ -97,8 +121,11 @@ the serial console and one on the iPod's screen.
   the keyboard (more lines of text).
 - `paint` (`initramfs/paint.c`): draw with a finger, buttons light up a
   mark, Play clears the screen, Power goes back to the shell.
-- `story [start text]` (`initramfs/story.c`): Tiny LLM with the small 260K
-  story model, as a normal Linux program.
+- `story [start text]` (`initramfs/story.c`): Tiny LLM as a normal Linux
+  program. It uses the model the Tiny LLM app keeps on the iPod
+  (`/Apps/Data/TinyLLM/model.bin`, read through `/mnt/ipod`) when it is
+  there and fits in memory, otherwise the small 260K model built in.
+  `story -m FILE` picks a model file.
 
 ## Tests
 
@@ -113,9 +140,22 @@ refused). `make dirty` builds a test-only bundle whose check program first
 leaves the hardware messy (other timers running, all interrupts on, the
 screen bridge busy) before Linux starts.
 
+`make nand-test` (NanoEmu, about 30 s) builds a 48 MB FAT32 volume with
+4 KB sectors, scatters it over an emulated flash with the iOS page layout
+and some bad banks (`tests/nand_store.py`), and checks: Linux mounts it
+read-only by itself and every file is identical; six kinds of write are
+refused; the flash file is unchanged and the flash saw nothing but read
+commands; a wrong map run gives I/O errors and no wrong data; a damaged or
+missing map gives no device. With `NANOAPPS_IOS_C=.../apps/ios/ios.c`
+(NanoApps `cursor/linux-nand-map`) it also runs the iOS app's own map code
+on the computer against the volume (`tests/app_volmap.py`), boots with the
+app's map, and checks that `story` tells a story with the model stored on
+the emulated iPod.
+
 ## On a real iPod
 
 The iOS app branch `cursor/linux-boot` (NanoApps) shows a "Linux" row when
 `/iOS/linux.bin` is on the iPod and starts it through the same checked path
-as nanort (never Auto-Boot). See PR notes 19 for what has not been checked
-on hardware yet.
+as nanort (never Auto-Boot). The storage map comes from the branch
+`cursor/linux-nand-map`; without it Linux runs without the iPod's files.
+See PR notes 19 and 20 for what has not been checked on hardware yet.

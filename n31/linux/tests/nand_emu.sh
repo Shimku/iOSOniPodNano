@@ -1,14 +1,19 @@
 #!/bin/sh
 # NanoEmu test of the read-only flash driver (see tests/nand_store.py).
-# Usage: tests/nand_emu.sh BUNDLE QEMU WORKDIR
-#  ok:   mount the FAT volume read-only, every file must match the host;
+# Usage: tests/nand_emu.sh BUNDLE QEMU WORKDIR MODEL [NANOAPPS_IOS_C]
+#  ok:   Linux mounts the FAT volume read-only at /mnt/ipod by itself; every
+#        file must match the host;
 #        writes of every kind must fail; the flash store file and the
 #        FMC command trace must show nothing but reads.
 #  bad:  one map run points at the wrong flash pages: those blocks must
 #        give I/O errors (FTL tag check), never wrong data.
+#  app:  the map made by the iOS app's own code (NanoApps apps/ios/ios.c,
+#        run on this computer by tests/app_volmap.py) instead of the test's
+#        map: same files; story uses the Tiny LLM model on the iPod (MODEL,
+#        put at Apps/Data/TinyLLM/model.bin). Skipped without NANOAPPS_IOS_C.
 #  crc:  a damaged map is refused; none: no map, no device.
 set -u
-B=$1; Q=$2; W=$3
+B=$1; Q=$2; W=$3; M=$4; A=${5:-}
 T=$(dirname "$0")
 mkdir -p "$W"
 fail=0
@@ -43,7 +48,7 @@ boot() {	# name dir commands...
 	say "$n: commands $(tr '\n' ' ' < "$W/$n.cmds")| transfers $gos"
 }
 
-python3 "$T/nand_store.py" "$W/ok" --seed 7 >/dev/null 2>&1
+python3 "$T/nand_store.py" "$W/ok" --seed 7 --model "$M" >/dev/null 2>&1
 python3 "$T/nand_store.py" "$W/bad" --seed 7 --bad-map >/dev/null 2>&1
 mkdir -p "$W/crc" "$W/none"
 cp "$W/ok/store.bin" "$W/crc/"; cp "$W/ok/store.bin" "$W/none/"
@@ -52,8 +57,8 @@ d=bytearray(open('$W/ok/map.bin','rb').read()); d[-5]^=0x40
 open('$W/crc/map.bin','wb').write(d)"
 head -c 8192 /dev/zero > "$W/none/map.bin"
 
-boot ok "$W/ok" \
-  'mkdir -p /mnt/ipod && mount -t vfat -o ro /dev/nanda /mnt/ipod && echo MOUNT""_OK' \
+MOUNTED='grep -q "nanda /mnt/ipod vfat ro" /proc/mounts && echo MOUNT""_OK'
+boot ok "$W/ok" "$MOUNTED" \
   'cd /mnt/ipod && find . -type f -exec sha256sum {} \; | sed "s#  \./#  #" | sort -k2 | sed "s/^/SUM /"; cd /' \
   'echo x > /mnt/ipod/new.txt || echo W1""_REFUSED' \
   'rm -f /mnt/ipod/Notes/hello.txt || echo W2""_REFUSED' \
@@ -62,7 +67,7 @@ boot ok "$W/ok" \
   'echo hi > /dev/nanda || echo W5""_REFUSED' \
   'mount -t vfat /dev/nanda /mnt/ipod; grep -q "nanda /mnt/ipod vfat ro" /proc/mounts && echo W6""_RO_ONLY' \
   'cat /sys/block/nanda/nand_stats'
-grep -q MOUNT_OK "$W/ok.out" && say "ok: mounted read-only" || bad "ok: mount"
+grep -q MOUNT_OK "$W/ok.out" && say "ok: mounted read-only at /mnt/ipod at start" || bad "ok: mount"
 grep '^SUM ' "$W/ok.out" | sed 's/^SUM //; s/\r$//' > "$W/ok.sums"
 if sort -k2 "$W/ok/files.sha256" | cmp -s - "$W/ok.sums"; then
 	say "ok: all $(wc -l < "$W/ok.sums") files identical to the host's"
@@ -72,8 +77,7 @@ fi
 for k in W1 W2 W3 W4 W5 W6; do grep -q "${k}_" "$W/ok.out" || bad "ok: write test $k not refused"; done
 say "ok: 6 kinds of write refused ($(grep -a 'page_reads' "$W/ok.out" | tr -d '\r'))"
 
-boot bad "$W/bad" \
-  'mkdir -p /mnt/ipod && mount -t vfat -o ro /dev/nanda /mnt/ipod && echo MOUNT""_OK' \
+boot bad "$W/bad" "$MOUNTED" \
   'cd /mnt/ipod && find . -type f -exec sha256sum {} \; | sed "s#  \./#  #" | sort -k2 | sed "s/^/SUM /"; cd /' \
   "dd if=/dev/nanda of=/dev/null bs=4096 skip=$(cut -d' ' -f1 "$W/bad/bad-run.txt") count=1 || echo R""_REFUSED"
 grep '^SUM ' "$W/bad.out" | sed 's/^SUM //; s/\r$//' > "$W/bad.sums"
@@ -84,6 +88,33 @@ if [ "$wrong" -eq 0 ] && [ "$tags" -gt 0 ] && [ "$missing" -ge 1 ] && grep -q R_
 	say "bad: wrong map run refused ($tags tag errors, $missing file(s) unreadable, 0 wrong data)"
 else
 	bad "bad: wrong=$wrong tags=$tags missing=$missing"
+fi
+
+if [ -n "$A" ]; then
+	mkdir -p "$W/app"; cp "$W/ok/store.bin" "$W/app/"
+	if python3 "$T/app_volmap.py" "$A" "$W/ok" "$W/app/map.bin" > "$W/app.volmap" 2>&1; then
+		say "app: $(tail -1 "$W/app.volmap")"
+		boot app "$W/app" "$MOUNTED" \
+		  'cd /mnt/ipod && find . -type f -exec sha256sum {} \; | sed "s#  \./#  #" | sort -k2 | sed "s/^/SUM /"; cd /' \
+		  'story Once upon a time 2>&1 | head -c 2000; echo' \
+		  'cat /etc/banner'
+		grep '^SUM ' "$W/app.out" | sed 's/^SUM //; s/\r$//' > "$W/app.sums"
+		if grep -q MOUNT_OK "$W/app.out" && sort -k2 "$W/ok/files.sha256" | cmp -s - "$W/app.sums"; then
+			say "app: mounted, all $(wc -l < "$W/app.sums") files identical"
+		else
+			bad "app: files differ with the app's map"
+		fi
+		if grep -aq 'model: /mnt/ipod/Apps/Data/TinyLLM/model.bin' "$W/app.out" &&
+		   grep -aq 'tokens/s' "$W/app.out"; then
+			say "app: story used the model on the iPod ($(grep -a 'tokens/s' "$W/app.out" | tr -d '\r'))"
+		else
+			bad "app: story did not use the iPod's model"
+		fi
+	else
+		bad "app: the app's map code failed: $(tail -2 "$W/app.volmap" | tr '\n' ' ')"
+	fi
+else
+	say "app: skipped (give NANOAPPS_IOS_C=.../apps/ios/ios.c from NanoApps cursor/linux-nand-map)"
 fi
 
 boot crc "$W/crc" 'ls /dev/nanda || echo NO""_DEVICE'

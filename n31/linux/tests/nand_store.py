@@ -9,11 +9,14 @@ rule as the iOS kernel (n31_nand.c vpn_to_phys), with some blocks missing
 from the map (they read as zeros) and some erase blocks with a bad bank.
 Each 4 KB sector carries its FTL tag (meta[2] = FTL block number).
 
-Usage: tests/nand_store.py OUTDIR [--seed N] [--bad-map]
+Usage: tests/nand_store.py OUTDIR [--seed N] [--bad-map] [--model FILE]
   OUTDIR/volume.img    the FAT32 volume (made with mkfs.fat and mtools)
   OUTDIR/store.bin     NanoEmu nand-store= file
   OUTDIR/map.bin       manifest, loaded at 0x0be80000
   OUTDIR/files.sha256  sha256 of every file on the volume (path relative)
+  OUTDIR/truth.txt     the FTL view (for the iOS app's map code, app_volmap.py)
+--model puts FILE at Apps/Data/TinyLLM/model.bin, where the Tiny LLM app
+keeps its model (for the story test).
 --bad-map points one run of the map at the wrong flash pages: the driver
 must refuse those blocks (wrong FTL tag) instead of returning wrong data.
 """
@@ -22,6 +25,7 @@ import hashlib, os, random, struct, subprocess, sys, zlib
 out = sys.argv[1]
 seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else 7
 bad_map = "--bad-map" in sys.argv
+model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else None
 rnd = random.Random(seed)
 os.makedirs(out, exist_ok=True)
 
@@ -30,8 +34,8 @@ VOL_MB = 48
 img = os.path.join(out, "volume.img")
 with open(img, "wb") as f:
     f.truncate(VOL_MB << 20)
-subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", "-n", "IPOD", "-S", "512",
-                "-s", "8", "-i", "1d07a110", "--invariant", img],
+subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", "-n", "IPOD", "-S", "4096",
+                "-s", "1", "-i", "1d07a110", "--invariant", img],
                check=True, stdout=subprocess.DEVNULL)
 tree = {
     "iPod_Control/Device/SysInfo": b"ModelNumStr: test\n",
@@ -43,6 +47,8 @@ tree = {
     "Notes/hello.txt": b"Hello from the iPod's own storage, read by Linux.\n",
     "empty.txt": b"",
 }
+if model:
+    tree["Apps/Data/TinyLLM/model.bin"] = open(model, "rb").read()
 os.makedirs(os.path.join(out, "src"), exist_ok=True)
 env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
 dirs = sorted({os.path.dirname(p) for p in tree if os.path.dirname(p)})
@@ -117,6 +123,16 @@ while blk < nblk:
         seq += 1
         pages.setdefault((ce, row), {})[sect] = (meta, vol[(blk + i) * 4096:(blk + i + 1) * 4096])
     blk += run
+
+# what the iPod software's translation tables would say (for the iOS app
+# test, tests/app_volmap.py): FTL block -> virtual page, before --bad-map
+with open(os.path.join(out, "truth.txt"), "w") as f:
+    f.write("%d %d %d\n" % (FTL_BASE, nblk, UNMAPPED))
+    for e in extents:
+        if e[2] != UNMAPPED:
+            f.write("%d %d %d\n" % (e[3], e[1], e[2]))
+with open(os.path.join(out, "bm.bin"), "wb") as f:
+    f.write(bytes(bm))
 
 if bad_map:     # point one mapped run (not block 0) at another run's pages
     real = [i for i, e in enumerate(extents) if e[2] != UNMAPPED and e[0] > 64]

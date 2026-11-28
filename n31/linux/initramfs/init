@@ -7,6 +7,15 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 hostname ipod-nano
+# The iPod's own files, read-only (the flash driver has no way to write;
+# see kernel/arch/arm/mach-nano7/nand.c). Nothing there when the iOS app
+# did not leave a storage map.
+mkdir -p /mnt/ipod
+if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod; then
+    IPOD_FILES="iPod files (read-only): /mnt/ipod"
+else
+    IPOD_FILES="iPod files: not available"
+fi
 banner() {
     echo "Linux on the iPod nano 7G"
     echo "$(uname -sr), $(grep MemTotal /proc/meminfo | tr -s ' ')"
@@ -14,6 +23,7 @@ banner() {
     echo "Vol +/-: history, Play: enter, Power: keyboard"
     echo "on/off. paint: draw (Power ends it)."
     echo "Hold Home 2 s: back to the iPod."
+    echo "$IPOD_FILES"
 }
 banner > /etc/banner
 echo 'cat /etc/banner' > /etc/profile

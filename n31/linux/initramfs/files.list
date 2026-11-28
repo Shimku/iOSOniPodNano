@@ -8,6 +8,7 @@ dir /root 700 0 0
 dir /etc 755 0 0
 dir /bin 755 0 0
 dir /sbin 755 0 0
+dir /mnt 755 0 0
 dir /usr 755 0 0
 dir /usr/bin 755 0 0
 dir /usr/sbin 755 0 0
