@@ -23,6 +23,7 @@ MUSL_SHA256   := a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e
 MUSL_URL      := https://musl.libc.org/releases/musl-$(MUSL_VER).tar.gz
 
 KSRC    := $(OUT)/linux-$(LINUX_VER)
+TOUCH   := $(ROOT)/xnu/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform
 KOUT    := $(OUT)/kernel
 BBSRC   := $(OUT)/busybox-$(BUSYBOX_VER)
 MUSLSRC := $(OUT)/musl-$(MUSL_VER)
@@ -46,6 +47,7 @@ $(OUT)/.src-linux:
 	$(call fetch,$(LINUX_URL),$(LINUX_SHA256))
 	rm -rf $(KSRC) && tar -C $(OUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
 	cp -r kernel/arch $(KSRC)/
+	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	patch -d $(KSRC) -p1 < kernel/0001-arm-add-mach-nano7.patch
 	touch $@
 
@@ -76,8 +78,11 @@ $(BBSRC)/busybox: $(SYSROOT)/lib/libc.a $(OUT)/.src-busybox busybox.config
 	$(MAKE) -C $(BBSRC) oldconfig </dev/null >/dev/null
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(MAKE) -C $(BBSRC) CROSS_COMPILE=$(CROSS) CC=$(UCC) -j$(JOBS) >/dev/null
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox
-	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#" initramfs/files.list > $@
+$(OUT)/paint: initramfs/paint.c $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -o $@ $<
+
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint
+	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
@@ -87,8 +92,9 @@ $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
 	echo 'CONFIG_INITRAMFS_COMPRESSION_NONE=y' >> $(KOUT)/nano7.fragment
 	$(KMAKE) KCONFIG_ALLCONFIG=$(KOUT)/nano7.fragment allnoconfig >/dev/null
 
-$(KOUT)/arch/arm/boot/zImage: $(KOUT)/.config $(wildcard kernel/arch/arm/mach-nano7/*) $(OUT)/initramfs.list
+$(KOUT)/arch/arm/boot/zImage: $(KOUT)/.config $(wildcard kernel/arch/arm/mach-nano7/* kernel/arch/arm/mach-nano7/*/*) $(OUT)/initramfs.list FORCE_KCHECK
 	cp -r kernel/arch $(KSRC)/
+	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	$(KMAKE) zImage
 
 $(OUT)/nano7.dtb: nano7.dts $(KOUT)/arch/arm/boot/zImage
@@ -111,4 +117,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean
+.PHONY: all run clean FORCE_KCHECK
+FORCE_KCHECK:

@@ -13,6 +13,7 @@ banner() {
     uname -sr
     echo "$(grep -c ^processor /proc/cpuinfo) CPU, $(grep MemTotal /proc/meminfo | tr -s ' ')"
     echo "Type commands on the serial console."
+    echo "paint: draw with a finger. Hold Home 2 s: back to the iPod."
     echo
 }
 banner > /dev/tty1

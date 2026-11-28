@@ -1,2 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-y += timer.o console.o lcd.o
+obj-y += timer.o console.o lcd.o buttons.o touch.o n31_touch_transport.o
+
+# n31_touch_transport.c and IOS7LeoTouchTransport.h are copied in at build
+# time, unchanged, from the iOS kernel tree of this repository (MIT); the N31
+# board define turns the file on, and compat/ maps its <stdint.h> and
+# <string.h> to the kernel's.
+CFLAGS_n31_touch_transport.o := -I$(src)/compat -DBOARD_CONFIG_S5L8740_N31 \
+	-Wno-declaration-after-statement -Wno-unused-function
+CFLAGS_touch.o := -I$(src)/compat

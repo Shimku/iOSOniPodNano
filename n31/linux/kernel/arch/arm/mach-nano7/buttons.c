@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * iPod nano 7G buttons, polled every 20 ms (same sequence as nanort's
+ * buttons.c, which follows the iOS kernel's N31PMU.cpp):
+ *   Home, Power and Play/Pause from the PMU on I2C1 (0x3c900000, slave
+ *   0x73, register 7 bit 4 Home, bit 5 Power, register 8 bit 1 Play);
+ *   Volume +/- are active-low GPIOs (0x3cf000a4 bits 0 and 1).
+ * Reported as KEY_HOME, KEY_POWER, KEY_PLAYPAUSE, KEY_VOLUMEUP/DOWN.
+ *
+ * Holding Home for 2 seconds restarts the iPod (watchdog), whatever Linux
+ * is doing, like nanort's way back to the iPod software.
+ */
+#include <linux/delay.h>
+#include <linux/input.h>
+#include <linux/io.h>
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/reboot.h>
+#include <linux/workqueue.h>
+
+#define PMU_ADDR	0x73
+#define BYTE_DONE	0x100
+#define STOP_DONE	0x2000
+#define HOME_HOLD_MS	2000
+
+struct nano7_btn {
+	void __iomem *i2c, *clk, *gpio;
+	struct input_dev *input;
+	struct delayed_work work;
+	u8 r7_idle, r8_idle;
+	u32 pmu, pending, pending_cnt, reported, stops_lost;
+	unsigned long home_since;
+};
+
+static u32 r32(struct nano7_btn *b, u32 off)
+{
+	u32 v;
+
+	dsb(sy);
+	v = readl(b->i2c + off);
+	dsb(sy);
+	return v;
+}
+
+static void w32(struct nano7_btn *b, u32 off, u32 v)
+{
+	writel(v, b->i2c + off);
+	dsb(sy);
+}
+
+static void i2c1_init(struct nano7_btn *b)
+{
+	writel(readl(b->clk + 0x4c) & ~0x40u, b->clk + 0x4c);
+	writel(readl(b->clk + 0x6c) & ~0x1000u, b->clk + 0x6c);
+	w32(b, 0x08, 0x40); w32(b, 0x14, 1); w32(b, 0x18, 0); w32(b, 0x04, 0x80);
+	w32(b, 0x00, 0); w32(b, 0x04, 0); w32(b, 0x0c, 0x40); w32(b, 0x00, 0x181);
+	w32(b, 0x04, 0x10); w32(b, 0x28, 0);
+	w32(b, 0x20, BYTE_DONE | STOP_DONE);
+}
+
+static bool byte_done(struct nano7_btn *b)
+{
+	ktime_t t0 = ktime_get();
+	int i;
+
+	for (i = 0; i < 65536; i++) {
+		if ((r32(b, 0x20) & BYTE_DONE) || !(r32(b, 0x04) & 0x20))
+			return true;
+		if (ktime_us_delta(ktime_get(), t0) >= 5000)
+			break;
+	}
+	return false;
+}
+
+static void resume_ack(struct nano7_btn *b, u32 ack)
+{
+	w32(b, 0x00, (r32(b, 0x00) & ~0x90u) | ack);
+	w32(b, 0x20, BYTE_DONE);
+	w32(b, 0x00, r32(b, 0x00));
+}
+
+static void i2c_stop(struct nano7_btn *b, u32 mode)
+{
+	u32 tries = b->stops_lost >= 4 ? 1 : 10;
+	bool done = false;
+	ktime_t t0;
+	int i;
+
+	w32(b, 0x20, STOP_DONE);
+	w32(b, 0x00, r32(b, 0x00) | 0x2000);
+	while (tries-- && !done) {
+		w32(b, 0x04, mode);
+		resume_ack(b, 0x80);
+		t0 = ktime_get();
+		for (i = 0; i < 8192; i++) {
+			if ((r32(b, 0x20) & STOP_DONE) || !(r32(b, 0x04) & 0x20)) {
+				done = true;
+				break;
+			}
+			if (ktime_us_delta(ktime_get(), t0) >= 1000)
+				break;
+		}
+	}
+	if (!done) {
+		b->stops_lost++;
+		i2c1_init(b);
+		return;
+	}
+	b->stops_lost = 0;
+	w32(b, 0x00, r32(b, 0x00) & ~0x2010u);
+	w32(b, 0x20, BYTE_DONE | STOP_DONE);
+	w32(b, 0x00, r32(b, 0x00));
+}
+
+static bool i2c_start(struct nano7_btn *b, u32 mode, u8 addr8)
+{
+	ktime_t t0;
+
+	udelay(30);
+	t0 = ktime_get();
+	while ((r32(b, 0x04) & 0x20) && ktime_us_delta(ktime_get(), t0) < 1000)
+		;
+	w32(b, 0x20, BYTE_DONE | STOP_DONE);
+	w32(b, 0x00, 0x181);
+	w32(b, 0x04, mode);
+	w32(b, 0x0c, addr8);
+	w32(b, 0x04, mode | 0x20);
+	if (!byte_done(b))
+		return false;
+	return (r32(b, 0x04) & 1) == 0;
+}
+
+static bool pmu_read(struct nano7_btn *b, u8 reg, u8 *out, u32 len)
+{
+	int attempt;
+	u32 i;
+
+	for (attempt = 0; attempt < 2; attempt++) {
+		bool ok = true;
+
+		if (!i2c_start(b, 0xd0, PMU_ADDR << 1)) {
+			i2c_stop(b, 0xd0);
+			continue;
+		}
+		w32(b, 0x0c, reg);
+		resume_ack(b, 0x80);
+		if (!byte_done(b) || (r32(b, 0x04) & 1)) {
+			i2c_stop(b, 0xd0);
+			continue;
+		}
+		i2c_stop(b, 0xd0);
+		if (!i2c_start(b, 0x90, (PMU_ADDR << 1) | 1)) {
+			i2c_stop(b, 0x90);
+			continue;
+		}
+		for (i = 0; i < len; i++) {
+			resume_ack(b, i + 1 < len ? 0x80 : 0x00);
+			if (!byte_done(b)) {
+				ok = false;
+				break;
+			}
+			out[i] = r32(b, 0x0c) & 0xff;
+		}
+		i2c_stop(b, 0x90);
+		if (ok)
+			return true;
+	}
+	return false;
+}
+
+static bool pmu_write(struct nano7_btn *b, u8 reg, u8 val)
+{
+	bool ok;
+
+	if (!i2c_start(b, 0xd0, PMU_ADDR << 1)) {
+		i2c_stop(b, 0xd0);
+		return false;
+	}
+	w32(b, 0x0c, reg);
+	resume_ack(b, 0x80);
+	if (!byte_done(b) || (r32(b, 0x04) & 1)) {
+		i2c_stop(b, 0xd0);
+		return false;
+	}
+	w32(b, 0x0c, val);
+	resume_ack(b, 0x80);
+	ok = byte_done(b) && !(r32(b, 0x04) & 1);
+	i2c_stop(b, 0xd0);
+	return ok;
+}
+
+static const struct { u32 bit; unsigned int code; } keymap[] = {
+	{ BIT(0), KEY_HOME }, { BIT(1), KEY_POWER }, { BIT(2), KEY_PLAYPAUSE },
+	{ BIT(3), KEY_VOLUMEUP }, { BIT(4), KEY_VOLUMEDOWN },
+};
+
+static void nano7_btn_poll(struct work_struct *w)
+{
+	struct nano7_btn *b = container_of(to_delayed_work(w), struct nano7_btn, work);
+	u32 cur = 0, v, changed;
+	u8 r[2], ev3;
+	int i;
+
+	v = readl(b->gpio + 0xa4);
+	if (!(v & 1))
+		cur |= BIT(3);
+	if (!(v & 2))
+		cur |= BIT(4);
+	if (pmu_read(b, 7, r, 2)) {
+		u32 next = 0;
+
+		if ((r[0] ^ b->r7_idle) & 0x10)
+			next |= BIT(0);
+		if ((r[0] ^ b->r7_idle) & 0x20)
+			next |= BIT(1);
+		if ((r[1] ^ b->r8_idle) & 0x02)
+			next |= BIT(2);
+		if (next == b->pending)
+			b->pending_cnt++;
+		else {
+			b->pending = next;
+			b->pending_cnt = 1;
+		}
+		if (b->pending_cnt >= 2 && next != b->pmu) {
+			/* acknowledge the PMU's button events, as iOS does */
+			if (pmu_read(b, 3, &ev3, 1) && ev3)
+				pmu_write(b, 3, ev3);
+			b->pmu = next;
+		}
+	}
+	cur |= b->pmu;
+
+	changed = cur ^ b->reported;
+	for (i = 0; i < ARRAY_SIZE(keymap); i++)
+		if (changed & keymap[i].bit)
+			input_report_key(b->input, keymap[i].code, !!(cur & keymap[i].bit));
+	if (changed)
+		input_sync(b->input);
+	b->reported = cur;
+
+	if (cur & BIT(0)) {
+		if (!b->home_since)
+			b->home_since = jiffies ? jiffies : 1;
+		else if (time_after(jiffies, b->home_since + msecs_to_jiffies(HOME_HOLD_MS))) {
+			pr_emerg("nano7: Home held for 2 seconds, restarting the iPod\n");
+			emergency_restart();
+		}
+	} else {
+		b->home_since = 0;
+	}
+	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
+}
+
+static int nano7_btn_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct nano7_btn *b;
+	u8 r[2], prev[2] = { 0xff, 0xff };
+	bool good = false;
+	struct resource *res;
+	int i, ret;
+
+	b = devm_kzalloc(dev, sizeof(*b), GFP_KERNEL);
+	if (!b)
+		return -ENOMEM;
+	for (i = 0; i < 3; i++) {
+		void __iomem *p;
+
+		res = platform_get_resource(pdev, IORESOURCE_MEM, i);
+		if (!res)
+			return -EINVAL;
+		/* CLKCON and GPIO are shared with other users: map, don't claim */
+		p = devm_ioremap(dev, res->start, resource_size(res));
+		if (!p)
+			return -ENOMEM;
+		if (i == 0)
+			b->i2c = p;
+		else if (i == 1)
+			b->clk = p;
+		else
+			b->gpio = p;
+	}
+
+	i2c1_init(b);
+	b->r7_idle = 0x30;
+	b->r8_idle = 0x02;
+	for (i = 0; i < 6 && !good; i++) {
+		if (!pmu_read(b, 7, r, 2))
+			continue;
+		if (r[0] == prev[0] && r[1] == prev[1] && (r[0] & 0x30) == 0x30 && (r[1] & 0x02) == 0x02)
+			good = true;
+		prev[0] = r[0];
+		prev[1] = r[1];
+		mdelay(2);
+	}
+	if (good) {
+		b->r7_idle = r[0];
+		b->r8_idle = r[1];
+	}
+
+	b->input = devm_input_allocate_device(dev);
+	if (!b->input)
+		return -ENOMEM;
+	b->input->name = "iPod nano buttons";
+	b->input->phys = "nano7/pmu";
+	for (i = 0; i < ARRAY_SIZE(keymap); i++)
+		input_set_capability(b->input, EV_KEY, keymap[i].code);
+	ret = input_register_device(b->input);
+	if (ret)
+		return ret;
+	INIT_DELAYED_WORK(&b->work, nano7_btn_poll);
+	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
+	dev_info(dev, "buttons ready (idle r7=%02x r8=%02x%s); hold Home 2 s to restart\n",
+		 b->r7_idle, b->r8_idle, good ? "" : ", defaults");
+	return 0;
+}
+
+static const struct of_device_id nano7_btn_of[] = {
+	{ .compatible = "apple,s5l8740-buttons" },
+	{ }
+};
+
+static struct platform_driver nano7_btn_driver = {
+	.probe = nano7_btn_probe,
+	.driver = { .name = "nano7-buttons", .of_match_table = nano7_btn_of },
+};
+builtin_platform_driver(nano7_btn_driver);

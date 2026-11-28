@@ -14,3 +14,4 @@ dir /usr/sbin 755 0 0
 file /bin/busybox @BUSYBOX@ 755 0 0
 slink /bin/sh busybox 777 0 0
 file /init @INIT@ 755 0 0
+file /bin/paint @PAINT@ 755 0 0

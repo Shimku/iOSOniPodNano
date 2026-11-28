@@ -86,6 +86,19 @@
 			reg = <0x3c800000 0x1000>;
 		};
 
+		buttons@3c900000 {
+			compatible = "apple,s5l8740-buttons";
+			/* I2C1 (PMU), CLKCON, GPIO */
+			reg = <0x3c900000 0x1000>, <0x3c500000 0x1000>, <0x3cf00000 0x1000>;
+		};
+
+		touch@3d200000 {
+			compatible = "apple,s5l8740-touch";
+			/* SPI2, CLKCON, GPIO, external interrupts (transport order) */
+			reg = <0x3d200000 0x1000>, <0x3c500000 0x1000>,
+			      <0x3cf00000 0x1000>, <0x39700000 0x1000>;
+		};
+
 		lcd@38900000 {
 			compatible = "apple,s5l8740-lcd-refresh";
 			reg = <0x38900000 0x1000>, <0x38300000 0x1000>, <0x3d800000 0x1000>;
