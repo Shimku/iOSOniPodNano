@@ -1212,14 +1212,20 @@ void AppleMBXSharedUserClient::execIOS1Quad3D(uint32_t cmdType, uint32_t srcID, 
         (vx[0] == vx[2] && vx[1] == vx[3] && vy[0] == vy[1] && vy[2] == vy[3])) {
         int32_t spanX = maxX - minX;
         int32_t spanY = maxY - minY;
-        if (spanX > 0 && spanY > 0) {
-            /* Map (minX, minY) and (maxX, maxY) corners to their UVs */
-            int32_t uL = vu[0], uR = vu[0], vT = vv[0], vB = vv[0];
-            for (int i = 0; i < 4; ++i) {
-                if (vx[i] == minX && vy[i] == minY) { uL = vu[i]; vT = vv[i]; }
-                if (vx[i] == maxX && vy[i] == minY) { uR = vu[i]; }
-                if (vx[i] == minX && vy[i] == maxY) { vB = vv[i]; }
-            }
+        /* Map (minX, minY) and (maxX, maxY) corners to their UVs */
+        int32_t uL = vu[0], uR = vu[0], vT = vv[0], vB = vv[0];
+        int32_t uBL = vu[0], vTR = vv[0];
+        for (int i = 0; i < 4; ++i) {
+            if (vx[i] == minX && vy[i] == minY) { uL = vu[i]; vT = vv[i]; }
+            if (vx[i] == maxX && vy[i] == minY) { uR = vu[i]; vTR = vv[i]; }
+            if (vx[i] == minX && vy[i] == maxY) { vB = vv[i]; uBL = vu[i]; }
+        }
+        /* The row/column walk below assumes u follows x and v follows y. A texture
+         * turned 90 degrees (or sheared) inside an upright rectangle breaks that: u
+         * then changes down the rectangle, and the walk smeared one texel row across
+         * it. Such quads go to the general triangle path instead. */
+        bool uvFollowsXY = !isTextured || (uBL == uL && vTR == vT);
+        if (spanX > 0 && spanY > 0 && uvFollowsXY) {
             int32_t du_dx = isTextured ? (int32_t)(((int64_t)(uR - uL) << 16) / (int64_t)spanX) : 0;
             int32_t dv_dy = isTextured ? (int32_t)(((int64_t)(vB - vT) << 16) / (int64_t)spanY) : 0;
             bool oneToOne = isTextured && (du_dx == 0x10000) && (dv_dy == 0x10000);
@@ -1348,6 +1354,14 @@ void AppleMBXSharedUserClient::execIOS1Quad3D(uint32_t cmdType, uint32_t srcID, 
             int64_t ty = y1; y1 = y2; y2 = ty;
             area = -area;
         }
+        /* Fill rule: a pixel centre exactly on an edge belongs to one triangle only.
+         * The two triangles of the strip share the edge v1-v2 and walk it in opposite
+         * directions, so "owned" edges (going down, or going left when flat) give each
+         * such pixel to exactly one of them. Without this, translucent tilted quads
+         * were blended twice along the diagonal (a bright or dark seam). */
+        int64_t b0 = ((y2 - y1) > 0 || ((y2 - y1) == 0 && (x2 - x1) < 0)) ? 0 : 1; /* edge v1->v2 */
+        int64_t b1 = ((y0 - y2) > 0 || ((y0 - y2) == 0 && (x0 - x2) < 0)) ? 0 : 1; /* edge v2->v0 */
+        int64_t b2 = ((y1 - y0) > 0 || ((y1 - y0) == 0 && (x1 - x0) < 0)) ? 0 : 1; /* edge v0->v1 */
         /* Edge step increments per +1 pixel in X (256 in 24.8) */
         int64_t dw0_dx = (y1 - y2) << 8, dw1_dx = (y2 - y0) << 8;
         int64_t u0 = vu[i0], v0 = vv[i0];
@@ -1368,7 +1382,7 @@ void AppleMBXSharedUserClient::execIOS1Quad3D(uint32_t cmdType, uint32_t srcID, 
             int64_t v = isTextured ? ((w0 * v0 + w1 * v1 + (area - w0 - w1) * v2) / area) : 0;
 
             for (int32_t px = ix0; px < ix1; ++px, w0 += dw0_dx, w1 += dw1_dx, u += du_dx, v += dv_dx) {
-                if (w0 < 0 || w1 < 0 || (area - w0 - w1) < 0) continue;
+                if (w0 < b0 || w1 < b1 || (area - w0 - w1) < b2) continue;
 
                 uint32_t col;
                 if (isTextured) {
