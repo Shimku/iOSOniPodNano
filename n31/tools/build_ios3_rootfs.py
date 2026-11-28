@@ -203,6 +203,21 @@ def apply_n31_ios3_patches(root: Path, bluetool_bin: Path, patchram_hcd: Path, k
             else:
                 shutil.copyfile(mac_ca, ssl_dir / "n31_cacert.pem")
 
+    # 3b. Software H.264 (libn31vdec): mediaserverd decodes, SpringBoard scales.
+    #     Optional: only installed when built (make tools fetches h264bsd).
+    vdec_src = BUILD / "libn31vdec.dylib"
+    if vdec_src.exists():
+        vdec_dst = root / "usr/lib/libn31vdec.dylib"
+        shutil.copyfile(vdec_src, vdec_dst)
+        os.chmod(vdec_dst, 0o755)
+        dyld_libs.append("/usr/lib/libn31vdec.dylib")
+        ms_ld = ld_dir / "com.apple.mediaserverd.plist"
+        ms_pl = plistlib.loads(ms_ld.read_bytes())
+        ms_env = ms_pl.setdefault("EnvironmentVariables", {})
+        ms_env["DYLD_INSERT_LIBRARIES"] = "/usr/lib/libn31vdec.dylib"
+        ms_ld.write_bytes(plistlib.dumps(ms_pl, fmt=plistlib.FMT_BINARY))
+        print("  [video] libn31vdec installed for mediaserverd and SpringBoard")
+
     # 4. SpringBoard LaunchDaemon: MBX OGL + RGB565 page flipping + DYLD_INSERT_LIBRARIES
     sb_ld = ld_dir / "com.apple.SpringBoard.plist"
     sb_pl = plistlib.loads(sb_ld.read_bytes())

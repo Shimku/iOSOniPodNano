@@ -97,6 +97,10 @@ static size_t (*p_CVPixelBufferGetBytesPerRowOfPlane)(CFTypeRef, size_t);
 static size_t (*p_CVPixelBufferGetWidthOfPlane)(CFTypeRef, size_t);
 static size_t (*p_CVPixelBufferGetHeightOfPlane)(CFTypeRef, size_t);
 static CFTypeRef (*p_CoreSurfaceBufferLookup)(uint32_t);
+static CFTypeRef (*p_CVPixelBufferGetCoreSurfaceBuffer)(CFTypeRef);
+static size_t (*p_CoreSurfaceBufferGetBytesPerRow)(CFTypeRef);
+static size_t (*p_CoreSurfaceBufferGetAllocSize)(CFTypeRef);
+static void n31_yuv_layout(size_t w, size_t h, size_t row, size_t alloc, size_t *ystride, size_t *uvoff);
 static void *(*p_CoreSurfaceBufferGetBaseAddress)(CFTypeRef);
 static CFTypeRef (*r_CoreSurfaceBufferCreate)(CFTypeRef);
 static int32_t (*r_CoreSurfaceBufferLock)(CFTypeRef, uint32_t);
@@ -277,6 +281,29 @@ static void copy_picture(CFTypeRef pb, const uint8_t *img)
     size_t ys = p_CVPixelBufferGetBytesPerRowOfPlane(pb, 0), uvs = p_CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
     size_t yw = p_CVPixelBufferGetWidthOfPlane(pb, 0), yh = p_CVPixelBufferGetHeightOfPlane(pb, 0);
     size_t cw = p_CVPixelBufferGetWidthOfPlane(pb, 1), ch = p_CVPixelBufferGetHeightOfPlane(pb, 1);
+    if (!uv && p_CVPixelBufferGetCoreSurfaceBuffer) {
+        /* N31's CoreSurface root gives '420v' a single plane: put CbCr after the luma
+         * (n31_yuv_layout), where the software scaler in SpringBoard looks for it */
+        CFTypeRef cs = p_CVPixelBufferGetCoreSurfaceBuffer(pb);
+        uint8_t *base = cs ? p_CoreSurfaceBufferGetBaseAddress(cs) : 0;
+        size_t row = cs && p_CoreSurfaceBufferGetBytesPerRow ? p_CoreSurfaceBufferGetBytesPerRow(cs) : 0;
+        size_t alloc = cs && p_CoreSurfaceBufferGetAllocSize ? p_CoreSurfaceBufferGetAllocSize(cs) : 0;
+        size_t ystride, uvoff;
+        if (base && row && alloc && yw && yh) {
+            n31_yuv_layout(yw, yh, row, alloc, &ystride, &uvoff);
+            if (uvoff + ystride * ((yh + 1) / 2) <= alloc) {
+                y = base;
+                ys = uvs = ystride;
+                uv = base + uvoff;
+                cw = yw / 2;
+                ch = (yh + 1) / 2;
+            }
+        }
+        if (g_frames < 1)
+            LOG("n31vdec: single-plane '420v' %ux%u row %u alloc %u: luma stride %u, CbCr at %u",
+                (unsigned)yw, (unsigned)yh, (unsigned)row, (unsigned)alloc, (unsigned)ys,
+                (unsigned)(uv ? uv - y : 0));
+    }
     if (y && uv) {
         const uint8_t *sy = img, *su = img + w * h, *sv = su + (w / 2) * (h / 2);
         size_t cols = yw < w ? yw : w, rows = yh < h ? yh : h, r, c;
@@ -293,7 +320,8 @@ static void copy_picture(CFTypeRef pb, const uint8_t *img)
             }
         }
     } else if (g_errors++ < 8) {
-        LOG("n31vdec: pixel buffer has no planes (%p %p)", y, uv);
+        LOG("n31vdec: pixel buffer has no planes (%p %p, row %u, %ux%u)", y, uv, (unsigned)ys,
+            (unsigned)yw, (unsigned)yh);
     }
     p_CVPixelBufferUnlockBaseAddress(pb, 0);
 }
@@ -490,23 +518,177 @@ static uint32_t h_CoreSurfaceBufferGetID(CFTypeRef b)
     return i >= 0 ? g_fake_sb[i].id : r_CoreSurfaceBufferGetID(b);
 }
 
+/* ---- software stand-in for the M2 scaler, for CoreAnimation in SpringBoard ----
+ *
+ * CoreAnimation's window server shows a movie by asking the M2 scaler/colour converter
+ * (IOSurfaceAcceleratorTransferSurfaceWithSwap) to copy each '420v' frame into an RGB
+ * layer surface. N31 has no such engine, so IOSurfaceAcceleratorCreate fails and the
+ * video layer stays black. Inside QuartzCore only, a failed create is replaced by a
+ * software accelerator that converts and scales with the CPU.
+ *
+ * N31's CoreSurface root gives '420v' buffers a single plane, so the decoder above stores
+ * the CbCr plane after the luma plane (n31_yuv_layout) and this reader uses the same rule.
+ */
+typedef uintptr_t W;
+static int32_t (*r_IOSurfaceAcceleratorCreate)(W, W, W *);
+static int32_t (*r_IOSurfaceAcceleratorTransferSurfaceWithSwap)(W, W, W, W, W, W, W, W, W, W);
+static uint32_t (*p_IOSurfaceGetPixelFormat)(W);
+static size_t (*p_IOSurfaceGetWidth)(W), (*p_IOSurfaceGetHeight)(W), (*p_IOSurfaceGetBytesPerRow)(W);
+static size_t (*p_IOSurfaceGetBytesPerElement)(W), (*p_IOSurfaceGetAllocSize)(W);
+static void *(*p_IOSurfaceGetBaseAddress)(W);
+static int32_t (*p_IOSurfaceLock)(W, uint32_t, uint32_t *), (*p_IOSurfaceUnlock)(W, uint32_t, uint32_t *);
+static CFIndex (*p_CFDictionaryGetCount)(CFTypeRef);
+static void (*p_CFDictionaryGetKeysAndValues)(CFTypeRef, const void **, const void **);
+static int g_fake_accel;
+static uint32_t g_qc_frames;
+
+static void n31_yuv_layout(size_t w, size_t h, size_t row, size_t alloc, size_t *ystride, size_t *uvoff)
+{
+    if (alloc >= row * h + row * ((h + 1) / 2)) {
+        *ystride = row;               /* plain NV12 with the surface's own row length */
+        *uvoff = row * h;
+    } else {
+        *ystride = w;                 /* tight: luma rows of w bytes, CbCr right after */
+        *uvoff = w * h;
+    }
+}
+
+static int32_t h_IOSurfaceAcceleratorCreate(W alloc, W type, W *out)
+{
+    int32_t r = r_IOSurfaceAcceleratorCreate(alloc, type, out);
+    if (r && out) {
+        *out = (W)&g_fake_accel;
+        LOG("n31vdec: no hardware scaler (%x), CoreAnimation gets the software one", r);
+        r = 0;
+    }
+    return r;
+}
+
+static inline uint8_t clamp8(int v)
+{
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+static int32_t soft_transfer(W src, W dst, uint32_t transform)
+{
+    uint32_t sf = p_IOSurfaceGetPixelFormat(src);
+    size_t sw = p_IOSurfaceGetWidth(src), sh = p_IOSurfaceGetHeight(src);
+    size_t dw = p_IOSurfaceGetWidth(dst), dh = p_IOSurfaceGetHeight(dst);
+    size_t drow = p_IOSurfaceGetBytesPerRow(dst), dbpe = p_IOSurfaceGetBytesPerElement(dst);
+    size_t ys, uvoff, x, y;
+    static int32_t xmap[2048];
+    int rot = transform & 4, fh = transform & 1, fv = transform & 2;
+
+    if ((sf != 0x34323076 && sf != 0x34323066) || !sw || !sh || !dw || !dh || dw > 2048 ||
+        (dbpe != 2 && dbpe != 4))
+        return 0xe00002c7;  /* kIOReturnUnsupported */
+    p_IOSurfaceLock(src, 1, 0);
+    p_IOSurfaceLock(dst, 0, 0);
+    const uint8_t *sb = p_IOSurfaceGetBaseAddress(src);
+    uint8_t *db = p_IOSurfaceGetBaseAddress(dst);
+    n31_yuv_layout(sw, sh, p_IOSurfaceGetBytesPerRow(src), p_IOSurfaceGetAllocSize(src), &ys, &uvoff);
+    size_t tw = rot ? sh : sw, th = rot ? sw : sh;  /* source size after rotation */
+    for (x = 0; x < dw; x++)
+        xmap[x] = (int32_t)(x * tw / dw);
+    for (y = 0; y < dh && sb && db; y++) {
+        size_t ty = y * th / dh;
+        uint8_t *d = db + y * drow;
+        for (x = 0; x < dw; x++) {
+            size_t tx = xmap[x], u, v;
+            if (rot) {             /* undo a 90 degree clockwise turn */
+                u = ty;
+                v = sh - 1 - tx;
+            } else {
+                u = tx;
+                v = ty;
+            }
+            if (fh)
+                u = sw - 1 - u;
+            if (fv)
+                v = sh - 1 - v;
+            int c = 298 * (sb[v * ys + u] - 16);
+            const uint8_t *uv = sb + uvoff + (v >> 1) * ys + (u & ~(size_t)1);
+            int cb = uv[0] - 128, cr = uv[1] - 128;
+            int r = clamp8((c + 409 * cr + 128) >> 8);
+            int g = clamp8((c - 100 * cb - 208 * cr + 128) >> 8);
+            int b = clamp8((c + 516 * cb + 128) >> 8);
+            if (dbpe == 4) {
+                d[4 * x] = b;
+                d[4 * x + 1] = g;
+                d[4 * x + 2] = r;
+                d[4 * x + 3] = 255;
+            } else {
+                ((uint16_t *)d)[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            }
+        }
+    }
+    p_IOSurfaceUnlock(dst, 0, 0);
+    p_IOSurfaceUnlock(src, 1, 0);
+    if (g_qc_frames++ == 0)
+        LOG("n31vdec: software scaler: %ux%u -> %ux%u (%u bytes/pixel, transform %u)",
+            (unsigned)sw, (unsigned)sh, (unsigned)dw, (unsigned)dh, (unsigned)dbpe, transform);
+    return 0;
+}
+
+/* CoreAnimation on M2 devices moves a full-screen movie onto its own display layer
+ * ("detached layer"). The N31 framebuffer shows one layer only, so the movie must stay
+ * in the normal composited scene. M2Display's constructor turns detaching off when the
+ * framebuffer service has a property named "K48" (M2Display::detachable_layer_p then
+ * returns false), so report one. */
+static CFTypeRef (*r_IORegistryEntryCreateCFProperty)(io_object_t, CFTypeRef, CFTypeRef, uint32_t);
+static int (*p_CFEqual)(CFTypeRef, CFTypeRef);
+
+static CFTypeRef h_IORegistryEntryCreateCFProperty(io_object_t e, CFTypeRef key, CFTypeRef alloc, uint32_t opt)
+{
+    static CFTypeRef k48;
+    CFTypeRef r = r_IORegistryEntryCreateCFProperty(e, key, alloc, opt);
+    if (!r && key && p_CFEqual) {
+        if (!k48)
+            k48 = p_CFStringCreateWithCString(0, "K48", 0x08000100u);
+        if (k48 && p_CFEqual(key, k48)) {
+            LOG("n31vdec: movies stay in the composited scene (no detached display layer)");
+            r = p_CFStringCreateWithCString(0, "N31", 0x08000100u);
+        }
+    }
+    return r;
+}
+
+static int32_t h_IOSurfaceAcceleratorTransferSurfaceWithSwap(W accel, W src, W dst, W dict, W a4, W a5, W a6,
+                                                             W a7, W a8, W a9)
+{
+    if (accel != (W)&g_fake_accel)
+        return r_IOSurfaceAcceleratorTransferSurfaceWithSwap(accel, src, dst, dict, a4, a5, a6, a7, a8, a9);
+    uint32_t transform = 0;
+    if (dict && p_CFDictionaryGetCount((CFTypeRef)dict) == 1) {
+        const void *k, *v;
+        p_CFDictionaryGetKeysAndValues((CFTypeRef)dict, &k, &v);
+        if (v)
+            p_CFNumberGetValue(v, 3, &transform);
+    }
+    return soft_transfer(src, dst, transform);
+}
 /* ---- rebinding of the plugin's imports ---- */
-static const struct { const char *name; void *hook; void **orig; } g_hooks[] = {
-    { "_IOServiceMatching", h_IOServiceMatching, (void **)&r_IOServiceMatching },
-    { "_IOServiceGetMatchingService", h_IOServiceGetMatchingService, (void **)&r_IOServiceGetMatchingService },
-    { "_IOServiceGetMatchingServices", h_IOServiceGetMatchingServices, (void **)&r_IOServiceGetMatchingServices },
-    { "_IOIteratorNext", h_IOIteratorNext, (void **)&r_IOIteratorNext },
-    { "_IOObjectRelease", h_IOObjectRelease, (void **)&r_IOObjectRelease },
-    { "_IOServiceOpen", h_IOServiceOpen, (void **)&r_IOServiceOpen },
-    { "_IOServiceClose", h_IOServiceClose, (void **)&r_IOServiceClose },
-    { "_IOConnectCallScalarMethod", h_IOConnectCallScalarMethod, (void **)&r_IOConnectCallScalarMethod },
-    { "_IOConnectCallStructMethod", h_IOConnectCallStructMethod, (void **)&r_IOConnectCallStructMethod },
-    { "_FigFormatDescriptionGetExtension", h_FigFormatDescriptionGetExtension, (void **)&r_FigFormatDescriptionGetExtension },
-    { "_CoreSurfaceBufferCreate", h_CoreSurfaceBufferCreate, (void **)&r_CoreSurfaceBufferCreate },
-    { "_CoreSurfaceBufferLock", h_CoreSurfaceBufferLock, (void **)&r_CoreSurfaceBufferLock },
-    { "_CoreSurfaceBufferUnlock", h_CoreSurfaceBufferUnlock, (void **)&r_CoreSurfaceBufferUnlock },
-    { "_CoreSurfaceBufferGetBaseAddress", h_CoreSurfaceBufferGetBaseAddress, (void **)&r_CoreSurfaceBufferGetBaseAddress },
-    { "_CoreSurfaceBufferGetID", h_CoreSurfaceBufferGetID, (void **)&r_CoreSurfaceBufferGetID },
+/* where: 1 = the H.264 plugin (mediaserverd), 2 = QuartzCore (SpringBoard) */
+static const struct { const char *name; void *hook; void **orig; unsigned where; } g_hooks[] = {
+    { "_IOServiceMatching", h_IOServiceMatching, (void **)&r_IOServiceMatching, 1 },
+    { "_IOServiceGetMatchingService", h_IOServiceGetMatchingService, (void **)&r_IOServiceGetMatchingService, 1 },
+    { "_IOServiceGetMatchingServices", h_IOServiceGetMatchingServices, (void **)&r_IOServiceGetMatchingServices, 1 },
+    { "_IOIteratorNext", h_IOIteratorNext, (void **)&r_IOIteratorNext, 1 },
+    { "_IOObjectRelease", h_IOObjectRelease, (void **)&r_IOObjectRelease, 1 },
+    { "_IOServiceOpen", h_IOServiceOpen, (void **)&r_IOServiceOpen, 1 },
+    { "_IOServiceClose", h_IOServiceClose, (void **)&r_IOServiceClose, 1 },
+    { "_IOConnectCallScalarMethod", h_IOConnectCallScalarMethod, (void **)&r_IOConnectCallScalarMethod, 1 },
+    { "_IOConnectCallStructMethod", h_IOConnectCallStructMethod, (void **)&r_IOConnectCallStructMethod, 1 },
+    { "_FigFormatDescriptionGetExtension", h_FigFormatDescriptionGetExtension, (void **)&r_FigFormatDescriptionGetExtension, 1 },
+    { "_CoreSurfaceBufferCreate", h_CoreSurfaceBufferCreate, (void **)&r_CoreSurfaceBufferCreate, 1 },
+    { "_CoreSurfaceBufferLock", h_CoreSurfaceBufferLock, (void **)&r_CoreSurfaceBufferLock, 1 },
+    { "_CoreSurfaceBufferUnlock", h_CoreSurfaceBufferUnlock, (void **)&r_CoreSurfaceBufferUnlock, 1 },
+    { "_CoreSurfaceBufferGetBaseAddress", h_CoreSurfaceBufferGetBaseAddress, (void **)&r_CoreSurfaceBufferGetBaseAddress, 1 },
+    { "_CoreSurfaceBufferGetID", h_CoreSurfaceBufferGetID, (void **)&r_CoreSurfaceBufferGetID, 1 },
+    { "_IOSurfaceAcceleratorCreate", h_IOSurfaceAcceleratorCreate, (void **)&r_IOSurfaceAcceleratorCreate, 2 },
+    { "_IORegistryEntryCreateCFProperty", h_IORegistryEntryCreateCFProperty, (void **)&r_IORegistryEntryCreateCFProperty, 2 },
+    { "_IOSurfaceAcceleratorTransferSurfaceWithSwap", h_IOSurfaceAcceleratorTransferSurfaceWithSwap,
+      (void **)&r_IOSurfaceAcceleratorTransferSurfaceWithSwap, 2 },
 };
 #define NHOOKS (sizeof(g_hooks) / sizeof(g_hooks[0]))
 
@@ -516,7 +698,7 @@ static int ends_with(const char *s, const char *suffix)
     return a >= b && !strcmp(s + a - b, suffix);
 }
 
-static int rebind_image(const struct mach_header *mh, intptr_t slide)
+static int rebind_image(const struct mach_header *mh, intptr_t slide, unsigned where)
 {
     const struct load_command *lc = (const void *)(mh + 1);
     const struct segment_command *linkedit = 0;
@@ -557,7 +739,7 @@ static int rebind_image(const struct mach_header *mh, intptr_t slide)
                 const char *name = strs + syms[si].n_strx;
                 unsigned h;
                 for (h = 0; h < NHOOKS; h++)
-                    if (!strcmp(name, g_hooks[h].name)) {
+                    if ((g_hooks[h].where & where) && !strcmp(name, g_hooks[h].name)) {
                         slots[k] = g_hooks[h].hook;
                         done++;
                     }
@@ -573,8 +755,11 @@ static void on_add_image(const struct mach_header *mh, intptr_t slide)
     for (i = 0; i < n; i++) {
         if (p_dyld_get_image_header(i) != mh)
             continue;
-        if (ends_with(p_dyld_get_image_name(i), "/H264M2.videodecoder"))
-            LOG("n31vdec: %d imports of H264M2.videodecoder redirected", rebind_image(mh, slide));
+        const char *name = p_dyld_get_image_name(i);
+        if (ends_with(name, "/H264M2.videodecoder"))
+            LOG("n31vdec: %d imports of %s redirected", rebind_image(mh, slide, 1), name);
+        else if (ends_with(name, "/QuartzCore"))
+            LOG("n31vdec: %d imports of %s redirected", rebind_image(mh, slide, 2), name);
         return;
     }
 }
@@ -601,6 +786,9 @@ __attribute__((constructor)) static void n31vdec_init(void)
     RESOLVE(p_CVPixelBufferGetWidthOfPlane, "CVPixelBufferGetWidthOfPlane");
     RESOLVE(p_CVPixelBufferGetHeightOfPlane, "CVPixelBufferGetHeightOfPlane");
     RESOLVE(p_CoreSurfaceBufferLookup, "CoreSurfaceBufferLookup");
+    RESOLVE(p_CVPixelBufferGetCoreSurfaceBuffer, "CVPixelBufferGetCoreSurfaceBuffer");
+    RESOLVE(p_CoreSurfaceBufferGetBytesPerRow, "CoreSurfaceBufferGetBytesPerRow");
+    RESOLVE(p_CoreSurfaceBufferGetAllocSize, "CoreSurfaceBufferGetAllocSize");
     RESOLVE(p_CoreSurfaceBufferGetBaseAddress, "CoreSurfaceBufferGetBaseAddress");
     RESOLVE(p_kCoreSurfaceBufferPixelFormat, "kCoreSurfaceBufferPixelFormat");
     RESOLVE(p_kCoreSurfaceBufferAllocSize, "kCoreSurfaceBufferAllocSize");
@@ -608,6 +796,18 @@ __attribute__((constructor)) static void n31vdec_init(void)
     RESOLVE(p_CFDataCreateMutable, "CFDataCreateMutable");
     RESOLVE(p_CFDataSetLength, "CFDataSetLength");
     RESOLVE(p_CFDataGetMutableBytePtr, "CFDataGetMutableBytePtr");
+    RESOLVE(p_IOSurfaceGetPixelFormat, "IOSurfaceGetPixelFormat");
+    RESOLVE(p_IOSurfaceGetWidth, "IOSurfaceGetWidth");
+    RESOLVE(p_IOSurfaceGetHeight, "IOSurfaceGetHeight");
+    RESOLVE(p_IOSurfaceGetBytesPerRow, "IOSurfaceGetBytesPerRow");
+    RESOLVE(p_IOSurfaceGetBytesPerElement, "IOSurfaceGetBytesPerElement");
+    RESOLVE(p_IOSurfaceGetAllocSize, "IOSurfaceGetAllocSize");
+    RESOLVE(p_IOSurfaceGetBaseAddress, "IOSurfaceGetBaseAddress");
+    RESOLVE(p_IOSurfaceLock, "IOSurfaceLock");
+    RESOLVE(p_IOSurfaceUnlock, "IOSurfaceUnlock");
+    RESOLVE(p_CFDictionaryGetCount, "CFDictionaryGetCount");
+    RESOLVE(p_CFEqual, "CFEqual");
+    RESOLVE(p_CFDictionaryGetKeysAndValues, "CFDictionaryGetKeysAndValues");
     RESOLVE(p_dyld_image_count, "_dyld_image_count");
     RESOLVE(p_dyld_get_image_header, "_dyld_get_image_header");
     RESOLVE(p_dyld_get_image_name, "_dyld_get_image_name");
