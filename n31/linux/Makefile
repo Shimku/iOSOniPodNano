@@ -38,7 +38,8 @@ KOUT    := $(OUT)/kernel
 BBSRC   := $(OUT)/busybox-$(BUSYBOX_VER)
 MUSLSRC := $(OUT)/musl-$(MUSL_VER)
 SYSROOT := $(OUT)/sysroot
-KMAKE   := $(MAKE) -C $(KSRC) O=$(KOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS)
+KMAKE   := $(MAKE) -C $(KSRC) O=$(KOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
+           KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-handoff
 UCC     := $(CURDIR)/tools/musl-cc
 
 all: $(OUT)/linux-nano7.bin

@@ -24,6 +24,11 @@ in this repository:
 | Linux | 6.18.65 (longterm) | the kernel |
 | musl | 1.2.5 | C library for the programs in the initramfs (static) |
 | busybox | 1.37.0 | shell and tools (static) |
+| Tiny LLM (`tllm.c`, `tllm.h`, `mkmodel.py`) | nano7kit, fixed commit, MIT | the `story` program |
+| stories260K model and tokenizer | karpathy/tinyllamas, fixed commit, MIT | the `story` program (about 1 MB) |
+
+The text font of the on-screen terminal is the kernel's own 8x8 font, turned
+into a header at build time (`tools/font2h.py`).
 
 `LINUX_DL=/some/folder` reuses tarballs that are already downloaded. The
 whole build (musl, busybox, kernel) takes a few minutes; the kernel alone
@@ -51,12 +56,23 @@ after 10 seconds through the watchdog.
 
 ## Drivers (`kernel/arch/arm/mach-nano7`, GPL-2.0)
 
-- `timer.c`: the 1 MHz counter as clock, timer channel B (VIC line 8) for
-  timer interrupts. The two interrupt controllers are mainline `pl192-vic`.
-- `console.c`: UART3 as `/dev/hvc0` (polled) and as earlycon; restart
-  through the watchdog.
+Each one follows what iOS does on the same hardware
+(`xnu/pexpert/arm/pe_s5l8740_n31.c` in this repository) or nanort:
+
+- `timer.c`: the 1 MHz counter as clock and for `udelay`; timer channel B
+  (VIC line 8) as a periodic 100 Hz tick. Channel B is 16 bits wide, so it
+  is only used periodically, set up and acknowledged as
+  `S5L8740_timer_enabled` / `handle_interrupt` do (12 MHz with prescaler 2 on
+  the iPod, 3 MHz in NanoEmu, told apart as `n31_is_real_hw()` does). It also
+  sets the interrupt glue and priority registers that
+  `S5L8740_interrupt_init` sets and the mainline `pl192-vic` driver does not.
+- `console.c`: UART3 as `/dev/hvc0` (polled) and as earlycon; restart as
+  `n31_wdt_reboot` (interrupts off, one watchdog write, wait). A kernel
+  panic restarts the iPod after 10 seconds.
 - `lcd.c`: sends the framebuffer to the DSI panel 20 times a second (the
-  panel keeps its own copy and only updates on a "memory write"). The
+  panel keeps its own copy and only updates on a "memory write"), in the
+  order of `n31_lcd_present_fmt`: wait for the bridge to be idle, set the
+  window, start the transfer, hold the bridge 20 ms, release. The
   framebuffer itself is mainline `simple-framebuffer`, with the mainline
   text console on it.
 - `buttons.c`: Home, Power, Play/Pause, Volume +/- as key events, polled
@@ -71,10 +87,31 @@ build. `kernel/nano7.config` is the kernel configuration (on top of
 
 ## The initramfs
 
-`initramfs/init` mounts the usual file systems, prints a banner and starts a
-shell on the serial console whose output is also shown on the screen.
-`paint` (`initramfs/paint.c`) is a small test: draw with a finger, buttons
-light up a mark, Play clears the screen.
+`initramfs/init` mounts the usual file systems and starts two shells: one on
+the serial console and one on the iPod's screen.
+
+- `term` (`initramfs/term.c`): the screen shell, held sideways (Home on the
+  right) like Tiny LLM, with an on-screen keyboard: three layers (letters,
+  `123`, symbols), Shift (twice for capitals), Ctrl (Ctrl-C works), Del.
+  Volume +/- = command history, Play/Pause = Enter, Power = hide or show
+  the keyboard (more lines of text).
+- `paint` (`initramfs/paint.c`): draw with a finger, buttons light up a
+  mark, Play clears the screen, Power goes back to the shell.
+- `story [start text]` (`initramfs/story.c`): Tiny LLM with the small 260K
+  story model, as a normal Linux program.
+
+## Tests
+
+`make test` runs `tests/run.sh`: the iPod's memory mapped at 0x08000000 on
+the computer, then the iOS app's own checks and placement code
+(`tests/nanoapp_place.c`, a copy of the app's `nanort_place`), the stub's
+copies and the shim's checks, with the app at hundreds of places in memory,
+800 damaged files and 800 damages in memory after the app's checks.
+`tests/conditions.py` makes bundles for NanoEmu placed as the app places
+them, plus damaged, two-piece, no-table and wrong-place ones (each must be
+refused). `make dirty` builds a test-only bundle whose check program first
+leaves the hardware messy (other timers running, all interrupts on, the
+screen bridge busy) before Linux starts.
 
 ## On a real iPod
 
