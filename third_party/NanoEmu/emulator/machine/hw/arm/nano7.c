@@ -523,6 +523,12 @@ typedef struct Nano7NblkState {
     uint64_t sectors;
     uint32_t lba_lo, lba_hi, dma_phys, count, status;
     GHashTable *cow; /* uint64_t sector -> uint8_t[512] */
+    /* Optional cap on the volatile overlay, counted in 4 KiB blocks, to match the
+     * RAM overlay n31_nand.c uses for read-only boots on a real iPod (n31_nand_rw=0).
+     * Set with NANO7_BLK_COW_LIMIT_4K; 0 or unset means no cap. */
+    GHashTable *cow4k; /* uint64_t 4 KiB block index (set) */
+    uint32_t cow_limit4k;
+    bool cow_limit_warned;
 } Nano7NblkState;
 
 static uint64_t nblk_read(void *opaque, hwaddr off, unsigned size)
@@ -587,6 +593,23 @@ static void nblk_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
                                     s->dma_phys + i * 512u,
                                     MEMTXATTRS_UNSPECIFIED, sec, 512);
             } else if (v == 2u) { /* WRITE (volatile COW) */
+                if (s->cow_limit4k) {
+                    uint64_t b4 = cur >> 3;
+                    if (!g_hash_table_contains(s->cow4k, &b4)) {
+                        if (g_hash_table_size(s->cow4k) >= s->cow_limit4k) {
+                            if (!s->cow_limit_warned) {
+                                s->cow_limit_warned = true;
+                                warn_report("nano7-nblk: overlay limit of %u x 4 KiB reached, "
+                                            "failing further writes to new blocks", s->cow_limit4k);
+                            }
+                            s->status = 1;
+                            break;
+                        }
+                        uint64_t *k4 = g_new(uint64_t, 1);
+                        *k4 = b4;
+                        g_hash_table_add(s->cow4k, k4);
+                    }
+                }
                 address_space_read(&address_space_memory,
                                    s->dma_phys + i * 512u,
                                    MEMTXATTRS_UNSPECIFIED, sec, 512);
@@ -693,6 +716,9 @@ static void nano7_nblk_attach(MemoryRegion *sysmem)
     s->rw = rw;
     s->sectors = (uint64_t)st.st_size / 512ULL;
     s->cow = rw ? NULL : g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+    const char *limit_env = getenv("NANO7_BLK_COW_LIMIT_4K");
+    s->cow_limit4k = (!rw && limit_env) ? (uint32_t)strtoul(limit_env, NULL, 0) : 0;
+    s->cow4k = s->cow_limit4k ? g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL) : NULL;
     memory_region_init_io(&s->iomem, NULL, &nblk_ops, s, "nano7-nblk", 0x1000);
     memory_region_add_subregion_overlap(sysmem, 0x3e400000, &s->iomem, 2);
     info_report("nano7-nblk: '%s' (%llu MiB, %s) at 0x3e400000",
