@@ -129,7 +129,9 @@ const void *nr_file(const char *path, uint32_t *size)
 const char *nr_cmdline(void)
 {
     const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
-    if (d->magic != NRFS_MAGIC || !d->bootargs) return "";
+    if (d->magic != NRFS_MAGIC || d->bootargs < NR_RESERVED || d->bootargs > 0x0bf00000u - 0x400u ||
+        (d->bootargs & 3u))
+        return "";
     return (const char *)(uintptr_t)(d->bootargs + 56);  /* boot_args.CommandLine */
 }
 
