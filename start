@@ -17,6 +17,7 @@ Commands:
   ./start deps [--check]      Inspect or install all macOS, Python & NanoApps prerequisites
   ./start reboot              Gracefully reboot iPod from iOS back to RetailOS
   ./start status              Show built images, binaries, and connected iPod status
+  ./start install-release ZIP Copy a downloaded release onto the iPod (macOS, Windows or Linux)
 """
 import argparse
 import os
@@ -167,8 +168,10 @@ def ensure_nanoapps(check_only: bool = False) -> Path | None:
 def cmd_deps(check_only: bool = False, need_emu: bool = True) -> bool:
     """Check and (unless check_only) install every prerequisite from scratch."""
     if platform.system() != "Darwin":
-        print("ERROR: iOS on iPod nano currently requires macOS (Command Line Tools + hdiutil + HFS+ tools).")
-        print("       Linux host support is a great area for community contributions -- see README.md!")
+        print("ERROR: building iOS on iPod nano from source currently requires macOS (Command Line Tools + hdiutil + HFS+ tools).")
+        print("       On Windows and Linux you can install a downloaded release instead:")
+        print("         python start install-release \"<path to the release .zip>\"")
+        print("       and check the connected iPod with: python start status")
         return False
 
     _ensure_brew_in_path()
@@ -593,13 +596,25 @@ def cmd_status():
             free_gb = v["free_bytes"] / (1024 ** 3)
             tot_gb = v["total_bytes"] / (1024 ** 3)
             print(f"\n  Connected iPod: {v['mount']} ({v['dev']}, {v['fs_type']}, "
-                  f"{free_gb:.2f}/{tot_gb:.2f} GiB free) — {len(v['images'])} iOS image(s):")
+                  f"{free_gb:.2f}/{tot_gb:.2f} GiB free) - {len(v['images'])} iOS image(s):")
             for im in v["images"]:
                 tot = ipod_vol.image_total_bytes(im)
                 parts = ipod_vol.image_part_paths(im)
                 rel = im.relative_to(v["mount"])
                 pnote = f" [{len(parts)} parts]" if len(parts) > 1 else ""
-                print(f"    - /{rel} ({tot / 1048576:.0f} MiB{pnote})")
+                print(f"    - /{rel.as_posix()} ({tot / 1048576:.0f} MiB{pnote})")
+
+
+def cmd_install_release(release: str, disk: str | None = None, eject: bool = True) -> int:
+    """Copy a prebuilt release (.zip or unzipped folder) to <iPod>/iOS/. Works without macOS tools."""
+    sys.path.insert(0, str(N31 / "tools"))
+    import install_release
+    argv = [release]
+    if disk:
+        argv += ["--disk", disk]
+    if not eject:
+        argv.append("--no-eject")
+    return install_release.main(argv)
 
 
 def _pick_os(prompt: str = "Select iOS version", default: str = DEFAULT_OS) -> str:
@@ -746,6 +761,11 @@ def main():
 
     sub.add_parser("reboot", help="Reboot connected iPod from iOS back to RetailOS")
     sub.add_parser("status", help="Show built artifacts and connected iPod status")
+    p_rel = sub.add_parser("install-release",
+                           help="Copy a downloaded release .zip onto the iPod (works on macOS, Windows and Linux)")
+    p_rel.add_argument("release", help="Path to the release .zip (or the unzipped folder)")
+    p_rel.add_argument("--disk", default=None, help="iPod to use, e.g. E: or /media/you/IPOD")
+    p_rel.add_argument("--no-eject", action="store_true")
 
     args = ap.parse_args()
     if not args.cmd:
@@ -789,6 +809,8 @@ def main():
         cmd_reboot()
     elif args.cmd == "status":
         cmd_status()
+    elif args.cmd == "install-release":
+        sys.exit(cmd_install_release(args.release, disk=args.disk, eject=not args.no_eject))
 
 
 if __name__ == "__main__":
