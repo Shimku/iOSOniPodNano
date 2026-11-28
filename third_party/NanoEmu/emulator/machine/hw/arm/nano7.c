@@ -1695,7 +1695,8 @@ static void nano7_machine_class_init(ObjectClass *oc, void *data)
                                           "device in range of the fake BT "
                                           "controller: gamepad (default), "
                                           "gamepad-connect (it also pages "
-                                          "the iPod) or none");
+                                          "the iPod), headset (A2DP "
+                                          "headphones) or none");
     object_class_property_add_str(oc, "bt-pad", nano7_get_bt_pad,
                                   nano7_set_bt_pad);
     object_class_property_set_description(oc, "bt-pad",

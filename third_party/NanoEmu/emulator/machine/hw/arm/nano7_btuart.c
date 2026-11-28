@@ -132,6 +132,16 @@ typedef struct Nano7BtUartState {
     int64_t pad_t0;
     uint32_t reports;
     uint32_t pairings, l2cap_rx;
+    /* A2DP sink (bt-peer=headset): AVDTP signalling + media channels */
+    int8_t av_sig, av_media;        /* channel slots, -1 = none */
+    uint8_t av_state;               /* 0 idle, 1 configured, 2 open, 3 streaming */
+    uint8_t av_cfg[4];              /* SBC configuration from the iPod */
+    uint32_t av_packets, av_frames, av_seq_gaps;
+    uint64_t av_bytes;
+    uint16_t av_last_seq;
+    int64_t av_t0, av_t_last_log;
+    uint32_t av_starts;
+    FILE *av_out;                   /* NANO7_BT_A2DP_OUT: raw SBC frames */
     /* host -> controller H4 parser */
     uint8_t pkt[4 + 65536];
     uint32_t pkt_len, pkt_need;
@@ -164,10 +174,18 @@ typedef struct Nano7BtUartState {
 static Nano7BtUartState *bt_dev;
 
 /* simulated peer: HID gamepad or PAN-NAP Personal Hotspot */
-static const uint8_t bt_peer_addr[6] = { 0x01, 0x44, 0x41, 0x50, 0x4e, 0x02 };
+/* 02:4e:50:41:44:01; the headphones are 02:4e:50:48:53:01 ("NPHS"), so a
+ * bond the OS keeps for one is not mistaken for the other */
+static uint8_t bt_peer_addr[6] = { 0x01, 0x44, 0x41, 0x50, 0x4e, 0x02 };
 static const char bt_peer_name_pad[] = "NanoPad";
 static const char bt_peer_name_pan[] = "iPhone Hotspot";
-#define bt_peer_name (getenv("NANO7_BT_PEER_PAN") ? bt_peer_name_pan : bt_peer_name_pad)
+static const char bt_peer_name_hs[] = "NanoPhones";
+static bool bt_headset;             /* bt-peer=headset */
+#define bt_peer_name (bt_headset ? bt_peer_name_hs : \
+                      getenv("NANO7_BT_PEER_PAN") ? bt_peer_name_pan : \
+                      bt_peer_name_pad)
+#define bt_peer_kind (bt_headset ? "headphones" : \
+                      getenv("NANO7_BT_PEER_PAN") ? "hotspot" : "gamepad")
 static uint8_t bt_peer_cod[3] = { 0x08, 0x25, 0x00 };   /* 0x002508 */
 #define BT_PEER_RSSI    0xd3                    /* -45 dBm */
 #define BT_PEER_CLKOFF  0x9234                  /* bit15 = valid */
@@ -180,7 +198,7 @@ static uint8_t bt_peer_cod[3] = { 0x08, 0x25, 0x00 };   /* 0x002508 */
 #define BT_PAIR_TMO_NS  30000000000LL           /* LMP response timeout */
 /* the gamepad's half of the bond: fixed, so a key the OS stored in an
  * earlier run (NAND store) matches again after a reboot */
-static const uint8_t bt_peer_key[16] = "NanoPad-LinkKey!";
+static uint8_t bt_peer_key[16] = "NanoPad-LinkKey!";
 
 /* until the host writes the device's own address (BCM 0xfc01) */
 static const uint8_t bt_bdaddr_default[6] = { 0x01, 0x00, 0x00, 0x37, 0x4e,
@@ -385,7 +403,14 @@ static void bt_peer_timer(void *opaque)
             *e++ = 0x09;            /* Complete Local Name */
             memcpy(e, bt_peer_name, nl);
             e += nl;
-            if (s->pan) {
+            if (bt_headset) {
+                *e++ = 5;
+                *e++ = 0x03;        /* Complete list of 16-bit UUIDs */
+                *e++ = 0x0b;        /* 0x110b Audio Sink */
+                *e++ = 0x11;
+                *e++ = 0x0e;        /* 0x110e A/V Remote Control */
+                *e++ = 0x11;
+            } else if (s->pan) {
                 *e++ = 3;
                 *e++ = 0x03;        /* Complete list of 16-bit UUIDs */
                 *e++ = 0x16;        /* 0x1116 PAN-NAP */
@@ -424,8 +449,9 @@ static void bt_peer_timer(void *opaque)
         break;
     }
     if (s->peer_results++ == 0) {
-        info_report("nano7-bt: peer \"%s\" (gamepad) reported to the "
-                    "inquiry (mode %u)", bt_peer_name, s->inquiry_mode);
+        info_report("nano7-bt: peer \"%s\" (%s) reported to the "
+                    "inquiry (mode %u)", bt_peer_name, bt_peer_kind,
+                    s->inquiry_mode);
     }
 }
 
@@ -879,7 +905,7 @@ static void bt_peer_open(Nano7BtUartState *s, uint16_t psm)
  * a PAN-NAP hotspot waits for the iPod to initiate L2CAP PSM 0x000f (BNEP). */
 static void bt_peer_link_secure(Nano7BtUartState *s)
 {
-    if (!s->pan) {
+    if (!s->pan && !bt_headset) {   /* headphones wait for the iPod */
         bt_peer_open(s, 0x11);
     }
 }
@@ -1440,6 +1466,13 @@ static void bt_sdp_build(void)
         SDP_ATTR(r, 0x030c, w) { de_u32(&w, 0x001312d0); } /* 10 Mbps */
         return;
     }
+    if (bt_headset) {
+        /* headphones: A2DP Audio Sink instead of HID, plus the Device ID */
+        r = &bt_sdp[0];
+        memset(r, 0, sizeof(*r));
+        r->handle = 0x00010000;
+        goto a2dp;
+    }
     if (!getenv("NANO7_BT_PEER_A2DP")) {
         return;
     }
@@ -1448,6 +1481,7 @@ static void bt_sdp_build(void)
     bt_nsdp = 3;
     r = &bt_sdp[2];
     r->handle = 0x00010002;
+a2dp:
     r->uuids[0] = 0x110b; r->uuids[1] = 0x0100; r->uuids[2] = 0x0019;
     r->uuids[3] = 0x1002; r->uuids[4] = 0x110d; r->nuuid = 5;
     SDP_ATTR(r, 0x0000, w) { de_u32(&w, r->handle); }
@@ -1750,6 +1784,173 @@ reply:
     bt_l2cap_send(s, host_cid, out, o);
 }
 
+
+/* ---- A2DP sink (bt-peer=headset) --------------------------------------
+ * AVDTP 1.3 acceptor with one stream end point: SEID 1, audio, sink, SBC
+ * (every rate / mode / block / subband / allocation, bitpool 2..53). The
+ * first L2CAP channel on PSM 0x19 carries signalling, the next one the
+ * media (RTP + SBC). With NANO7_BT_A2DP_OUT=FILE the SBC frames are
+ * written out as a raw .sbc stream (ffmpeg -f sbc -i FILE out.wav plays
+ * it); the log and the exit summary give packets, frames, bit rate and
+ * RTP sequence gaps, to see whether the iPod keeps up. */
+static const char *const av_sig_names[] = {
+    "?", "DISCOVER", "GET_CAPABILITIES", "SET_CONFIGURATION",
+    "GET_CONFIGURATION", "RECONFIGURE", "OPEN", "START", "CLOSE", "SUSPEND",
+    "ABORT", "SECURITY_CONTROL", "GET_ALL_CAPABILITIES", "DELAYREPORT",
+};
+
+static const char *av_cfg_str(const uint8_t *c, char *b, size_t n)
+{
+    static const char *const fr[] = { "48000", "44100", "32000", "16000" };
+    static const char *const cm[] = { "joint stereo", "stereo", "dual",
+                                      "mono" };
+    const char *f = "?", *m = "?";
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        if (c[0] & (0x10 << i)) {
+            f = fr[i];
+        }
+        if (c[0] & (1 << i)) {
+            m = cm[i];
+        }
+    }
+    snprintf(b, n, "SBC %s Hz %s, bitpool %u..%u", f, m, c[2], c[3]);
+    return b;
+}
+
+static void bt_avdtp_send(Nano7BtUartState *s, uint8_t label, uint8_t mt,
+                          uint8_t sig, const uint8_t *d, uint8_t n)
+{
+    uint8_t b[32];
+
+    b[0] = label << 4 | mt;         /* single packet */
+    b[1] = sig;
+    memcpy(b + 2, d, MIN(n, 30));
+    bt_l2cap_send(s, s->ch_hcid[(int)s->av_sig], b, 2 + MIN(n, 30));
+}
+
+static void bt_avdtp_sig(Nano7BtUartState *s, const uint8_t *p, uint16_t n)
+{
+    uint8_t label, sig, r[16];
+    static const uint8_t caps[] = {
+        0x01, 0x00,                             /* media transport */
+        0x07, 0x06, 0x00, 0x00,                 /* audio, SBC */
+        0xff,                                   /* all rates, all modes */
+        0xff,                                   /* blocks, subbands, alloc */
+        0x02, 0x35,                             /* bitpool 2..53 */
+    };
+
+    if (n < 2) {
+        return;
+    }
+    label = p[0] >> 4;
+    sig = p[1] & 0x3f;
+    if ((p[0] & 0x0c) != 0 || (p[0] & 0x03) != 0) {
+        return;                     /* fragments, or replies to us */
+    }
+    if (sig < ARRAY_SIZE(av_sig_names)) {
+        info_report("nano7-bt: AVDTP %s from the iPod", av_sig_names[sig]);
+    }
+    switch (sig) {
+    case 0x01:                      /* DISCOVER */
+        r[0] = 1 << 2 | (s->av_state ? 2 : 0);  /* SEID 1, in use */
+        r[1] = 0x00 << 4 | 1 << 3;              /* audio, sink */
+        bt_avdtp_send(s, label, 2, sig, r, 2);
+        break;
+    case 0x02:                      /* GET_CAPABILITIES */
+    case 0x0c:                      /* GET_ALL_CAPABILITIES */
+        bt_avdtp_send(s, label, 2, sig, caps, sizeof(caps));
+        break;
+    case 0x03: {                    /* SET_CONFIGURATION */
+        const uint8_t *c = p + 4, *end = p + n;
+        char b[96];
+
+        while (c + 2 <= end && c + 2 + c[1] <= end) {
+            if (c[0] == 0x07 && c[1] >= 6 && c[3] == 0x00) {
+                memcpy(s->av_cfg, c + 4, 4);
+            }
+            c += 2 + c[1];
+        }
+        s->av_state = 1;
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        info_report("nano7-bt: A2DP configured: %s",
+                    av_cfg_str(s->av_cfg, b, sizeof(b)));
+        break;
+    }
+    case 0x04:                      /* GET_CONFIGURATION */
+        r[0] = 0x01; r[1] = 0x00;
+        r[2] = 0x07; r[3] = 0x06; r[4] = 0x00; r[5] = 0x00;
+        memcpy(r + 6, s->av_cfg, 4);
+        bt_avdtp_send(s, label, 2, sig, r, 10);
+        break;
+    case 0x06:                      /* OPEN */
+        s->av_state = 2;
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        break;
+    case 0x07:                      /* START */
+        s->av_state = 3;
+        s->av_starts++;
+        s->av_t0 = s->av_t_last_log = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        break;
+    case 0x08:                      /* CLOSE */
+    case 0x0a:                      /* ABORT */
+        s->av_state = 0;
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        break;
+    case 0x09:                      /* SUSPEND */
+        s->av_state = 2;
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        break;
+    case 0x05:                      /* RECONFIGURE */
+    case 0x0d:                      /* DELAYREPORT */
+        bt_avdtp_send(s, label, 2, sig, NULL, 0);
+        break;
+    default:
+        bt_avdtp_send(s, label, 1, sig, NULL, 0);  /* general reject */
+        break;
+    }
+}
+
+static void bt_avdtp_media(Nano7BtUartState *s, const uint8_t *p, uint16_t n)
+{
+    uint32_t hdr, frames;
+    uint16_t seq;
+    int64_t now;
+
+    if (n < 13 || (p[0] & 0xc0) != 0x80) {
+        return;                     /* not RTP v2 */
+    }
+    hdr = 12 + 4 * (p[0] & 0x0f);   /* + CSRCs */
+    if (n <= hdr) {
+        return;
+    }
+    seq = p[2] << 8 | p[3];
+    if (s->av_packets && seq != (uint16_t)(s->av_last_seq + 1)) {
+        s->av_seq_gaps++;
+    }
+    s->av_last_seq = seq;
+    frames = p[hdr] & 0x0f;         /* SBC media payload header */
+    s->av_packets++;
+    s->av_frames += frames;
+    s->av_bytes += n - hdr - 1;
+    if (s->av_out) {
+        fwrite(p + hdr + 1, 1, n - hdr - 1, s->av_out);
+    }
+    now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    if (s->av_packets == 1 || now - s->av_t_last_log >= 5000000000LL) {
+        double sec = (now - s->av_t0) / 1e9;
+
+        info_report("nano7-bt: A2DP media: %u packets, %u SBC frames, "
+                    "%.0f kbit/s over %.1f s, %u sequence gaps",
+                    s->av_packets, s->av_frames,
+                    sec > 0 ? s->av_bytes * 8 / 1000.0 / sec : 0, sec,
+                    s->av_seq_gaps);
+        s->av_t_last_log = now;
+    }
+}
+
 /* HIDP from the host on control (0x11) / interrupt (0x13) */
 static void bt_hidp(Nano7BtUartState *s, uint16_t psm, uint16_t hcid,
                     const uint8_t *m, uint16_t n)
@@ -2006,6 +2207,12 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                 bt_hidp(s, s->ch_psm[i], s->ch_hcid[i], pl, len);
             } else if (s->ch_psm[i] == 0x0f && len >= 1) {
                 bt_bnep_rx(s, s->ch_hcid[i], pl, len);
+            } else if (s->ch_psm[i] == 0x19 && bt_headset) {
+                if (s->av_sig == i) {
+                    bt_avdtp_sig(s, pl, len);
+                } else if (s->av_media == i) {
+                    bt_avdtp_media(s, pl, len);
+                }
             } else if (s->l2cap_rx < 64) {
                 info_report("nano7-bt: %u bytes on L2CAP PSM 0x%02x",
                             len, s->ch_psm[i]);
@@ -2029,7 +2236,8 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                 for (i = 0; i < 4 && (psm == 0x01 || psm == 0x11 ||
                                       psm == 0x13 ||
                                       (psm == 0x0f && s->pan) ||
-                                      (psm == 0x19 && bt_nsdp == 3)); i++) {
+                                      (psm == 0x19 && (bt_nsdp == 3 ||
+                                                       bt_headset))); i++) {
                     if (!s->ch_state[i]) {
                         slot = i;
                         break;
@@ -2042,6 +2250,14 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                     s->ch_hcid[slot] = d[2] | d[3] << 8;
                     s->ch_state[slot] = 1;
                     s->ch_omtu[slot] = 0;
+                    if (psm == 0x19 && bt_headset) {
+                        if (s->av_sig < 0) {
+                            s->av_sig = slot;
+                        } else if (s->av_media < 0) {
+                            s->av_media = slot;
+                            info_report("nano7-bt: A2DP media channel");
+                        }
+                    }
                     o[0] = 0x40 + slot;
                 } else {
                     o[4] = 0x02;    /* refused: PSM not supported */
@@ -2152,6 +2368,13 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                     }
                     s->ch_state[dcid - 0x40] = 0;
                     s->ch_mine[dcid - 0x40] = 0;
+                    if (s->av_sig == dcid - 0x40) {
+                        s->av_sig = -1;
+                        s->av_state = 0;
+                    }
+                    if (s->av_media == dcid - 0x40) {
+                        s->av_media = -1;
+                    }
                 }
             }
             break;
@@ -2658,6 +2881,17 @@ static void bt_summary(void)
                 s->use_chr ? " [socket backend]" : "", s->pairings,
                 s->link == 2 ? "up" : "down", s->l2cap_rx, s->reports);
     }
+    if (s && bt_headset) {
+        char b[96];
+
+        fprintf(stderr, "[nano7-bt] A2DP: %u starts, %u media packets, %u SBC "
+                "frames (%" PRIu64 " bytes), %u RTP sequence gaps; %s\n",
+                s->av_starts, s->av_packets, s->av_frames, s->av_bytes,
+                s->av_seq_gaps, av_cfg_str(s->av_cfg, b, sizeof(b)));
+        if (s->av_out) {
+            fclose(s->av_out);
+        }
+    }
 }
 
 void nano7_btuart_attach(MemoryRegion *parent, hwaddr base, qemu_irq irq,
@@ -2699,13 +2933,27 @@ void nano7_btuart_attach(MemoryRegion *parent, hwaddr base, qemu_irq irq,
     s->pad_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bt_pad_timer, s);
     nano7_clock_track(s->pad_timer, true);
     pad_parse_script(pad ? pad : "1:a/2:b/3:right:300/4:a+b:200/5:start");
-    if (!peer || !strcmp(peer, "gamepad")) {
+    s->av_sig = s->av_media = -1;
+    if (peer && !strcmp(peer, "headset")) {
+        s->peer = bt_headset = true;
+        bt_peer_cod[0] = 0x04; bt_peer_cod[1] = 0x04; bt_peer_cod[2] = 0x24;
+        bt_peer_addr[1] = 0x53; bt_peer_addr[2] = 0x48;
+        memcpy(bt_peer_key, "NanoPhonesLinkK!", 16);
+        if (getenv("NANO7_BT_A2DP_OUT")) {
+            s->av_out = fopen(getenv("NANO7_BT_A2DP_OUT"), "wb");
+            if (!s->av_out) {
+                error_report("nano7: NANO7_BT_A2DP_OUT: cannot open %s",
+                             getenv("NANO7_BT_A2DP_OUT"));
+                exit(1);
+            }
+        }
+    } else if (!peer || !strcmp(peer, "gamepad")) {
         s->peer = true;
     } else if (!strcmp(peer, "gamepad-connect")) {
         s->peer = s->peer_connect = true;
     } else if (strcmp(peer, "none")) {
-        error_report("nano7: bt-peer must be gamepad, gamepad-connect or "
-                     "none");
+        error_report("nano7: bt-peer must be gamepad, gamepad-connect, "
+                     "headset or none");
         exit(1);
     }
     if (hci_socket && *hci_socket) {
