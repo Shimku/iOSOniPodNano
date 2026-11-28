@@ -15,7 +15,7 @@ typedef struct { int8_t *q; float *s; } qt_t;
 typedef struct { char *str; int id; } tokidx_t;
 
 struct llm {
-    int dim, hidden, layers, heads, kv_heads, vocab, seq, gs, shared;
+    int dim, hidden, layers, heads, kv_heads, vocab, seq, gs, gs_shift, shared;
     int kv_fp16;
     /* weights (point into the mapping) */
     float *rms_att, *rms_ffn, *rms_final;
@@ -103,7 +103,7 @@ static void softmax(float *x, int n)
 
 static void quantize(qt_t *qx, const float *x, int n, int gs)
 {
-    for (int g = 0; g < n / gs; g++) {
+    for (int g = 0; g * gs < n; g++) {
         float wmax = 0.0f;
         for (int i = 0; i < gs; i++) {
             float v = x[g * gs + i]; if (v < 0) v = -v;
@@ -147,13 +147,18 @@ static inline int32_t dot_i8(const int8_t *a, const int8_t *b, int gs)
 /* W (d,n) @ x (n,) -> xout (d,) */
 static void matmul(float *xout, const qt_t *x, const qt_t *w, int n, int d, int gs)
 {
+    /* n and gs are multiples of 4 and gs divides n, so walk by pointer and
+     * avoid integer division (armv6 has no divide instruction) */
+    const int8_t *wr = w->q;
+    const float *ws = w->s;
     for (int i = 0; i < d; i++) {
         float val = 0.0f;
-        int in = i * n;
-        const int8_t *wr = w->q + in;
-        const float *ws = w->s + in / gs;
-        for (int j = 0; j < n; j += gs)
-            val += (float)dot_i8(x->q + j, wr + j, gs) * ws[j / gs] * x->s[j / gs];
+        const int8_t *xq = x->q;
+        const float *xs = x->s;
+        for (int j = 0; j < n; j += gs) {
+            val += (float)dot_i8(xq, wr, gs) * (*ws++) * (*xs++);
+            xq += gs; wr += gs;
+        }
         xout[i] = val;
     }
 }
@@ -167,9 +172,9 @@ static float *forward(llm_t *m, int token, int pos)
 
     /* dequantize just this token's embedding row */
     {
-        const int8_t *q = m->tok.q + token * dim;
-        const float *s = m->tok.s + (token * dim) / gs;
-        for (int i = 0; i < dim; i++) x[i] = (float)q[i] * s[i / gs];
+        const int8_t *q = m->tok.q + (size_t)token * dim;
+        const float *s = m->tok.s + (((size_t)token * dim) >> m->gs_shift);
+        for (int i = 0; i < dim; i++) x[i] = (float)q[i] * s[i >> m->gs_shift];
     }
 
     for (int l = 0; l < m->layers; l++) {
@@ -269,9 +274,10 @@ static int map_tensors(llm_t *m, qt_t **out, int count, size_t each, uint8_t **p
     qt_t *t = (qt_t *)heap(m, sizeof(qt_t) * (size_t)count);
     if (!t) return -1;
     for (int i = 0; i < count; i++) {
-        if ((size_t)(end - *pp) < each + each / m->gs * 4) return -2;
+        size_t sc = (each >> m->gs_shift) * 4;
+        if ((size_t)(end - *pp) < each + sc) return -2;
         t[i].q = (int8_t *)*pp; *pp += each;
-        t[i].s = (float *)(void *)*pp; *pp += each / m->gs * 4;
+        t[i].s = (float *)(void *)*pp; *pp += sc;
         if (((uintptr_t)t[i].q & 3u) || ((uintptr_t)t[i].s & 3u)) return -3;
     }
     *out = t;
@@ -347,9 +353,10 @@ llm_t *llm_open(const char *model_path, const char *tokenizer_path,
         m->layers <= 0 || m->layers > 64 || m->heads <= 0 || m->kv_heads <= 0 ||
         m->heads % m->kv_heads || m->dim % m->heads || m->vocab <= 0 || m->vocab > 200000 ||
         m->seq <= 0 || m->seq > 8192 || m->gs <= 0 || m->gs % 4 ||
-        m->dim % m->gs || m->hidden % m->gs || m->shared > 1) {
+        (m->gs & (m->gs - 1)) || m->dim % m->gs || m->hidden % m->gs || m->shared > 1) {
         err_set(err, errlen, "Model file is damaged (bad shape)."); goto fail;
     }
+    while ((1 << m->gs_shift) < m->gs) m->gs_shift++;
     if (max_seq > 0 && max_seq < m->seq) m->seq = max_seq;
 
     /* exact size check: catches truncated downloads before any pointer use */
