@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.n31.mac-bt-hotspot</string>
+	<key>CFBundleName</key>
+	<string>N31 Bluetooth PAN Hotspot</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>N31 Bluetooth PAN Hotspot publishes a Bluetooth PAN-NAP service so an iPod nano 7G running iOS 4.2.1 can tether for internet access.</string>
+</dict>
+</plist>

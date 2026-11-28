@@ -78,6 +78,9 @@
 #include <mach/memory_object_default.h>
 #include <mach/memory_object_control_server.h>
 #include <mach/host_priv_server.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <vm/n31_zpager.h>
+#endif
 #include <mach/boolean.h>
 #include <mach/vm_prot.h>
 #include <mach/message.h>
@@ -2281,6 +2284,12 @@ kern_return_t memory_object_create
 	memory_object_t *new_memory_object
 )
 {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (n31_zpager_is_default(default_memory_manager)) {
+		return n31_zpager_object_create(new_memory_object_size,
+						new_memory_object);
+	}
+#endif
 	return default_pager_memory_object_create(default_memory_manager,
 						  new_memory_object_size,
 						  new_memory_object);

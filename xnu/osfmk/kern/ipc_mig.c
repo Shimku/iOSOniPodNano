@@ -233,6 +233,24 @@ mach_msg_rpc_from_kernel(
 
 #endif /* IKM_SUPPORT_LEGACY */
 
+void
+mach_msg_destroy_from_kernel(mach_msg_header_t *msg);
+
+void
+mach_msg_destroy_from_kernel(mach_msg_header_t *msg)
+{
+	ipc_kmsg_t kmsg;
+
+	if (!msg)
+		return;
+	if (ipc_kmsg_get_from_kernel(msg, msg->msgh_size, &kmsg) == MACH_MSG_SUCCESS) {
+		if (ipc_kmsg_copyin_from_kernel(kmsg) == MACH_MSG_SUCCESS)
+			ipc_kmsg_destroy(kmsg);
+		else
+			ipc_kmsg_free(kmsg);
+	}
+}
+
 mach_msg_return_t
 mach_msg_rpc_from_kernel_proper(
 	mach_msg_header_t	*msg,

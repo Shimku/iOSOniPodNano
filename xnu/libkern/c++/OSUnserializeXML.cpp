@@ -2694,16 +2694,244 @@ buildBoolean(parser_state_t *state __unused, object_t *o)
 	return o;
 };
 
+enum {
+	kN31OSSerializeDictionary   = 0x01000000U,
+	kN31OSSerializeArray        = 0x02000000U,
+	kN31OSSerializeSet          = 0x03000000U,
+	kN31OSSerializeNumber       = 0x04000000U,
+	kN31OSSerializeSymbol       = 0x08000000U,
+	kN31OSSerializeString       = 0x09000000U,
+	kN31OSSerializeData         = 0x0a000000U,
+	kN31OSSerializeBoolean      = 0x0b000000U,
+	kN31OSSerializeObject       = 0x0c000000U,
+	kN31OSSerializeTypeMask     = 0x7f000000U,
+	kN31OSSerializeDataMask     = 0x00ffffffU,
+	kN31OSSerializeEndCollection = 0x80000000U,
+	kN31OSSerializeBinarySig    = 0x000000d3U,
+};
+
+static OSObject *
+n31_unserialize_binary(const char *buffer, size_t bufferSize, OSString **errorString)
+{
+	if (!buffer || bufferSize < 8U) return 0;
+	const uint8_t *base = (const uint8_t *)buffer;
+	uint32_t sig = 0;
+	memcpy(&sig, base, 4);
+	if (sig != kN31OSSerializeBinarySig) return 0;
+
+	size_t pos = 4;
+	const uint32_t kMaxDepth = 64;
+	const uint32_t kMaxObjs = 1024;
+	OSCollection *stack[kMaxDepth];
+	const OSSymbol *pendingKey[kMaxDepth];
+	uint32_t depth = 0;
+
+	OSObject **objs = (OSObject **)malloc(sizeof(OSObject *) * kMaxObjs);
+	if (!objs) return 0;
+	uint32_t objCount = 0;
+	OSObject *root = 0;
+	bool ok = true;
+
+	while (ok && pos + 4 <= bufferSize) {
+		uint32_t tok = 0;
+		memcpy(&tok, base + pos, 4);
+		pos += 4;
+
+		bool isEnd = (tok & kN31OSSerializeEndCollection) != 0;
+		uint32_t type = tok & kN31OSSerializeTypeMask;
+		uint32_t len = tok & kN31OSSerializeDataMask;
+
+		OSObject *obj = 0;
+		OSCollection *pushCol = 0;
+		bool recordObj = true;
+
+		switch (type) {
+		case kN31OSSerializeDictionary: {
+			OSDictionary *d = OSDictionary::withCapacity(len ? len : 4U);
+			obj = d;
+			if (len > 0) pushCol = d;
+			break;
+		}
+		case kN31OSSerializeArray: {
+			OSArray *a = OSArray::withCapacity(len ? len : 4U);
+			obj = a;
+			if (len > 0) pushCol = a;
+			break;
+		}
+		case kN31OSSerializeSet: {
+			OSSet *s = OSSet::withCapacity(len ? len : 4U);
+			obj = s;
+			if (len > 0) pushCol = s;
+			break;
+		}
+		case kN31OSSerializeNumber: {
+			if (pos + 8 > bufferSize) { ok = false; break; }
+			uint32_t lo = 0, hi = 0;
+			memcpy(&lo, base + pos, 4);
+			memcpy(&hi, base + pos + 4, 4);
+			pos += 8;
+			uint64_t val = (uint64_t)lo | ((uint64_t)hi << 32);
+			uint32_t bits = (len > 0 && len <= 64U) ? len : 64U;
+			obj = OSNumber::withNumber(val, bits);
+			break;
+		}
+		case kN31OSSerializeBoolean:
+			obj = len ? kOSBooleanTrue : kOSBooleanFalse;
+			obj->retain();
+			break;
+		case kN31OSSerializeSymbol:
+		case kN31OSSerializeString: {
+			size_t padded = ((size_t)len + 3U) & ~3U;
+			if (len > 65536U || pos + padded > bufferSize) { ok = false; break; }
+			char *tmp = (char *)malloc((size_t)len + 1U);
+			if (!tmp) { ok = false; break; }
+			if (len) memcpy(tmp, base + pos, len);
+			tmp[len] = '\0';
+			pos += padded;
+			if (type == kN31OSSerializeSymbol)
+				obj = (OSObject *)OSSymbol::withCString(tmp);
+			else
+				obj = OSString::withCString(tmp);
+			free(tmp);
+			break;
+		}
+		case kN31OSSerializeData: {
+			size_t padded = ((size_t)len + 3U) & ~3U;
+			if (len > 262144U || pos + padded > bufferSize) { ok = false; break; }
+			obj = len ? OSData::withBytes(base + pos, len) : OSData::withCapacity(0);
+			pos += padded;
+			break;
+		}
+		case kN31OSSerializeObject:
+			recordObj = false;
+			if (len < objCount && objs[len]) {
+				obj = objs[len];
+				obj->retain();
+			} else {
+				ok = false;
+			}
+			break;
+		default:
+			ok = false;
+			break;
+		}
+
+		if (!ok || !obj) {
+			if (obj) obj->release();
+			ok = false;
+			break;
+		}
+
+		if (recordObj && objCount < kMaxObjs) {
+			obj->retain();
+			objs[objCount++] = obj;
+		}
+
+		if (!root) {
+			root = obj;
+			if (pushCol) {
+				stack[0] = pushCol;
+				pendingKey[0] = 0;
+				depth = 1;
+			} else {
+				break;
+			}
+			continue;
+		}
+
+		if (depth == 0) {
+			obj->release();
+			break;
+		}
+
+		OSCollection *parent = stack[depth - 1];
+		OSDictionary *parentDict = OSDynamicCast(OSDictionary, parent);
+		if (parentDict && !pendingKey[depth - 1]) {
+			const OSSymbol *sym = OSDynamicCast(OSSymbol, obj);
+			if (!sym) {
+				OSString *str = OSDynamicCast(OSString, obj);
+				if (str) sym = OSSymbol::withString(str);
+				obj->release();
+				obj = (OSObject *)sym;
+			}
+			if (!sym) { ok = false; break; }
+			pendingKey[depth - 1] = sym;
+			continue;
+		}
+
+		if (parentDict) {
+			parentDict->setObject(pendingKey[depth - 1], obj);
+			pendingKey[depth - 1]->release();
+			pendingKey[depth - 1] = 0;
+			obj->release();
+		} else if (OSArray *parentArr = OSDynamicCast(OSArray, parent)) {
+			parentArr->setObject(obj);
+			obj->release();
+		} else if (OSSet *parentSet = OSDynamicCast(OSSet, parent)) {
+			parentSet->setObject(obj);
+			obj->release();
+		} else {
+			obj->release();
+			ok = false;
+			break;
+		}
+
+		if (isEnd) {
+			--depth;
+		}
+		if (pushCol) {
+			if (depth >= kMaxDepth) { ok = false; break; }
+			stack[depth] = pushCol;
+			pendingKey[depth] = 0;
+			++depth;
+		}
+		if (depth == 0) break;
+	}
+
+	for (uint32_t i = 0; i < depth; ++i) {
+		if (pendingKey[i]) pendingKey[i]->release();
+	}
+	for (uint32_t i = 0; i < objCount; ++i) {
+		if (objs[i]) objs[i]->release();
+	}
+	free(objs);
+
+	if (!ok) {
+		if (root) { root->release(); root = 0; }
+		if (errorString) *errorString = OSString::withCString("OSUnserializeBinary: parse error");
+	}
+	return root;
+}
+
+OSObject*
+OSUnserializeXMLWithSize(const char *buffer, size_t bufferSize, OSString **errorString)
+{
+	if (!buffer || !bufferSize) return 0;
+	if (errorString) *errorString = NULL;
+	if (bufferSize >= 4U) {
+		uint32_t sig = 0;
+		memcpy(&sig, buffer, 4);
+		if (sig == kN31OSSerializeBinarySig)
+			return n31_unserialize_binary(buffer, bufferSize, errorString);
+	}
+	return OSUnserializeXML(buffer, errorString);
+}
+
 OSObject*
 OSUnserializeXML(const char *buffer, OSString **errorString)
 {
 	OSObject *object;
+	if (!buffer) return 0;
+	if (errorString) *errorString = NULL;
+	{
+		uint32_t sig = 0;
+		memcpy(&sig, buffer, 4);
+		if (sig == kN31OSSerializeBinarySig)
+			return n31_unserialize_binary(buffer, 1024U * 1024U, errorString);
+	}
 	parser_state_t *state = (parser_state_t *)malloc(sizeof(parser_state_t));
 
-	if ((!state) || (!buffer)) return 0;
-
-	// just in case
-	if (errorString) *errorString = NULL;
+	if (!state) return 0;
 
 	state->parseBuffer = buffer;
 	state->parseBufferIndex = 0;

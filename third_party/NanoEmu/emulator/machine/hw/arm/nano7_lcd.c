@@ -180,14 +180,33 @@ static void lcd_dump(Nano7LcdState *s)
     g_autofree char *path = NULL;
     unsigned i;
     FILE *f;
+    static int latest_mode = -1;
 
-    if (s->dumps >= LCD_DUMP_MAX) {
+    if (latest_mode < 0) {
+        const char *e = getenv("NANO7_DISP_LATEST");
+        latest_mode = (e && e[0] == '1') ? 1 : 0;
+    }
+    if (!latest_mode && s->dumps >= LCD_DUMP_MAX) {
         return;
     }
     for (i = 0; i < ARRAY_SIZE(s->fb); i++) {
         rgb[i * 3] = s->fb[i] >> 16;
         rgb[i * 3 + 1] = s->fb[i] >> 8;
         rgb[i * 3 + 2] = s->fb[i];
+    }
+    if (latest_mode) {
+        g_autofree char *tmp = g_strdup_printf("%s/latest.ppm.tmp", s->dump_dir);
+        path = g_strdup_printf("%s/latest.ppm", s->dump_dir);
+        f = fopen(tmp, "wb");
+        if (!f) {
+            return;
+        }
+        fprintf(f, "P6\n%u %u\n255\n", NANO7_LCD_W, NANO7_LCD_H);
+        fwrite(rgb, 3, ARRAY_SIZE(s->fb), f);
+        fclose(f);
+        rename(tmp, path);
+        s->dumps++;
+        return;
     }
     path = g_strdup_printf("%s/screen-%05" PRIu64 ".ppm", s->dump_dir, s->tes);
     f = fopen(path, "wb");

@@ -400,6 +400,14 @@ SYSCTL_PROC(_hw, HW_L3CACHESIZE,  l3cachesize_compat, CTLTYPE_INT | CTLFLAG_RD |
 SYSCTL_COMPAT_INT (_hw, HW_TB_FREQ,      tbfrequency_compat, CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, &gPEClockFrequencyInfo.timebase_frequency_hz, 0, "");
 SYSCTL_PROC(_hw, HW_MACHINE,      machine, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, 0, HW_MACHINE, sysctl_hw_generic, "A", "");
 SYSCTL_PROC(_hw, HW_MODEL,        model, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, 0, HW_MODEL, sysctl_hw_generic, "A", "");
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static char n31_hw_targettype[] = "N42";
+static char n31_hw_target[]     = "N42AP";
+static char n31_hw_product[]    = "iPhone5,2";
+SYSCTL_STRING(_hw, OID_AUTO, targettype, CTLFLAG_RD | CTLFLAG_LOCKED, n31_hw_targettype, 0, "");
+SYSCTL_STRING(_hw, OID_AUTO, target,     CTLFLAG_RD | CTLFLAG_LOCKED, n31_hw_target, 0, "");
+SYSCTL_STRING(_hw, OID_AUTO, product,    CTLFLAG_RD | CTLFLAG_LOCKED, n31_hw_product, 0, "");
+#endif
 SYSCTL_COMPAT_UINT(_hw, HW_PHYSMEM,      physmem, CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, &mem_size, 0, "");
 SYSCTL_PROC(_hw, HW_USERMEM,      usermem, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, 0, HW_USERMEM,	sysctl_hw_generic, "I", "");
 SYSCTL_PROC(_hw, HW_EPOCH,        epoch, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_MASKED | CTLFLAG_LOCKED, 0, HW_EPOCH, sysctl_hw_generic, "I", "");

@@ -74,6 +74,9 @@
 #include <string.h>
 #include <security/mac_internal.h>
 #include <security/mac_mach_internal.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <arm/ios7_compat.h>
+#endif
 #include <sys/param.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -104,6 +107,9 @@
 #include <security/mac_framework.h>
 #include <security/mac_internal.h>
 #include <security/mac_mach_internal.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <arm/ios7_compat.h>
+#endif
 #endif
 
 
@@ -2156,6 +2162,43 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
 	}
 
 done:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (error == ENOPOLICY && ios7_compat_ios_ver() >= 6 && strcmp(target, "Sandbox") == 0) {
+		if (uap->call == 2) {
+			/* _sandbox_check / _sandbox_check_by_audit_token: arg[0] is uint64_t out_ptr */
+			uint64_t out_ptr = 0;
+			if (uap->arg && copyin(uap->arg, &out_ptr, sizeof(out_ptr)) == 0 &&
+			    out_ptr >= 0x1000ULL && out_ptr < 0x40000000ULL) {
+				uint64_t zero = 0;
+				(void)copyout(&zero, (user_addr_t)out_ptr, sizeof(zero));
+			}
+			return (0);
+		}
+		if (uap->call == 5) {
+			/* _sandbox_extension_issue_*: 5x uint64_t args, arg[4] (+32) is 2048B output buffer */
+			uint64_t args5[5] = {0};
+			if (uap->arg && copyin(uap->arg, args5, sizeof(args5)) == 0 &&
+			    args5[4] >= 0x1000ULL && args5[4] < 0x40000000ULL) {
+				static const char tok[] = "n31ext";
+				(void)copyout(tok, (user_addr_t)args5[4], sizeof(tok));
+			}
+			return (0);
+		}
+		if (uap->call == 6) {
+			/* _sandbox_extension_consume: 3x uint64_t args, arg[2] (+16) is int64_t *out_handle */
+			uint64_t args3[3] = {0};
+			if (uap->arg && copyin(uap->arg, args3, sizeof(args3)) == 0 &&
+			    args3[2] >= 0x1000ULL && args3[2] < 0x40000000ULL) {
+				int64_t handle = 1LL;
+				(void)copyout(&handle, (user_addr_t)args3[2], sizeof(handle));
+			}
+			return (0);
+		}
+		if (uap->call == 0 || uap->call == 1 || uap->call == 7 || uap->call == 8) {
+			return (0);
+		}
+	}
+#endif
 	return (error);
 }
 

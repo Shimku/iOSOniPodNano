@@ -93,6 +93,9 @@
 #include "ios7lab_iokit_wire.h"
 #include "ios7lab_named_map_wire.h"
 #include "ios7lab_remap_wire.h"
+#if BOARD_CONFIG_S5L8740_N31
+#include "ios7n31_mach_vm_wire.h"
+#endif
 #endif
 
 #include <mach/mach_vm_server.h>
@@ -342,6 +345,13 @@ ipc_kobject_server(
     int lab_context64 = 0;
     int lab_named_map64 = 0;
     int lab_remap64 = 0;
+#if BOARD_CONFIG_S5L8740_N31
+    int n31_vm64 = 0;
+    int n31_mapmem64 = 0;
+    boolean_t n31_ios4_iokit = FALSE;
+    mach_msg_size_t n31_orig_req_size = request->ikm_header->msgh_size;
+    mach_msg_id_t n31_orig_req_id = request->ikm_header->msgh_id;
+#endif
 #endif
 
 	/*
@@ -349,6 +359,15 @@ ipc_kobject_server(
 	 */
 	{
 	    register int key = request->ikm_header->msgh_id;
+#if BOARD_CONFIG_S5L8740_N31
+	    /* iOS 5.x (Darwin 11) had io_service_get_matching_service at 2872 and
+	     * io_service_get_matching_service_ool at 2873; Darwin 13 inserted
+	     * io_connect_method_var_output at 2872, shifting them to 2873/2874. */
+	    if (ios7_compat_is_ios5() &&
+	        (key == 2872 || key == 2873)) {
+	        key += 1;
+	    }
+#endif
 	    register int i = MIG_HASH(key);
 	    register int max_iter = mig_table_max_displ;
 	
@@ -385,8 +404,20 @@ ipc_kobject_server(
                                                      request->ikm_header->msgh_size);
         if (lab_named_map64) reply_size += 4;
     }
-    if (ptr && (request->ikm_header->msgh_id == 3228 || request->ikm_header->msgh_id == 3229) &&
+#if BOARD_CONFIG_S5L8740_N31
+    if (ptr && !lab_named_map64 && !lab_remap64 &&
+        request->ikm_header->msgh_id >= 4800 && request->ikm_header->msgh_id <= 4819 &&
         ios7_compat_vmabi_enabled()) {
+        uint32_t extra_reply = 0;
+        n31_vm64 = n31_mach_vm_request32((unsigned char *)request->ikm_header,
+                                         request->ikm_header->msgh_size,
+                                         &extra_reply);
+        if (n31_vm64)
+            reply_size += extra_reply;
+    }
+#endif
+    if (ptr && (request->ikm_header->msgh_id == 3228 || request->ikm_header->msgh_id == 3229) &&
+        ios7_compat_vmabi_enabled() && !ios7_compat_is_ios5()) {
         lab_context64 = ios7lab_context_request((unsigned char *)request->ikm_header,
                                               request->ikm_header->msgh_size);
         if (lab_context64 == 1) reply_size += 4;
@@ -405,6 +436,35 @@ ipc_kobject_server(
                        request->ikm_header->msgh_size);
         }
     }
+    if (ptr && request->ikm_header->msgh_id == 2872 &&
+        ios7_compat_vmabi_enabled() && !ios7_compat_is_ios5()) {
+        (void)ios7lab_iokit_var_output_request32((unsigned char *)request->ikm_header,
+                                                 request->ikm_header->msgh_size);
+    }
+#if BOARD_CONFIG_S5L8740_N31
+    if (ptr && request->ikm_header->msgh_id == 2863 &&
+        ios7_compat_vmabi_enabled()) {
+        n31_mapmem64 = n31_iokit_map_memory_request32((unsigned char *)request->ikm_header,
+                                                      request->ikm_header->msgh_size);
+        if (n31_mapmem64)
+            reply_size += 8;
+    }
+    if (ptr && request->ikm_header->msgh_id == 2864 &&
+        ios7_compat_vmabi_enabled()) {
+        (void)n31_iokit_unmap_memory_request32((unsigned char *)request->ikm_header,
+                                               request->ikm_header->msgh_size);
+    }
+#endif
+#if BOARD_CONFIG_S5L8740_N31
+    {
+        extern int gN31Darwin11Wire;
+        if (ptr && request->ikm_header->msgh_id == 2865 &&
+            !ios7_compat_vmabi_enabled() && !gN31Darwin11Wire) {
+            n31_ios4_iokit = n31_ios4_iokit_request((unsigned char *)request->ikm_header,
+                                                    request->ikm_header->msgh_size);
+        }
+    }
+#endif
 #endif
 	/* round up for trailer size */
         reply_size += MAX_TRAILER_SIZE;
@@ -500,6 +560,36 @@ ipc_kobject_server(
             ((mig_reply_error_t *)reply->ikm_header)->RetCode = MIG_BAD_ARGUMENTS;
             reply->ikm_header->msgh_size = sizeof(mig_reply_error_t);
         }
+#if BOARD_CONFIG_S5L8740_N31
+        if (n31_mapmem64 && ((mig_reply_error_t *)reply->ikm_header)->RetCode == KERN_SUCCESS &&
+            !n31_iokit_map_memory_reply64((unsigned char *)reply->ikm_header, reply_size - MAX_TRAILER_SIZE)) {
+            ((mig_reply_error_t *)reply->ikm_header)->RetCode = MIG_BAD_ARGUMENTS;
+            reply->ikm_header->msgh_size = sizeof(mig_reply_error_t);
+        }
+        if (n31_ios4_iokit && ((mig_reply_error_t *)reply->ikm_header)->RetCode == KERN_SUCCESS &&
+            !n31_ios4_iokit_reply((unsigned char *)reply->ikm_header, reply_size - MAX_TRAILER_SIZE)) {
+            printf("N31 iOS4 IOKit reply swap failed!\n");
+        }
+        if (n31_vm64) {
+            n31_mach_vm_reply64(n31_vm64, (unsigned char *)reply->ikm_header,
+                                reply_size - MAX_TRAILER_SIZE);
+        }
+        if (!(reply->ikm_header->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+            reply->ikm_header->msgh_size >= sizeof(mig_reply_error_t)) {
+            extern int n31_debug_enabled(void);
+            kern_return_t rc = ((mig_reply_error_t *)reply->ikm_header)->RetCode;
+            if (n31_debug_enabled() &&
+                (rc == MIG_BAD_ARGUMENTS || rc == MIG_BAD_ID || rc == MIG_TYPE_ERROR || rc == MIG_ARRAY_TOO_LARGE ||
+                 rc == KERN_FAILURE || n31_orig_req_id == 3403 || n31_orig_req_id == 3410)) {
+                static unsigned int mig_err_logs = 0;
+                if (mig_err_logs++ < 64) {
+                    printf("N31 MIG: id=%d req_sz=%u bits=0x%x rc=%d\n",
+                           n31_orig_req_id, n31_orig_req_size,
+                           request->ikm_header->msgh_bits, rc);
+                }
+            }
+        }
+#endif
 #endif
 		kernel_task->messages_received++;
 
@@ -511,9 +601,65 @@ ipc_kobject_server(
 			request->ikm_header->msgh_id);
 #endif	/* MACH_IPC_TEST */
 		    _MIG_MSGID_INVALID(request->ikm_header->msgh_id);
+#if BOARD_CONFIG_S5L8740_N31
+		    {
+		        extern int n31_debug_enabled(void);
+		        static unsigned int mig_badid_logs = 0;
+		        if (n31_debug_enabled() && mig_badid_logs++ < 64) {
+		            printf("N31 MIG bad_id: id=%d req_sz=%u bits=0x%x\n",
+		                   n31_orig_req_id, n31_orig_req_size,
+		                   request->ikm_header->msgh_bits);
+		        }
+		    }
+#endif
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		    int n31_mig_id = request->ikm_header->msgh_id;
+		    if (ios7_compat_ios_ver() >= 8 &&
+		        (n31_mig_id == 222 || n31_mig_id == 3439 || n31_mig_id == 3441 ||
+		         n31_mig_id == 3625 || n31_mig_id == 3627)) {
+		        /* iOS 8+ Mach voucher create/get/swap -> return empty voucher (IP_NULL) */
+		        typedef struct {
+		            mach_msg_header_t Head;
+		            mach_msg_body_t msgh_body;
+		            mach_msg_port_descriptor_t voucher;
+		        } n31_voucher_reply_t;
+		        n31_voucher_reply_t *vr = (n31_voucher_reply_t *)reply->ikm_header;
+		        vr->Head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+		        vr->Head.msgh_size = sizeof(n31_voucher_reply_t);
+		        vr->msgh_body.msgh_descriptor_count = 1;
+		        vr->voucher.name = (mach_port_t)IP_NULL;
+		        vr->voucher.disposition = MACH_MSG_TYPE_MOVE_SEND;
+		        vr->voucher.type = MACH_MSG_PORT_DESCRIPTOR;
+		    } else if (ios7_compat_ios_ver() >= 8 &&
+		               (n31_mig_id == 3440 || n31_mig_id == 3626 ||
+		                n31_mig_id == 225 || n31_mig_id == 3444 ||
+		                n31_mig_id == 3445 || n31_mig_id == 3447 ||
+		                n31_mig_id == 3448)) {
+		        /* task_set_mach_voucher / thread_set_mach_voucher / iOS 10 dyld info & atm */
+		        ((mig_reply_error_t *)reply->ikm_header)->RetCode = KERN_SUCCESS;
+		    } else if (ios7_compat_ios_ver() >= 8 &&
+		               (n31_mig_id >= 5400 && n31_mig_id <= 5405)) {
+		        /* mach_voucher_extract_* / mach_voucher_attr_command */
+		        ((mig_reply_error_t *)reply->ikm_header)->RetCode = KERN_SUCCESS;
+		        reply->ikm_header->msgh_size = sizeof(mig_reply_error_t) + 4;
+		    } else if (ios7_compat_ios_ver() >= 8 && n31_mig_id == 2877) {
+		        /* iOS 8+ io_server_version(master_port, out uint64_t version) -> 0 (XML plist) */
+		        ((mig_reply_error_t *)reply->ikm_header)->RetCode = KERN_SUCCESS;
+		        reply->ikm_header->msgh_size = sizeof(mig_reply_error_t) + 8;
+		    } else {
+		        static unsigned int n31_bad_mig_logs = 0;
+		        if (ios7_compat_ios_ver() >= 8 && n31_bad_mig_logs++ < 32) {
+		            printf("N31 MIG_BAD_ID: id=%d sz=%u bits=0x%x\n",
+		                   n31_mig_id, (unsigned)request->ikm_header->msgh_size,
+		                   (unsigned)request->ikm_header->msgh_bits);
+		        }
+		        ((mig_reply_error_t *) reply->ikm_header)->RetCode = MIG_BAD_ID;
+		    }
+#else
 		    ((mig_reply_error_t *) reply->ikm_header)->RetCode
 			= MIG_BAD_ID;
+#endif
 		}
 		else
 		  kernel_task->messages_received++;

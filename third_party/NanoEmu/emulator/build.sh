@@ -36,7 +36,8 @@ fi
 
 if [ "$(uname -s)" = "Darwin" ]; then
     # macOS: use Homebrew pkg-config/glib/pixman instead of the .deb sysroot
-    export PATH="/opt/homebrew/bin:$PATH"
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
+    export PATH="$BREW_PREFIX/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 elif [ ! -x "$SYSROOT/root/usr/bin/pkg-config" ]; then
     echo "[build] fetching build-dep .debs into local sysroot"
     mkdir -p "$SYSROOT/debs" "$SYSROOT/root"

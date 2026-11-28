@@ -63,6 +63,11 @@
 #include <sys/kdebug.h>
 #include <sys/sysproto.h>
 #include <sys/pthread_internal.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <sys/eventvar.h>
+static int n31_wq_kevent_wait_loop(struct proc *p, struct workqueue *wq,
+    user_addr_t ev_uaddr, user_addr_t data_uaddr, int *out_is_mgr, int allow_retire);
+#endif
 #include <sys/vm.h>
 #include <sys/user.h>		/* for coredump */
 #include <sys/proc_info.h>	/* for fill_procworkqueue */
@@ -225,7 +230,7 @@ bsdthread_create(__unused struct proc *p, struct bsdthread_create_args  *uap, us
 #if defined(__i386__) || defined(__x86_64__)
 	stackaddr = 0xB0000000;
 #elif defined(__arm__)
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     stackaddr = 0x20000000;
 #else
     stackaddr = 0x2FD00000;
@@ -357,7 +362,7 @@ bsdthread_create(__unused struct proc *p, struct bsdthread_create_args  *uap, us
 		/* Set up ARM registers... */
 		arm_thread_state_t state;
 		arm_thread_state_t *ts = &state;
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
         bzero(ts, sizeof(*ts));
         ts->cpsr = 0x10U | (((uint32_t)p->p_threadstart & 1U) ? 0x20U : 0);
 #endif
@@ -367,7 +372,7 @@ bsdthread_create(__unused struct proc *p, struct bsdthread_create_args  *uap, us
 		ts->r[7] = 0;
 
 		ts->pc = (uint32_t)p->p_threadstart;
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
         ts->pc &= ~1U;
 #endif
 		ts->sp = (int)((vm_offset_t)(th_stack-C_32_STK_ALIGN));
@@ -485,8 +490,9 @@ bsdthread_terminate(__unused struct proc *p, struct bsdthread_terminate_args  *u
 }
 
 
+#include <arm/ios7_compat.h>
 int
-bsdthread_register(struct proc *p, struct bsdthread_register_args  *uap, __unused int32_t *retval)
+bsdthread_register(struct proc *p, struct bsdthread_register_args  *uap, int32_t *retval)
 {
 	/* prevent multiple registrations */
 	if ((p->p_lflag & P_LREGISTER) != 0)
@@ -502,6 +508,15 @@ bsdthread_register(struct proc *p, struct bsdthread_register_args  *uap, __unuse
 	p->p_dispatchqueue_offset = uap->dispatchqueue_offset;
 	proc_setregister(p);
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (ios7_compat_ios_ver() >= 10) {
+		/* iOS 10 libdispatch requires PTHREAD_FEATURE_KEVENT (0x40) in addition to iOS 8/9 bits */
+		*retval = 0x4000005f;
+	} else if (ios7_compat_ios_ver() >= 8) {
+		/* DISPATCHFUNC(1)|FINEPRIO(2)|BSDTHREADCTL(4)|SETSELF(8)|QOS_MAINTENANCE(0x10)|QOS_DEFAULT(0x40000000) */
+		*retval = 0x4000001f;
+	}
+#endif
 	return(0);
 }
 
@@ -1079,7 +1094,7 @@ workqueue_addnewthread(struct workqueue *wq, boolean_t oc_thread)
 #if defined(__i386__) || defined(__x86_64__)
 	stackaddr = 0xB0000000;
 #elif defined(__arm__)
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     stackaddr = 0x20000000;
 #else
     stackaddr = 0x2FE00000;
@@ -1288,6 +1303,60 @@ workq_kernreturn(struct proc *p, struct workq_kernreturn_args  *uap, __unused in
 		case WQOPS_QUEUE_NEWSPISUPP:
 			break;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		case WQOPS_THREAD_SETCONC:
+			break;
+
+		case WQOPS_QUEUE_ADD: {
+			/* Legacy Darwin 10 (iOS 4.x) workqueue item enqueue */
+			boolean_t overcommit = FALSE;
+			int priority = uap->prio;
+
+			if (priority & WORKQUEUE_OVERCOMMIT) {
+				priority &= ~WORKQUEUE_OVERCOMMIT;
+				overcommit = TRUE;
+			}
+			if ((priority < 0) || (priority >= WORKQUEUE_NUMPRIOS)) {
+				error = EINVAL;
+				break;
+			}
+			workqueue_lock_spin(p);
+			if ((wq = (struct workqueue *)p->p_wqptr) == NULL) {
+				workqueue_unlock(p);
+				error = EINVAL;
+				break;
+			}
+			if (wq->wq_legacy_count[priority] >= N31_WQ_LEGACY_RING) {
+				workqueue_unlock(p);
+				error = ENOMEM;
+				break;
+			}
+			wq->wq_legacy_items[priority][wq->wq_legacy_tail[priority]] = uap->item;
+			wq->wq_legacy_tail[priority] = (uint16_t)((wq->wq_legacy_tail[priority] + 1) % N31_WQ_LEGACY_RING);
+			wq->wq_legacy_count[priority]++;
+			if (overcommit == FALSE) {
+				wq->wq_reqcount++;
+				wq->wq_requests[priority]++;
+				while (wq->wq_reqcount) {
+					if (workqueue_run_one(p, wq, overcommit, priority) == FALSE)
+						break;
+				}
+			} else {
+				if (workqueue_run_one(p, wq, overcommit, priority) == FALSE) {
+					wq->wq_reqcount++;
+					wq->wq_requests[priority]++;
+					wq->wq_ocrequests[priority]++;
+				}
+			}
+			workqueue_unlock(p);
+			}
+			break;
+#endif
+
+		case 0x80: /* WQOPS_SET_EVENT_MANAGER_PRIORITY (iOS 8+) */
+			break;
+
+		case 0x30: /* WQOPS_QUEUE_REQTHREADS2 (iOS 8+ QoS) */
 		case WQOPS_QUEUE_REQTHREADS: {
 			/*
 			 * for this operation, we re-purpose the affinity
@@ -1301,6 +1370,35 @@ workq_kernreturn(struct proc *p, struct workq_kernreturn_args  *uap, __unused in
 				priority &= ~WORKQUEUE_OVERCOMMIT;
 				overcommit = TRUE;
 			}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			if (ios7_compat_ios_ver() >= 8) {
+				uint32_t qp = (uint32_t)uap->prio;
+				if (qp & 0x80000000U)
+					overcommit = TRUE;
+				uint32_t qmask = (qp >> 8) & 0x3fU;
+				uint32_t qlow = qp & 0xffU;
+				if (qmask != 0) {
+					int bit = 0;
+					while (bit < 5 && !(qmask & (1U << bit)))
+						bit++;
+					priority = bit;
+				} else if (qlow == 5U) {
+					priority = 0;
+				} else if (qlow == 9U) {
+					priority = 1;
+				} else if (qlow == 17U) {
+					priority = 2;
+				} else if (qlow == 21U) {
+					priority = 3;
+				} else if (qlow == 25U) {
+					priority = 4;
+				} else if (qlow == 33U) {
+					priority = 5;
+				} else if (priority < 0 || priority >= WORKQUEUE_NUMPRIOS) {
+					priority = 3; /* DEFAULT (21 / 0x0800) */
+				}
+			}
+#endif
 			if ((reqcount <= 0) || (priority < 0) || (priority >= WORKQUEUE_NUMPRIOS)) {
 				error = EINVAL;
 				break;
@@ -1378,6 +1476,73 @@ workq_kernreturn(struct proc *p, struct workq_kernreturn_args  *uap, __unused in
 			 */
 		        }
 			break;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		case WQOPS_THREAD_KEVENT_RETURN: {
+			thread_t th = current_thread();
+			struct uthread *uth = get_bsdthread_info(th);
+			struct threadlist *tl = uth ? uth->uu_threadlist : NULL;
+
+			if (uap->item != 0 && uap->affinity > 0)
+				(void)n31_wq_kq_apply_changes(p, uap->item, uap->affinity);
+
+			if (tl != NULL && tl->th_kevent_loop) {
+				struct workqueue *kwq = tl->th_workq;
+				uint32_t pthread_addr = (uint32_t)(tl->th_stackaddr +
+				    PTH_DEFAULT_STACKSIZE + PTH_DEFAULT_GUARDSIZE);
+				uint32_t ev_uaddr = (pthread_addr - C_32_STK_ALIGN - 640U) & ~15U;
+				uint32_t data_uaddr = (ev_uaddr - 16384U) & ~15U;
+				uint32_t new_sp = data_uaddr - 16U;
+				int is_mgr = 0;
+
+				/* Release event-manager serialization token if this thread held it. */
+				if (tl->th_kevent_is_mgr && kwq != NULL) {
+					workqueue_lock_spin(p);
+					kwq->wq_kevent_mgr_busy = 0;
+					workqueue_unlock(p);
+					wakeup(&kwq->wq_kevent_mgr_busy);
+				}
+
+				int n = n31_wq_kevent_wait_loop(p, kwq, ev_uaddr, data_uaddr, &is_mgr, 1);
+
+				if (n > 0) {
+					if ((uint8_t)is_mgr == tl->th_kevent_is_mgr &&
+					    (uint32_t)uap->item == ev_uaddr) {
+						*retval = n;
+						error = 0;
+						break;
+					}
+					tl->th_kevent_is_mgr = (uint8_t)is_mgr;
+					tl->th_kevent_ready_ev = ev_uaddr;
+					tl->th_kevent_ready_n = (uint8_t)n;
+					tl->th_kevent_ready_sp = new_sp;
+					(void)setup_wqthread(p, th, TRUE, tl->th_priority,
+							     WQ_FLAG_THREAD_REUSE, tl);
+					thread_exception_return();
+					/* NOTREACHED */
+				}
+				tl->th_kevent_loop = 0;
+				tl->th_kevent_is_mgr = 0;
+				if (uth->uu_sigmask != (sigset_t)(~workq_threadmask)) {
+					proc_lock(p);
+					uth->uu_sigmask = ~workq_threadmask;
+					proc_unlock(p);
+				}
+				workqueue_lock_spin(p);
+				if ((wq = (struct workqueue *)p->p_wqptr) != NULL &&
+				    uth->uu_threadlist != NULL &&
+				    (wq->wq_flags & WQ_EXITING) == 0) {
+					(void)workqueue_run_nextreq(p, wq, th, FALSE, FALSE, 0, -1);
+					*retval = 0;
+					error = 0;
+					break;
+				}
+				workqueue_unlock(p);
+			}
+			*retval = 0;
+			error = 0;
+			break;
+		}
+#endif
 		
 		default:
 			error = EINVAL;
@@ -1434,6 +1599,11 @@ workqueue_mark_exiting(struct proc *p)
 			workqueue_lock_spin(p);
 		}
 		workqueue_unlock(p);
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		n31_proc_wake_wq_kq(p);
+		wakeup(&wq->wq_kevent_mgr_busy);
+#endif
 
 		KERNEL_DEBUG(0x9008088 | DBG_FUNC_END, 0, 0, 0, 0, 0);
 	}
@@ -1495,19 +1665,139 @@ workqueue_exit(struct proc *p)
 
 		KERNEL_DEBUG(0x900808c | DBG_FUNC_END, 0, 0, 0, 0, 0);
 	}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	n31_proc_free_wq_kq(p);
+#endif
 }
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static void
+n31_wq_kevent_maybe_spawn(struct proc *p, struct workqueue *wq)
+{
+	if (wq == NULL || (wq->wq_flags & WQ_EXITING))
+		return;
+	if (wq->wq_kevent_waiters == 0 && wq->wq_kevent_req == 0 && wq->wq_kevent_threads < 4) {
+		wq->wq_kevent_threads++;
+		wq->wq_kevent_req++;
+		if (workqueue_run_one(p, wq, TRUE, 3) == FALSE) {
+			wq->wq_reqcount++;
+			wq->wq_requests[3]++;
+			wq->wq_ocrequests[3]++;
+		}
+	}
+}
+
+void
+n31_workqueue_ensure_kevent_thread(struct proc *p)
+{
+	struct workqueue *wq;
+
+	workqueue_lock_spin(p);
+	wq = (struct workqueue *)p->p_wqptr;
+	n31_wq_kevent_maybe_spawn(p, wq);
+	workqueue_unlock(p);
+}
+
+static int
+n31_wq_kevent_wait_loop(struct proc *p, struct workqueue *wq, user_addr_t ev_uaddr,
+			user_addr_t data_uaddr, int *out_is_mgr, int allow_retire)
+{
+	int n = 0;
+
+	workqueue_lock_spin(p);
+	if (wq == NULL || (wq->wq_flags & WQ_EXITING)) {
+		workqueue_unlock(p);
+		return -1;
+	}
+	if (allow_retire && wq->wq_kevent_waiters >= 1) {
+		/* Another thread is already sleeping on p_wq_kq; retire this extra thread to idle pool. */
+		if (wq->wq_kevent_threads > 0)
+			wq->wq_kevent_threads--;
+		workqueue_unlock(p);
+		return -2;
+	}
+	wq->wq_kevent_waiters++;
+	workqueue_unlock(p);
+
+	while (n == 0) {
+		n = n31_wq_kq_wait_one(p, ev_uaddr, data_uaddr, 16384U, out_is_mgr);
+		if (n < 0)
+			break;
+	}
+
+	workqueue_lock_spin(p);
+	if (wq->wq_kevent_waiters > 0)
+		wq->wq_kevent_waiters--;
+	if (n > 0) {
+		/* Serialize Event Manager (is_mgr=1): libdispatch traps if 2 mgr threads run concurrently! */
+		if (*out_is_mgr) {
+			while (wq->wq_kevent_mgr_busy && (wq->wq_flags & WQ_EXITING) == 0) {
+				assert_wait((caddr_t)&wq->wq_kevent_mgr_busy, THREAD_UNINT);
+				workqueue_unlock(p);
+				thread_block(THREAD_CONTINUE_NULL);
+				workqueue_lock_spin(p);
+			}
+			if (wq->wq_flags & WQ_EXITING) {
+				if (wq->wq_kevent_threads > 0)
+					wq->wq_kevent_threads--;
+				workqueue_unlock(p);
+				return -1;
+			}
+			wq->wq_kevent_mgr_busy = 1;
+		}
+		n31_wq_kevent_maybe_spawn(p, wq);
+	} else {
+		if (wq->wq_kevent_threads > 0)
+			wq->wq_kevent_threads--;
+	}
+	workqueue_unlock(p);
+	return n;
+}
+
+static int
+n31_wq_kevent_enter(struct proc *p, thread_t th, struct threadlist *tl)
+{
+	struct workqueue *wq = tl->th_workq;
+	uint32_t pthread_addr = (uint32_t)(tl->th_stackaddr +
+	    PTH_DEFAULT_STACKSIZE + PTH_DEFAULT_GUARDSIZE);
+	uint32_t ev_uaddr = (pthread_addr - C_32_STK_ALIGN - 640U) & ~15U;
+	uint32_t data_uaddr = (ev_uaddr - 16384U) & ~15U;
+	uint32_t new_sp = data_uaddr - 16U;
+	int is_mgr = 0;
+	int n = n31_wq_kevent_wait_loop(p, wq, ev_uaddr, data_uaddr, &is_mgr, 0);
+
+	if (n > 0) {
+		tl->th_kevent_is_mgr = (uint8_t)is_mgr;
+		tl->th_kevent_ready_ev = ev_uaddr;
+		tl->th_kevent_ready_n = (uint8_t)n;
+		tl->th_kevent_ready_sp = new_sp;
+		(void)setup_wqthread(p, th, TRUE, tl->th_priority,
+				     tl->th_kevent_reuse ? WQ_FLAG_THREAD_REUSE : 0, tl);
+		return 1;
+	}
+	tl->th_kevent_loop = 0;
+	tl->th_kevent_is_mgr = 0;
+	return 0;
+}
+#endif
 
 
 static int workqueue_importance[WORKQUEUE_NUMPRIOS] = 
 {
 	2, 0, -2, INT_MIN,
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	0, 2,
+#endif
 };
 
 #define WORKQ_POLICY_TIMESHARE 1
 
 static int workqueue_policy[WORKQUEUE_NUMPRIOS] = 
 {
-	WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE
+	WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE,
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	WORKQ_POLICY_TIMESHARE, WORKQ_POLICY_TIMESHARE,
+#endif
 };
 
 
@@ -1857,6 +2147,25 @@ grab_idle_thread:
 	th_to_run = tl->th_thread;
 
 pick_up_work:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (wq->wq_kevent_req > 0) {
+		wq->wq_kevent_req--;
+		tl->th_kevent_loop = 1;
+		tl->th_kevent_reuse = (uint8_t)(reuse_thread != 0);
+		tl->th_kevent_ready_n = 0;
+		tl->th_legacy_item = 0;
+	} else {
+		tl->th_kevent_loop = 0;
+		tl->th_kevent_ready_n = 0;
+		if (wq->wq_legacy_count[priority] > 0) {
+			tl->th_legacy_item = wq->wq_legacy_items[priority][wq->wq_legacy_head[priority]];
+			wq->wq_legacy_head[priority] = (uint16_t)((wq->wq_legacy_head[priority] + 1) % N31_WQ_LEGACY_RING);
+			wq->wq_legacy_count[priority]--;
+		} else {
+			tl->th_legacy_item = 0;
+		}
+	}
+#endif
 	if (overcommit == FALSE && force_oc == FALSE) {
 		wq->wq_reqcount--;
 		wq->wq_requests[priority]--;
@@ -2070,6 +2379,10 @@ wq_unsuspend_continue(void)
 			 */
 normal_resume_to_user:
 			thread_sched_call(th_to_unsuspend, workqueue_callback);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			if (tl->th_kevent_loop)
+				n31_wq_kevent_enter(current_proc(), th_to_unsuspend, tl);
+#endif
 
 			thread_bootstrap_return();
 		}
@@ -2142,6 +2455,10 @@ wq_unpark_continue(void)
 				 */
 normal_return_to_user:			
 				thread_sched_call(th_to_unpark, workqueue_callback);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				if (tl->th_kevent_loop)
+					n31_wq_kevent_enter(current_proc(), th_to_unpark, tl);
+#endif
 
 				KERNEL_DEBUG(0xefffd018 | DBG_FUNC_END, tl->th_workq, 0, 0, 0, 0);
 	
@@ -2160,8 +2477,13 @@ normal_return_to_user:
 				 * workqueue_removethread consumes the lock
 				 */
 				workqueue_removethread(tl, 0);
-					
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				uth->uu_rval[0] = 0;
+				uth->uu_rval[1] = 0;
+				unix_syscall_return(0);
+#else
 				thread_exception_return();
+#endif
 			}
 			/*
 			 * the timer woke us up, but we have already
@@ -2208,6 +2530,10 @@ wq_runreq(proc_t p, boolean_t overcommit, uint32_t priority, thread_t th, struct
 		panic("setup_wqthread failed  %x\n", ret);
 
 	if (return_directly) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		if (tl->th_kevent_loop)
+			n31_wq_kevent_enter(p, th, tl);
+#endif
 		KERNEL_DEBUG(0xefffd000 | DBG_FUNC_END, tl->th_workq, 0, 0, 4, 0);
 
 		thread_exception_return();
@@ -2254,7 +2580,15 @@ setup_wqthread(proc_t p, thread_t th, boolean_t overcommit, uint32_t priority, i
 	if (overcommit == TRUE)
 		flags |= WQ_FLAG_THREAD_OVERCOMMIT;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (ios7_compat_ios_ver() >= 8) {
+		static const uint32_t ios8_qos_pri[6] = { 5U, 9U, 17U, 21U, 25U, 33U };
+		flags |= ios8_qos_pri[priority < 6U ? priority : 3U];
+	} else
+		flags |= priority;
+#else
 	flags |= priority;
+#endif
 
 #if defined(__i386__) || defined(__x86_64__)
 	int isLP64 = 0;
@@ -2305,7 +2639,7 @@ setup_wqthread(proc_t p, thread_t th, boolean_t overcommit, uint32_t priority, i
      * Set up ARM registers and call.
      */
     {
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
         arm_thread_state_t state;
         arm_thread_state_t *ts = &state;
         uint32_t pthread_addr = (uint32_t)(tl->th_stackaddr +
@@ -2319,10 +2653,32 @@ setup_wqthread(proc_t p, thread_t th, boolean_t overcommit, uint32_t priority, i
         ts->r[0] = pthread_addr;
         ts->r[1] = (uint32_t)tl->th_thport;
         ts->r[2] = (uint32_t)(tl->th_stackaddr + PTH_DEFAULT_GUARDSIZE);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        if (tl->th_kevent_ready_n > 0) {
+            ts->r[3] = (uint32_t)tl->th_kevent_ready_ev;
+            ts->r[4] = flags | WQ_FLAG_THREAD_KEVENT |
+                (tl->th_kevent_is_mgr ? WQ_FLAG_THREAD_EVENT_MANAGER : 0U);
+            ts->r[5] = (uint32_t)tl->th_kevent_ready_n;
+            ts->sp = (uint32_t)tl->th_kevent_ready_sp;
+            tl->th_kevent_ready_n = 0;
+        } else if (tl->th_legacy_item != 0) {
+            ts->r[3] = (uint32_t)tl->th_legacy_item;
+            ts->r[4] = (uint32_t)reuse_thread;
+            ts->r[5] = 0;
+            ts->sp = pthread_addr - C_32_STK_ALIGN;
+            tl->th_legacy_item = 0;
+        } else {
+            ts->r[3] = 0;
+            ts->r[4] = flags;
+            ts->r[5] = 0;
+            ts->sp = pthread_addr - C_32_STK_ALIGN;
+        }
+#else
         ts->r[3] = 0;
         ts->r[4] = flags;
         ts->r[5] = 0;
         ts->sp = pthread_addr - C_32_STK_ALIGN;
+#endif
         ts->pc = (uint32_t)p->p_wqthread & ~1U;
         ts->cpsr = 0x10U | (((uint32_t)p->p_wqthread & 1U) ? 0x20U : 0);
 #if BOARD_CONFIG_ARMPBA8

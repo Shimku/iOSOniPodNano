@@ -372,8 +372,8 @@ ip6_forward(struct mbuf *m, struct route_in6 *ip6forward_rt,
 		return (NULL);
 	}
     }
-    skip_ipsec:
 #endif /* IPSEC */
+    skip_ipsec:
 
 	dst = (struct sockaddr_in6 *)&ip6forward_rt->ro_dst;
 	if ((rt = ip6forward_rt->ro_rt) != NULL) {

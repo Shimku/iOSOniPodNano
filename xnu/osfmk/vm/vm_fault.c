@@ -178,7 +178,11 @@ unsigned long vm_cs_query_modified = 0;
 unsigned long vm_cs_validated_dirtied = 0;
 unsigned long vm_cs_bitmap_validated = 0;
 #if CONFIG_ENFORCE_SIGNED_CODE
+#if defined(BOARD_CONFIG_S5L8740_N31)
+int cs_enforcement_disable=1;
+#else
 int cs_enforcement_disable=0;
+#endif
 #else
 static const int cs_enforcement_disable=1;
 #endif
@@ -2776,6 +2780,10 @@ vm_fault(
 	int			cur_object_lock_type;
 	vm_object_t		top_object = VM_OBJECT_NULL;
 	int			throttle_delay;
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{ extern volatile uint32_t gN31ProfFaults; gN31ProfFaults++; }
+#endif
 
 
 	KERNEL_DEBUG_CONSTANT_IST(KDEBUG_TRACE, 

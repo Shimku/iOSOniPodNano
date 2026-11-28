@@ -108,6 +108,17 @@ reboot(struct proc *p, register struct reboot_args *uap, __unused int32_t *retva
 	if (uap->opt & RB_COMMAND)
 		error = copyinstr(uap->command,
 					(void *)command, sizeof(command), (size_t *)&dummy);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (uap->command) {
+		char n31_msg[256];
+		size_t n31_len = 0;
+		n31_msg[0] = '\0';
+		(void)copyinstr(uap->command, n31_msg, sizeof(n31_msg), &n31_len);
+		printf("N31 reboot(%s pid=%d opt=0x%x): %s\n", p->p_comm, p->p_pid, uap->opt, n31_msg);
+	} else {
+		printf("N31 reboot(%s pid=%d opt=0x%x)\n", p->p_comm, p->p_pid, uap->opt);
+	}
+#endif
 #if CONFIG_MACF
 	if (error)
 		return (error);

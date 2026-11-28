@@ -48,6 +48,13 @@ END(arm_wait)
 
 ENTRY(arm_context_switch)
 	dsb				@ data synchronization barrier
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* Uniprocessor Cortex-A5 (ACTLR.SMP=0): use non-shared (S=0) Inner+Outer WB-WA
+	 * page-table walks (IRGN=01 -> bit6=1,bit0=0; RGN=01 -> bits[4:3]=01 -> 0x48).
+	 * With L2_NG_BIT + hardware ASIDs, skip TLBIALL so SpringBoard & apps keep warm TLBs! */
+	orr	r0, r0, #0x48
+	mcr	p15, 0, r0, c2, c0, 0	@ set the new TTB
+#else
 	mrc	p15, 0, r2, c0, c0, 5	@ get MPIDR
 	cmp	r2, #0
 	orrlt	r0, r0, #0x5b		@ MP, cachable (Normal WB)
@@ -57,6 +64,7 @@ ENTRY(arm_context_switch)
 	mcr	p15, 0, r0, c8, c3, 0	@ flush the I+D
 #else
 	mcr	p15, 0, r0, c8, c7, 0	@ flush the I+D
+#endif
 #endif
 	dsb
 	isb
@@ -116,11 +124,16 @@ END(arm_tlb_flushID_SE)
 
 
 ENTRY_NP(arm_setttb)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	orr	r0, r0, #0x48		@ UP Cortex-A5: non-shared Inner+Outer WB-WA
+	mcr	p15, 0, r0, c2, c0, 0   @ load new TTB
+#else
 	mrc	p15, 0, r2, c0, c0, 5	@ get MPIDR
 	cmp	r2, #0
 	orrlt	r0, r0, #0x58		@ MP, cachable
 	orrge	r0, r0, #0x18		@ Non-MP, cacheable
 	mcr	p15, 0, r0, c2, c0, 0   @ load new TTB
+#endif
 	cmp	r1, #0
 #ifdef MULTIPROCESSOR
 	mcrne	p15, 0, r0, c8, c3, 0	@ invalidate all I+D TLBs
@@ -269,6 +282,17 @@ END(arm_idcache_wbinv_range)
 
 /* * LINTSTUB: void arm_idcache_wbinv_all(void); */
 ENTRY_NP(arm_idcache_wbinv_all)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* Clean+invalidate D-cache FIRST so dirty WB lines reach PoU before I-cache invalidation. */
+	push	{r0, lr}
+	bl	_C_LABEL(arm_dcache_wbinv_all)
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c5, 0	@ ICIALLU
+	mcr	p15, 0, r0, c7, c5, 6	@ BPIALL
+	dsb	sy
+	isb	sy
+	pop	{r0, pc}
+#else
 	/*
 	 * We assume that the code here can never be out of sync with the
 	 * dcache, so that we can safely flush the Icache and fall through
@@ -277,6 +301,7 @@ ENTRY_NP(arm_idcache_wbinv_all)
 	dmb
 	mcr	p15, 0, r0, c7, c5, 0
 	b	_C_LABEL(arm_dcache_wbinv_all)
+#endif
 END(arm_idcache_wbinv_all)
 
 /*
@@ -285,6 +310,9 @@ END(arm_idcache_wbinv_all)
  */
 /* * LINTSTUB: void arm_icache_inv_all(void); */
 ENTRY_NP(arm_icache_inv_all)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	b	_C_LABEL(arm_idcache_wbinv_all)
+#else
 	mov	r0, #0
 	mcr	p15, 2, r0, c0, c0, 0	@ set cache level to L1
 	mrc	p15, 1, r0, c0, c0, 0	@ read CCSIDR
@@ -319,6 +347,7 @@ ENTRY_NP(arm_icache_inv_all)
 	mcr	p15, 0, r0, c7, c5, 0	@ invalidate L1 cache
 	isb				@ instruction sync barrier
 	bx	lr			@ return
+#endif
 END(arm_icache_inv_all)
 
 /* * LINTSTUB: void arm_dcache_inv_all(void); */
@@ -386,6 +415,49 @@ END(arm_dcache_inv_all)
 
 /* * LINTSTUB: void arm_dcache_wbinv_all(void); */
 ENTRY_NP(arm_dcache_wbinv_all)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	push	{r4-r7, lr}
+	dmb	sy
+	mrc	p15, 1, r4, c0, c0, 1	@ r4 = CLIDR
+	and	r5, r4, #0x07000000
+	lsrs	r5, r5, #23		@ r5 = LoC * 2
+	beq	3f
+	mov	r6, #0			@ r6 = level * 2 (start at L1 = 0)
+0:
+	add	r0, r6, r6, lsr #1	@ r0 = level * 3
+	mov	r1, r4, lsr r0
+	and	r1, r1, #7		@ r1 = cache type
+	cmp	r1, #2			@ data, I+D, or unified?
+	blt	2f
+	mcr	p15, 2, r6, c0, c0, 0	@ CSSELR = level*2 (Data/Unified)
+	isb	sy
+	mrc	p15, 1, r0, c0, c0, 0	@ r0 = CCSIDR
+	and	r3, r0, #7
+	add	r3, r3, #4		@ r3 = line_shift
+	ubfx	r7, r0, #3, #10		@ r7 = max_way
+	clz	r2, r7			@ r2 = way_shift
+	ubfx	ip, r0, #13, #15	@ ip = max_set
+1:
+	mov	r1, ip			@ r1 = set = max_set..0
+4:
+	orr	r0, r6, r7, lsl r2
+	orr	r0, r0, r1, lsl r3
+	mcr	p15, 0, r0, c7, c14, 2	@ DCCISW (Clean + Invalidate by Set/Way)
+	subs	r1, r1, #1
+	bge	4b
+	subs	r7, r7, #1
+	bge	1b
+2:
+	add	r6, r6, #2
+	cmp	r6, r5
+	blt	0b
+3:
+	mov	r0, #0
+	mcr	p15, 2, r0, c0, c0, 0	@ restore CSSELR = 0
+	dsb	sy
+	isb	sy
+	pop	{r4-r7, pc}
+#else
 	mrc	p15, 1, r0, c0, c0, 1	@ read CLIDR
 	ands	r3, r0, #0x07000000
 	beq	.Ldone_wbinv
@@ -445,6 +517,7 @@ ENTRY_NP(arm_dcache_wbinv_all)
 	dsb
 	isb
 	bx	lr
+#endif
 END(arm_dcache_wbinv_all)
 
 #endif

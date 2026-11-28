@@ -55,7 +55,11 @@ typedef struct ksyn_waitq_element * ksyn_waitq_element_t;
 #define WORKQUEUE_LOW_PRIOQUEUE     2       /* low priority queue */
 #define WORKQUEUE_BG_PRIOQUEUE      3       /* background priority queue */
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#define WORKQUEUE_NUMPRIOS 6
+#else
 #define WORKQUEUE_NUMPRIOS 4
+#endif
 
 #define WORKQUEUE_OVERCOMMIT	0x10000
 
@@ -71,6 +75,15 @@ struct threadlist {
 	mach_vm_size_t th_allocsize;
 	mach_vm_offset_t th_stackaddr;
 	mach_port_name_t th_thport;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	user_addr_t th_legacy_item;
+	uint8_t th_kevent_loop;
+	uint8_t th_kevent_is_mgr;
+	uint8_t th_kevent_reuse;
+	uint8_t th_kevent_ready_n;
+	user_addr_t th_kevent_ready_ev;
+	user_addr_t th_kevent_ready_sp;
+#endif
 };
 #define TH_LIST_INITED 		0x01
 #define TH_LIST_RUNNING 	0x02
@@ -105,6 +118,17 @@ struct workqueue {
         uint16_t	*wq_thscheduled_count[WORKQUEUE_NUMPRIOS];
         uint32_t	*wq_thactive_count[WORKQUEUE_NUMPRIOS];		/* must be uint32_t since we OSAddAtomic on these */
         uint64_t	*wq_lastblocked_ts[WORKQUEUE_NUMPRIOS];
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#define N31_WQ_LEGACY_RING 128
+        user_addr_t	wq_legacy_items[WORKQUEUE_NUMPRIOS][N31_WQ_LEGACY_RING];
+        uint16_t	wq_legacy_head[WORKQUEUE_NUMPRIOS];
+        uint16_t	wq_legacy_tail[WORKQUEUE_NUMPRIOS];
+        uint16_t	wq_legacy_count[WORKQUEUE_NUMPRIOS];
+        uint8_t		wq_kevent_threads;
+        uint8_t		wq_kevent_waiters;
+        uint8_t		wq_kevent_req;
+        uint8_t		wq_kevent_mgr_busy;
+#endif
 };
 #define WQ_LIST_INITED		0x01
 #define WQ_ATIMER_RUNNING	0x02
@@ -140,6 +164,12 @@ struct workqueue {
 #define WQOPS_THREAD_SETCONC  8
 #define WQOPS_QUEUE_NEWSPISUPP  0x10	/* this is to check for newer SPI support */
 #define WQOPS_QUEUE_REQTHREADS  0x20	/* request number of threads of a prio */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#define WQOPS_THREAD_KEVENT_RETURN 0x40
+#define WQ_FLAG_THREAD_KEVENT        0x80000
+#define WQ_FLAG_THREAD_EVENT_MANAGER 0x100000
+extern void n31_workqueue_ensure_kevent_thread(struct proc *p);
+#endif
 
 #define PTH_DEFAULT_STACKSIZE 512*1024
 #define PTH_DEFAULT_GUARDSIZE 4*1024

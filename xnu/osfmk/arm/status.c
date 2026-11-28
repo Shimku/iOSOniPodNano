@@ -55,6 +55,7 @@
 #include <ipc/ipc_port.h>
 #include <vm/vm_kern.h>
 #include <vm/pmap.h>
+#include <arm/armops.h>
 
 #define USRSTACK    0x2FE00000
 
@@ -63,7 +64,11 @@
 static mach_vm_offset_t ios7lab_user_stack(void)
 {
     /* Runtime ABI selector is shared. */
-    if (ios7_compat_vmabi_enabled())
+    if (ios7_compat_ios_ver() >= 10)
+        return 0x19C00000U;
+    if (ios7_compat_ios_ver() >= 8)
+        return 0x1FC00000U;
+    if (ios7_compat_low_shared_region())
         return 0x2BE00000U;
     return USRSTACK;
 }
@@ -250,6 +255,14 @@ kern_return_t machine_thread_get_state(thread_t thr_act, thread_flavor_t flavor,
             state = (struct arm_vfp_state *) tstate;
             saved_state = (struct arm_vfp_state *) &thr_act->machine.vfp_regs;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+            if (thr_act == current_thread() && thr_act->machine.vfp_enable) {
+                boolean_t intr = ml_set_interrupts_enabled(FALSE);
+                if (thr_act->machine.vfp_enable)
+                    vfp_context_save(saved_state);
+                ml_set_interrupts_enabled(intr);
+            }
+#endif
             for (i = 0; i < 64; i++)
                 state->r[i] = saved_state->r[i];
             state->fpscr = saved_state->fpscr;
@@ -360,8 +373,8 @@ kern_return_t machine_thread_set_state(thread_t thread, thread_flavor_t flavor,
 
             state->sp = new_state->sp;
             state->lr = new_state->lr;
-            state->pc = new_state->pc;
-            state->cpsr = sanitise_cpsr(new_state->cpsr);
+            state->pc = new_state->pc & ~1U;
+            state->cpsr = sanitise_cpsr(new_state->cpsr) | ((new_state->pc & 1U) ? 0x20U : 0U);
 
             break;
         }
@@ -378,6 +391,14 @@ kern_return_t machine_thread_set_state(thread_t thread, thread_flavor_t flavor,
                 state->r[i] = new_state->r[i];
             state->fpscr = new_state->fpscr;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+            if (thread == current_thread() && thread->machine.vfp_enable) {
+                boolean_t intr = ml_set_interrupts_enabled(FALSE);
+                if (thread->machine.vfp_enable)
+                    vfp_context_load(state);
+                ml_set_interrupts_enabled(intr);
+            }
+#endif
             break;
         }
     case ARM_EXCEPTION_STATE:
@@ -483,6 +504,7 @@ void *act_thread_csave(void)
 
     if (ic == NULL)
         return(NULL);
+    bzero(ic, sizeof(struct arm_act_context));
 
     val = ARM_THREAD_STATE_COUNT;
     if (machine_thread_get_state(thr_act, ARM_THREAD_STATE, (thread_state_t) &ic->ss, &val) != KERN_SUCCESS) {
@@ -491,7 +513,7 @@ void *act_thread_csave(void)
     }
 
     val = ARM_VFP_STATE_COUNT;
-    if (machine_thread_get_state(thr_act, ARM_THREAD_STATE, (thread_state_t) &ic->fs, &val) != KERN_SUCCESS) {
+    if (machine_thread_get_state(thr_act, ARM_VFP_STATE, (thread_state_t) &ic->fs, &val) != KERN_SUCCESS) {
         kfree(ic, sizeof(struct arm_act_context));
         return(NULL);
     }
@@ -571,8 +593,8 @@ void thread_set_wq_state32(thread_t thread, thread_state_t tstate)
 
     saved_state->sp = state->sp;
     saved_state->lr = state->lr;
-    saved_state->pc = state->pc;
-    saved_state->cpsr = sanitise_cpsr(state->cpsr);
+    saved_state->pc = state->pc & ~1U;
+    saved_state->cpsr = sanitise_cpsr(state->cpsr) | ((state->pc & 1U) ? 0x20U : 0U);
 
     if (curth != thread) {
         thread_unlock(thread);

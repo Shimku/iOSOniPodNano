@@ -1977,7 +1977,7 @@ bufinit(void)
 	/* start the bcleanbuf() thread */
 	bcleanbuf_thread_init();
 
-#ifndef __arm__
+#if !defined(__arm__) || defined(BOARD_CONFIG_S5L8740_N31)
 	/* Register a callout for relieving vm pressure */
 	if (vm_set_buffer_cleanup_callout(buffer_cache_gc) != KERN_SUCCESS) {
 		panic("Couldn't register buffer cache callout for vm pressure!\n");
@@ -2013,8 +2013,13 @@ struct meta_zone_entry meta_zones[] = {
 	{NULL, (MINMETA * 1), 128 * (MINMETA * 1), "buf.512" },
 	{NULL, (MINMETA * 2),  64 * (MINMETA * 2), "buf.1024" },
 	{NULL, (MINMETA * 4),  16 * (MINMETA * 4), "buf.2048" },
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{NULL, (MINMETA * 8), 128 * (MINMETA * 8), "buf.4096" },
+	{NULL, (MINMETA * 16), 128 * (MINMETA * 16), "buf.8192" },
+#else
 	{NULL, (MINMETA * 8), 512 * (MINMETA * 8), "buf.4096" },
 	{NULL, (MINMETA * 16), 512 * (MINMETA * 16), "buf.8192" },
+#endif
 	{NULL, 0, 0, "" } /* End */
 };
 

@@ -458,6 +458,7 @@ void mbxr_scene_begin(MbxR *r)
 {
     r->ntri = 0;
     r->ntex = 0;
+    r->seg_len = 0;
 }
 
 void mbxr_fifo_word(MbxR *r, uint32_t w)
@@ -470,12 +471,20 @@ void mbxr_fifo_word(MbxR *r, uint32_t w)
 /* ------------------------------------------------------------------ */
 /* vertices -> triangles                                               */
 
-/* words of one attribute from its format nibble: n floats, 5 = packed
- * ubyte4 colour, 8 = short4 (x | y << 16, z | w << 16; GL_BYTE / GL_SHORT
- * normals, converted to shorts by the driver, w = 1) */
+/* words of one attribute from its format nibble: 1..4 = float1..4, 5 = packed
+ * ubyte4 colour, 6 = short2, 8 = short4, 9..12 = GL_FIXED1..4 (1..4 words) */
 static unsigned attr_words(unsigned n)
 {
-    return n == 5 || n == ATTR_SHORT2 ? 1 : n == 8 ? 2 : n;
+    if (n == 5 || n == ATTR_SHORT2) {
+        return 1;
+    }
+    if (n == 8) {
+        return 2;
+    }
+    if (n >= 9 && n <= 12) {
+        return n - 8;
+    }
+    return n;
 }
 
 /* a vertex before the perspective divide: clip-space position (pixel
@@ -915,6 +924,12 @@ static void vgp_inputs(uint32_t fmt, const uint32_t *p, float in[8][4])
             in[k][2] = (int16_t)p[off + 1];
             in[k][3] = (int16_t)(p[off + 1] >> 16);
             off += 2;
+            break;
+        case 9: case 10: case 11: case 12:
+            for (i = 0; i < nib - 8 && i < 4; i++) {
+                in[k][i] = (float)(int32_t)p[off + i] / 65536.f;
+            }
+            off += nib - 8;
             break;
         default:
             for (i = 0; i < nib && i < 4; i++) {
@@ -1508,7 +1523,7 @@ void mbxr_doorbell(MbxR *r, uint32_t v)
             uint32_t m = w & 0xfff;
 
             i++;
-            for (b = 0; b <= 8 && i < n; b++) {
+            for (b = 0; b <= 11 && i < n; b++) {
                 if (!(m & (1u << b))) {
                     continue;
                 }
@@ -1535,10 +1550,8 @@ void mbxr_doorbell(MbxR *r, uint32_t v)
                     i += 6;
                     break;
                 case 8: r->b8 = s[i++]; break;
+                case 9: case 10: case 11: i++; break;
                 }
-            }
-            if (m & ~0x1ffu) {
-                warn_once(r, 3, "draw dirty mask 0x%03x: unknown blocks", m);
             }
             if (r->dump_isp && r->isp == r->dump_isp) {
                 uint32_t k;
@@ -1664,7 +1677,7 @@ typedef struct HostTex {
 static bool mbxr_tex_params(MbxR *r, const MbxTex *t, unsigned *lw,
                             unsigned *lh, unsigned *bpp)
 {
-    unsigned fmt = TEX_FMT(t->w[0]);
+    unsigned fmt = TEX_FMT(t->w[0]) | 1u; /* bit 12: 1=twiddled, 0=linear */
 
     *lw = ((t->w[0] >> 24) & 0xf) + 3;
     *lh = ((t->w[0] >> 20) & 0xf) + 3;
@@ -1933,7 +1946,7 @@ static bool load_tex_pvrtc(MbxR *r, const uint32_t *core, const MbxTex *t,
     bool bpp4 = t->w[0] & TEX_PVRTC_4BPP;
     unsigned lw = ((t->w[0] >> 24) & 0xf) + 3, lh = ((t->w[0] >> 20) & 0xf) + 3;
     unsigned l, size = 0, ntex = 0, roff[MIP_MAX];
-    uint32_t va = (t->w[1] & 0xffffff) << 7;
+    uint32_t va = (t->w[1] & 0x3ffffu) << 7;
     g_autofree uint8_t *raw = NULL;
 
     if (lw > 11 || lh > 11) {
@@ -1977,7 +1990,16 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
                      HostTex *h)
 {
     unsigned lw, lh, bpp, x, y, l, ntex = 0;
-    uint32_t va = (t->w[1] & 0xffffff) << 7, size = 0;
+    uint32_t va = (t->w[1] & 0x3ffffu) << 7, size = 0;
+    unsigned s8 = (((t->w[1] >> 18) & 0x7fu) << 1) | (t->w[0] & 1u);
+    /* Linear strided texture encoding: bit 12 clear + nonzero 8-texel stride
+     * (w[1][24:18]:w[0][0]) indicates a strided linear texture (CoreSurface/IOSurface);
+     * s8 == 0 or bit 12 set is Morton-twiddled (GL_TEXTURE_2D). */
+    bool strided = !(t->w[0] & (1u << 12)) &&
+                   !(t->w[1] & (TEX_MIP_LINEAR | TEX_MIP_NEAREST)) &&
+                   (s8 != 0);
+    bool twiddled = !strided;
+    unsigned lin_stride = 0;
     g_autofree uint8_t *raw = NULL;
 
     if (t->w[0] & TEX_PVRTC) {
@@ -1988,8 +2010,8 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
     }
     h->w = 1u << lw;
     h->h = 1u << lh;
-    h->mip = t->w[1] & (TEX_MIP_NEAREST | TEX_MIP_LINEAR);
-    h->mip_linear = t->w[1] & TEX_MIP_LINEAR;
+    h->mip = twiddled && (t->w[1] & (TEX_MIP_NEAREST | TEX_MIP_LINEAR));
+    h->mip_linear = h->mip && (t->w[1] & TEX_MIP_LINEAR);
     h->nlev = h->mip ? MAX(lw, lh) + 1 : 1;
     for (l = 0; l < h->nlev; l++) {
         h->lw[l] = lw > l ? lw - l : 0;
@@ -1997,10 +2019,28 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
         h->off[l] = ntex;
         ntex += 1u << (h->lw[l] + h->lh[l]);
     }
-    size = ntex * bpp / 8;
-    raw = g_malloc(size);
-    if (!gpu_rw(core, va, raw, size, false)) {
-        return false;
+    if (!twiddled) {
+        /* Read row-by-row so NPOT-height IOSurfaces (e.g. 432 < 512) don't fail
+         * when trailing padding rows beyond the allocation are unmapped in MMU! */
+        lin_stride = s8 ? (s8 * 8u) : h->w;
+        uint32_t row_bytes = lin_stride * bpp / 8;
+        size = row_bytes * h->h;
+        raw = g_malloc0(size);
+        for (y = 0; y < h->h; y++) {
+            uint32_t copy_bytes = MIN(h->w, lin_stride) * bpp / 8;
+            if (!gpu_rw(core, va + y * row_bytes, raw + y * row_bytes, copy_bytes, false)) {
+                if (y == 0) {
+                    return false;
+                }
+                break;
+            }
+        }
+    } else {
+        size = ntex * bpp / 8;
+        raw = g_malloc(size);
+        if (!gpu_rw(core, va, raw, size, false)) {
+            return false;
+        }
     }
     if (r->stats && r->frames == r->dbg_frame) {
         /* raw texels at (0,0) (1,1) (9,1): gltest's border, dark, light */
@@ -2042,19 +2082,25 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
     h->texel = g_new(uint32_t, ntex);
     for (l = 0; l < h->nlev; l++) {
         unsigned w = 1u << h->lw[l], hh = 1u << h->lh[l];
+        unsigned fmt_twid = TEX_FMT(t->w[0]) | 1u;
 
         for (y = 0; y < hh; y++) {
             for (x = 0; x < w; x++) {
-                unsigned i = h->off[l] + twiddle(x, y, h->lw[l], h->lh[l]);
                 uint32_t c;
-
-                if (bpp == 32) {
-                    c = ldl_le_p(raw + i * 4);
-                } else if (bpp == 16) {
-                    c = texel16(TEX_FMT(t->w[0]),
-                                lduw_le_p(raw + i * 2));
+                if (!twiddled && x >= lin_stride) {
+                    c = 0;
                 } else {
-                    c = raw[i] * 0x01010101u; /* 8-bit: every channel */
+                    unsigned i = twiddled
+                        ? (h->off[l] + twiddle(x, y, h->lw[l], h->lh[l]))
+                        : (y * lin_stride + x);
+
+                    if (bpp == 32) {
+                        c = ldl_le_p(raw + i * 4);
+                    } else if (bpp == 16) {
+                        c = texel16(fmt_twid, lduw_le_p(raw + i * 2));
+                    } else {
+                        c = raw[i] * 0x01010101u; /* 8-bit: every channel */
+                    }
                 }
                 h->texel[h->off[l] + y * w + x] = c;
             }
@@ -2579,7 +2625,7 @@ static HostTex *host_tex(MbxR *r, const uint32_t *core, HostTex *ht, int idx)
     if (j == (uint32_t)idx && !ht[j].texel &&
         !load_tex(r, core, &r->texs[j], &ht[j])) {
         warn_once(r, 6, "texture at GPU VA 0x%08x unreadable",
-                  (r->texs[j].w[1] & 0xffffff) << 7);
+                  (r->texs[j].w[1] & 0x3ffffu) << 7);
     }
     return ht[j].texel ? &ht[j] : NULL;
 }
@@ -2587,17 +2633,125 @@ static HostTex *host_tex(MbxR *r, const uint32_t *core, HostTex *ht, int idx)
 void mbxr_render(MbxR *r, const uint32_t *core)
 {
     uint32_t target = core[0x65c >> 2], stride = core[0x660 >> 2] & 0xffff;
+    uint32_t pbe_mode = core[0x650 >> 2];
+    uint32_t pbe_fmt = pbe_mode & 7u;
+    bool pbe_twiddled = (pbe_mode & (1u << 20)) != 0;
+    uint32_t bg = core[0x63c >> 2];
+    bool fmt16 = (pbe_fmt == 1u || pbe_fmt == 2u || pbe_fmt == 3u);
+    uint32_t stride_bytes = stride * 4u; /* CORE(0x660) is always in 32-bit words! */
+    uint32_t row_bytes = (uint32_t)((core[0x654 >> 2] >> 16) + 1) * (fmt16 ? 2u : 4u);
     int W = (core[0x654 >> 2] >> 16) + 1, H = (core[0x658 >> 2] >> 16) + 1;
     HostTex *ht = NULL;
     uint32_t i, y;
 
-    if (!target || !stride || W > FB_MAX_W || H > FB_MAX_H || W > (int)stride) {
+    if (!target || W > FB_MAX_W || H > FB_MAX_H ||
+        (!pbe_twiddled && (!stride || row_bytes > stride_bytes))) {
         warn_once(r, 5, "render job target 0x%08x not modeled", target);
         return;
     }
+    uint32_t bg_tsp = 0;
+    bool preserve_fb = false;
+    if (core[0x60c >> 2] &&
+        gpu_rw(core, core[0x60c >> 2] + 0x10u, &bg_tsp, 4u, false) &&
+        (bg_tsp & (1u << 17)) != 0) {
+        preserve_fb = true;
+    }
+
+    if (!bg) {
+        bg = 0xff000000u;
+    }
     for (i = 0; i < (uint32_t)(W * H); i++) {
-        r->fb[i] = 0xff000000u;
+        r->fb[i] = bg;
         r->zb[i] = 1.f;
+    }
+    if (preserve_fb) {
+        if (pbe_twiddled) {
+            unsigned lw = ((pbe_mode >> 21) & 0xfu) + 3u;
+            int dh = (int)((pbe_mode >> 25) & 0xfu);
+            if (dh >= 8) {
+                dh -= 16;
+            }
+            unsigned lh = (unsigned)(4 + dh);
+            unsigned tw_w = (lw <= 11u) ? (1u << lw) : 0u;
+            unsigned tw_h = (lh <= 11u) ? (1u << lh) : 0u;
+
+            if (tw_w && tw_h && fmt16) {
+                uint16_t *tw_buf = g_new0(uint16_t, tw_w * tw_h);
+                if (gpu_rw(core, target, tw_buf, tw_w * tw_h * 2u, false)) {
+                    for (y = 0; y < (uint32_t)H && y < tw_h; y++) {
+                        uint32_t *dst = &r->fb[y * W];
+                        for (unsigned x = 0; x < (unsigned)W && x < tw_w; x++) {
+                            uint16_t px = tw_buf[twiddle(x, y, lw, lh)];
+                            if (pbe_fmt == 1u) {
+                                uint32_t R = ((px >> 11) & 0x1fu); R = (R << 3) | (R >> 2);
+                                uint32_t G = ((px >> 5)  & 0x3fu); G = (G << 2) | (G >> 4);
+                                uint32_t B = ( px        & 0x1fu); B = (B << 3) | (B >> 2);
+                                dst[x] = 0xff000000u | (R << 16) | (G << 8) | B;
+                            } else if (pbe_fmt == 2u) {
+                                uint32_t A = ((px >> 12) & 0xfu) * 17u;
+                                uint32_t R = ((px >> 8)  & 0xfu) * 17u;
+                                uint32_t G = ((px >> 4)  & 0xfu) * 17u;
+                                uint32_t B = ( px        & 0xfu) * 17u;
+                                dst[x] = (A << 24) | (R << 16) | (G << 8) | B;
+                            } else {
+                                uint32_t A = (px & 0x8000u) ? 0xffu : 0u;
+                                uint32_t R = ((px >> 10) & 0x1fu); R = (R << 3) | (R >> 2);
+                                uint32_t G = ((px >> 5)  & 0x1fu); G = (G << 3) | (G >> 2);
+                                uint32_t B = ( px        & 0x1fu); B = (B << 3) | (B >> 2);
+                                dst[x] = (A << 24) | (R << 16) | (G << 8) | B;
+                            }
+                        }
+                    }
+                }
+                g_free(tw_buf);
+            } else if (tw_w && tw_h) {
+                uint32_t *tw_buf = g_new0(uint32_t, tw_w * tw_h);
+                if (gpu_rw(core, target, tw_buf, tw_w * tw_h * 4u, false)) {
+                    for (y = 0; y < (uint32_t)H && y < tw_h; y++) {
+                        uint32_t *dst = &r->fb[y * W];
+                        for (unsigned x = 0; x < (unsigned)W && x < tw_w; x++) {
+                            dst[x] = tw_buf[twiddle(x, y, lw, lh)];
+                        }
+                    }
+                }
+                g_free(tw_buf);
+            }
+        } else if (fmt16) {
+            uint16_t row16[FB_MAX_W];
+            for (y = 0; y < (uint32_t)H; y++) {
+                if (!gpu_rw(core, target + y * stride_bytes, row16, W * 2, false)) {
+                    break;
+                }
+                uint32_t *dst = &r->fb[y * W];
+                for (int x = 0; x < W; x++) {
+                    uint16_t px = row16[x];
+                    if (pbe_fmt == 1u) {
+                        uint32_t R = ((px >> 11) & 0x1fu); R = (R << 3) | (R >> 2);
+                        uint32_t G = ((px >> 5)  & 0x3fu); G = (G << 2) | (G >> 4);
+                        uint32_t B = ( px        & 0x1fu); B = (B << 3) | (B >> 2);
+                        dst[x] = 0xff000000u | (R << 16) | (G << 8) | B;
+                    } else if (pbe_fmt == 2u) {
+                        uint32_t A = ((px >> 12) & 0xfu) * 17u;
+                        uint32_t R = ((px >> 8)  & 0xfu) * 17u;
+                        uint32_t G = ((px >> 4)  & 0xfu) * 17u;
+                        uint32_t B = ( px        & 0xfu) * 17u;
+                        dst[x] = (A << 24) | (R << 16) | (G << 8) | B;
+                    } else {
+                        uint32_t A = (px & 0x8000u) ? 0xffu : 0u;
+                        uint32_t R = ((px >> 10) & 0x1fu); R = (R << 3) | (R >> 2);
+                        uint32_t G = ((px >> 5)  & 0x1fu); G = (G << 3) | (G >> 2);
+                        uint32_t B = ( px        & 0x1fu); B = (B << 3) | (B >> 2);
+                        dst[x] = (A << 24) | (R << 16) | (G << 8) | B;
+                    }
+                }
+            }
+        } else {
+            for (y = 0; y < (uint32_t)H; y++) {
+                if (!gpu_rw(core, target + y * stride_bytes, &r->fb[y * W], W * 4, false)) {
+                    break;
+                }
+            }
+        }
     }
     if (r->ntex) {
         ht = g_new0(HostTex, r->ntex);
@@ -2608,11 +2762,108 @@ void mbxr_render(MbxR *r, const uint32_t *core)
         raster(r, t, host_tex(r, core, ht, t->tex),
                host_tex(r, core, ht, t->tex1), W, H);
     }
-    for (y = 0; y < (uint32_t)H; y++) {
-        if (!gpu_rw(core, target + y * stride * 4, &r->fb[y * W], W * 4,
-                    true)) {
-            warn_once(r, 7, "render target GPU VA 0x%08x not mapped", target);
-            break;
+    if (pbe_twiddled) {
+        unsigned lw = ((pbe_mode >> 21) & 0xfu) + 3u;
+        int dh = (int)((pbe_mode >> 25) & 0xfu);
+        if (dh >= 8) {
+            dh -= 16;
+        }
+        unsigned lh = (unsigned)(4 + dh);
+        unsigned tw_w = (lw <= 11u) ? (1u << lw) : 0u;
+        unsigned tw_h = (lh <= 11u) ? (1u << lh) : 0u;
+
+        if (!tw_w || !tw_h) {
+            warn_once(r, 5, "twiddled render target mode 0x%08x not modeled", pbe_mode);
+        } else if (fmt16) {
+            uint16_t *tw_buf = g_new0(uint16_t, tw_w * tw_h);
+            if ((unsigned)W < tw_w || (unsigned)H < tw_h) {
+                gpu_rw(core, target, tw_buf, tw_w * tw_h * 2u, false);
+            }
+            for (y = 0; y < (uint32_t)H && y < tw_h; y++) {
+                const uint32_t *src = &r->fb[y * W];
+                for (unsigned x = 0; x < (unsigned)W && x < tw_w; x++) {
+                    uint32_t p = src[x];
+                    uint16_t px16;
+                    if (pbe_fmt == 1u) {
+                        px16 = (uint16_t)((((p >> 16) & 0xf8u) << 8) |
+                                          (((p >> 8)  & 0xfcu) << 3) |
+                                          ((p         & 0xf8u) >> 3));
+                    } else if (pbe_fmt == 2u) {
+                        px16 = (uint16_t)((((p >> 24) & 0xf0u) << 8) |
+                                          (((p >> 16) & 0xf0u) << 4) |
+                                          (((p >> 8)  & 0xf0u)     ) |
+                                          ((p         & 0xf0u) >> 4));
+                    } else {
+                        px16 = (uint16_t)(((p >> 31) << 15) |
+                                          (((p >> 16) & 0xf8u) << 7) |
+                                          (((p >> 8)  & 0xf8u) << 2) |
+                                          ((p         & 0xf8u) >> 3));
+                    }
+                    tw_buf[twiddle(x, y, lw, lh)] = px16;
+                }
+            }
+            if (!gpu_rw(core, target, tw_buf, tw_w * tw_h * 2u, true)) {
+                warn_once(r, 7, "render target GPU VA 0x%08x not mapped", target);
+            }
+            g_free(tw_buf);
+        } else {
+            uint32_t *tw_buf = g_new0(uint32_t, tw_w * tw_h);
+            if ((unsigned)W < tw_w || (unsigned)H < tw_h) {
+                gpu_rw(core, target, tw_buf, tw_w * tw_h * 4u, false);
+            }
+            for (y = 0; y < (uint32_t)H && y < tw_h; y++) {
+                const uint32_t *src = &r->fb[y * W];
+                for (unsigned x = 0; x < (unsigned)W && x < tw_w; x++) {
+                    tw_buf[twiddle(x, y, lw, lh)] = src[x];
+                }
+            }
+            if (!gpu_rw(core, target, tw_buf, tw_w * tw_h * 4u, true)) {
+                warn_once(r, 7, "render target GPU VA 0x%08x not mapped", target);
+            }
+            g_free(tw_buf);
+        }
+    } else if (fmt16) {
+        uint16_t row16[FB_MAX_W];
+
+        for (y = 0; y < (uint32_t)H; y++) {
+            const uint32_t *src = &r->fb[y * W];
+
+            if (pbe_fmt == 1u) { /* RGB565 ('L565') */
+                for (int x = 0; x < W; x++) {
+                    uint32_t p = src[x];
+                    row16[x] = (uint16_t)((((p >> 16) & 0xf8u) << 8) |
+                                          (((p >> 8)  & 0xfcu) << 3) |
+                                          ((p         & 0xf8u) >> 3));
+                }
+            } else if (pbe_fmt == 2u) { /* ARGB4444 */
+                for (int x = 0; x < W; x++) {
+                    uint32_t p = src[x];
+                    row16[x] = (uint16_t)((((p >> 24) & 0xf0u) << 8) |
+                                          (((p >> 16) & 0xf0u) << 4) |
+                                          (((p >> 8)  & 0xf0u)     ) |
+                                          ((p         & 0xf0u) >> 4));
+                }
+            } else { /* ARGB1555 */
+                for (int x = 0; x < W; x++) {
+                    uint32_t p = src[x];
+                    row16[x] = (uint16_t)(((p >> 31) << 15) |
+                                          (((p >> 16) & 0xf8u) << 7) |
+                                          (((p >> 8)  & 0xf8u) << 2) |
+                                          ((p         & 0xf8u) >> 3));
+                }
+            }
+            if (!gpu_rw(core, target + y * stride_bytes, row16, W * 2, true)) {
+                warn_once(r, 7, "render target GPU VA 0x%08x not mapped", target);
+                break;
+            }
+        }
+    } else {
+        for (y = 0; y < (uint32_t)H; y++) {
+            if (!gpu_rw(core, target + y * stride_bytes, &r->fb[y * W], W * 4,
+                        true)) {
+                warn_once(r, 7, "render target GPU VA 0x%08x not mapped", target);
+                break;
+            }
         }
     }
     for (i = 0; ht && i < r->ntex; i++) {

@@ -345,10 +345,38 @@ filt_machportattach(
                                   MACH_PORT_RIGHT_PORT_SET,
                                   (ipc_object_t *)&pset);
         if (kr != KERN_SUCCESS) {
+#if BOARD_CONFIG_S5L8740_N31
+                if (kr == KERN_INVALID_RIGHT || kr == KERN_INVALID_CAPABILITY) {
+                        ipc_port_t port = IP_NULL;
+                        kr = ipc_object_translate(current_space(), name,
+                                                  MACH_PORT_RIGHT_RECEIVE,
+                                                  (ipc_object_t *)&port);
+                        if (kr == KERN_SUCCESS) {
+                                result = knote_link_wait_queue(kn, &port->ip_messages.imq_wait_queue, wql);
+                                if (result == 0) {
+                                        kn->kn_ptr.p_pset = (ipc_pset_t)port;
+                                        kn->kn_hookid = 1;
+                                        ip_reference(port);
+                                        kn->kn_sdata = (int64_t)kn->kn_ext[1];
+                                        ip_unlock(port);
+                                        return 0;
+                                }
+                                ip_unlock(port);
+                                wait_queue_link_free(wql);
+                                return result;
+                        }
+                }
+                static unsigned int mp_err_logs = 0;
+                if (mp_err_logs++ < 8)
+                        printf("N31 filt_machportattach fail: name=0x%x kr=%d\n", (unsigned)name, kr);
+#endif
 		wait_queue_link_free(wql);
                 return (kr == KERN_INVALID_NAME ? ENOENT : ENOTSUP);
         }
         /* We've got a lock on pset */
+#if BOARD_CONFIG_S5L8740_N31
+	kn->kn_hookid = 0;
+#endif
 
 	/* 
 	 * Bind the portset wait queue directly to knote/kqueue.
@@ -361,6 +389,9 @@ filt_machportattach(
 		/* keep a reference for the knote */
 		kn->kn_ptr.p_pset = pset; 
 		ips_reference(pset);
+#if BOARD_CONFIG_S5L8740_N31
+		kn->kn_sdata = (int64_t)kn->kn_ext[1];
+#endif
 		ips_unlock(pset);
 		return 0;
 	}
@@ -377,6 +408,20 @@ filt_machportdetach(
         ipc_pset_t              pset = kn->kn_ptr.p_pset;
 	wait_queue_link_t	wql = WAIT_QUEUE_LINK_NULL;
 
+#if BOARD_CONFIG_S5L8740_N31
+	if (kn->kn_hookid == 1) {
+		ipc_port_t port = (ipc_port_t)kn->kn_ptr.p_pset;
+		ip_lock(port);
+		(void)knote_unlink_wait_queue(kn, &port->ip_messages.imq_wait_queue, &wql);
+		kn->kn_ptr.p_pset = IPS_NULL;
+		kn->kn_hookid = 0;
+		ip_unlock(port);
+		ip_release(port);
+		if (wql != WAIT_QUEUE_LINK_NULL)
+			wait_queue_link_free(wql);
+		return;
+	}
+#endif
 	/*
 	 * Unlink the portset wait queue from knote/kqueue,
 	 * and release our reference on the portset.
@@ -410,6 +455,44 @@ filt_machport(
 	 * called from user context. Have to validate the
 	 * name.  If it changed, we have an EOF situation.
 	 */
+#if BOARD_CONFIG_S5L8740_N31
+	ipc_port_t port = IP_NULL;
+	ipc_mqueue_t target_mq = IMQ_NULL;
+	ipc_object_t target_obj = IO_NULL;
+	int is_port = (kn->kn_hookid == 1);
+	if (is_port) {
+		kr = ipc_object_translate(current_space(), name,
+					  MACH_PORT_RIGHT_RECEIVE,
+					  (ipc_object_t *)&port);
+		if (kr != KERN_SUCCESS || (ipc_pset_t)port != kn->kn_ptr.p_pset || !ip_active(port)) {
+			kn->kn_data = 0;
+			kn->kn_flags |= (EV_EOF | EV_ONESHOT);
+			if (port != IP_NULL)
+				ip_unlock(port);
+			return (1);
+		}
+		ip_reference(port);
+		ip_unlock(port);
+		target_mq = &port->ip_messages;
+		target_obj = (ipc_object_t)port;
+	} else {
+		kr = ipc_object_translate(current_space(), name,
+					  MACH_PORT_RIGHT_PORT_SET,
+					  (ipc_object_t *)&pset);
+		if (kr != KERN_SUCCESS || pset != kn->kn_ptr.p_pset || !ips_active(pset)) {
+			kn->kn_data = 0;
+			kn->kn_flags |= (EV_EOF | EV_ONESHOT);
+			if (pset != IPS_NULL) {
+				ips_unlock(pset);
+			}
+			return(1);
+		}
+		ips_reference(pset);
+		ips_unlock(pset);
+		target_mq = &pset->ips_messages;
+		target_obj = (ipc_object_t)pset;
+	}
+#else
 	kr = ipc_object_translate(current_space(), name,
 				  MACH_PORT_RIGHT_PORT_SET,
 				  (ipc_object_t *)&pset);
@@ -425,6 +508,7 @@ filt_machport(
 	/* just use the reference from here on out */
 	ips_reference(pset);
 	ips_unlock(pset); 
+#endif
 
 	/*
 	 * Only honor supported receive options. If no options are
@@ -432,9 +516,26 @@ filt_machport(
 	 * name of the port and sizeof the waiting message.
 	 */
 	option = kn->kn_sfflags & (MACH_RCV_MSG|MACH_RCV_LARGE|MACH_RCV_TRAILER_MASK);
+#if BOARD_CONFIG_S5L8740_N31
+	int used_qos_data = 0;
+	uint64_t qos_addr = 0, qos_avail = 0;
+	int qos_stack = 0;
+#endif
 	if (option & MACH_RCV_MSG) {
 		self->ith_msg_addr = (mach_vm_address_t) kn->kn_ext[0];
+#if BOARD_CONFIG_S5L8740_N31
+		size = (mach_msg_size_t)(kn->kn_sdata ? kn->kn_sdata : kn->kn_ext[1]);
+		if (self->ith_msg_addr == 0 && size == 0) {
+			extern int n31_kevent_qos_peek_data(uint64_t *, uint64_t *, int *);
+			if (n31_kevent_qos_peek_data(&qos_addr, &qos_avail, &qos_stack)) {
+				used_qos_data = 1;
+				self->ith_msg_addr = (mach_vm_address_t)qos_addr;
+				size = (mach_msg_size_t)qos_avail;
+			}
+		}
+#else
 		size = (mach_msg_size_t)kn->kn_ext[1];
+#endif
 	} else {
 		option = MACH_RCV_LARGE;
 		self->ith_msg_addr = 0;
@@ -448,6 +549,46 @@ filt_machport(
 	 * options, pass those through here.  But we don't support
 	 * scatter lists through this interface.
 	 */
+#if BOARD_CONFIG_S5L8740_N31
+	self->ith_object = target_obj;
+	self->ith_msize = size;
+	self->ith_option = option;
+	self->ith_scatter_list_size = 0;
+	self->ith_receiver_name = MACH_PORT_NULL;
+	self->ith_continuation = NULL;
+	option |= MACH_RCV_TIMEOUT; // never wait
+	assert((self->ith_state = MACH_RCV_IN_PROGRESS) == MACH_RCV_IN_PROGRESS);
+
+	wresult = ipc_mqueue_receive_on_thread(
+			target_mq,
+			option,
+			size, /* max_size */
+			0, /* immediate timeout */
+			THREAD_INTERRUPTIBLE,
+			self);
+	assert(wresult == THREAD_NOT_WAITING);
+	assert(self->ith_state != MACH_RCV_IN_PROGRESS);
+
+	if (self->ith_state == MACH_RCV_TIMED_OUT) {
+		if (is_port)
+			ip_release(port);
+		else
+			ips_release(pset);
+		return 0;
+	}
+
+	if ((option & MACH_RCV_MSG) != MACH_RCV_MSG) {
+		assert(self->ith_state == MACH_RCV_TOO_LARGE);
+		assert(self->ith_kmsg == IKM_NULL);
+		kn->kn_data = (self->ith_receiver_name != MACH_PORT_NULL) ?
+			      self->ith_receiver_name : name;
+		if (is_port)
+			ip_release(port);
+		else
+			ips_release(pset);
+		return 1;
+	}
+#else
 	self->ith_object = (ipc_object_t)pset;
 	self->ith_msize = size;
 	self->ith_option = option;
@@ -488,6 +629,7 @@ filt_machport(
 		ips_release(pset);
 		return 1;
 	}
+#endif
 
 	/*
 	 * Attempt to receive the message directly, returning
@@ -497,6 +639,18 @@ filt_machport(
         kn->kn_data = MACH_PORT_NULL;
 	kn->kn_ext[1] = self->ith_msize;
 	kn->kn_fflags = mach_msg_receive_results();
+#if BOARD_CONFIG_S5L8740_N31
+	if (used_qos_data) {
+		if (kn->kn_fflags == MACH_MSG_SUCCESS) {
+			extern void n31_kevent_qos_consume_data(uint32_t);
+			kn->kn_ext[0] = qos_addr;
+			kn->kn_ext[1] = self->ith_msize;
+			n31_kevent_qos_consume_data(self->ith_msize);
+		} else {
+			kn->kn_ext[0] = 0;
+		}
+	}
+#endif
 	/* kmsg and pset reference consumed */
 	return 1;
 }
@@ -508,9 +662,24 @@ filt_machporttouch(struct knote *kn, struct kevent64_s *kev, long type)
         case EVENT_REGISTER:
                 kn->kn_sfflags = kev->fflags;
                 kn->kn_sdata = kev->data;
+#if BOARD_CONFIG_S5L8740_N31
+                if (kev->fflags & MACH_RCV_MSG) {
+                        kn->kn_ext[0] = kev->ext[0];
+                        kn->kn_ext[1] = kev->ext[1];
+                        kn->kn_sdata = (int64_t)kev->ext[1];
+                }
+#endif
                 break;
         case EVENT_PROCESS:
                 *kev = kn->kn_kevent;
+#if BOARD_CONFIG_S5L8740_N31
+                if (kn->kn_sdata) {
+                        kn->kn_ext[1] = (uint64_t)kn->kn_sdata;
+                } else if (kn->kn_sfflags & MACH_RCV_MSG) {
+                        kn->kn_ext[0] = 0;
+                        kn->kn_ext[1] = 0;
+                }
+#endif
                 if (kn->kn_flags & EV_CLEAR) {
 			kn->kn_data = 0;
 			kn->kn_fflags = 0;
@@ -542,6 +711,12 @@ filt_machporttouch(struct knote *kn, struct kevent64_s *kev, long type)
 static unsigned
 filt_machportpeek(struct knote *kn)
 {
+#if BOARD_CONFIG_S5L8740_N31
+	if (kn->kn_hookid == 1) {
+		ipc_port_t port = (ipc_port_t)kn->kn_ptr.p_pset;
+		return (ipc_mqueue_peek(&port->ip_messages));
+	}
+#endif
         ipc_pset_t              pset = kn->kn_ptr.p_pset;
 	ipc_mqueue_t		set_mq = &pset->ips_messages;
 

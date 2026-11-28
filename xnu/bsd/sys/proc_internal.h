@@ -365,6 +365,9 @@ struct	proc {
 	int 	p_pthsize;			/* pthread size */
 	user_addr_t	p_targconc;		/* target concurrency ptr */
 	void * 	p_wqptr;			/* workq ptr */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	void *	p_wq_kq;			/* iOS 10+ kqworkq kqueue */
+#endif
 	int 	p_wqsize;			/* allocated size */
 	boolean_t       p_wqiniting;            /* semaphore to serialze wq_open */
 	lck_spin_t	p_wqlock;		/* lock to protect work queue */

@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+"""iOS on iPod nano (Beta) -- One-click setup, emulator, build, deploy & boot CLI.
+
+Runs on macOS from a fresh checkout with no pre-installed tools assumed.
+Automatically clones NanoApps as a dependency for building the untethered iOS.nanoapp.
+
+Commands:
+  ./start                     Interactive menu
+  ./start emu [ver]           Quick emulator flow (default: 6; uses vendored NanoEmu)
+  ./start install [ver]       Build rootfs + safe wave-deploy to /iOS/ + install & launch iOS.nanoapp
+  ./start deploy [ver]        Build rootfs + safe wave-deploy to <iPod>/iOS/iOS <ver>.img [--size 6G]
+  ./start boot [ver]          Boot <iPod>/iOS/iOS <ver>.img via untethered iOS.nanoapp (or --dfu)
+  ./start nanoboot [ver]      Build/install untethered iOS.nanoapp (--launch / --auto-launch / --read-log)
+  ./start rootfs [ver]        Download IPSW(s) and build local rootfs image only
+  ./start build               Build ld64, mbedTLS, XNU kernel, bundle, and n31 tools
+  ./start build-emu           Build vendored NanoEmu (third_party/NanoEmu)
+  ./start deps [--check]      Inspect or install all macOS, Python & NanoApps prerequisites
+  ./start reboot              Gracefully reboot iPod from iOS back to RetailOS
+  ./start status              Show built images, binaries, and connected iPod status
+"""
+import argparse
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+N31 = ROOT / "n31"
+BUILD = ROOT / "build"
+VENV = ROOT / ".venv"
+QEMU_BIN = ROOT / "third_party/NanoEmu/emulator/build/qemu-system-arm"
+KERNEL_BIN = BUILD / "xnu-obj/DEVELOPMENT_ARM_S5L8740_N31/mach_kernel"
+BUNDLE_BIN = BUILD / "xnu_ios.bin"
+UBOOT_BIN = BUILD / "uboot/u-boot.bin"
+
+# Re-exec inside the repo-local Python virtualenv when present so pyusb/Pillow
+# are always isolated and PEP 668 compliant.
+if (VENV / "bin/python").exists() and Path(sys.prefix).resolve() != VENV.resolve():
+    os.environ["PATH"] = str(VENV / "bin") + os.pathsep + os.environ.get("PATH", "")
+    os.execv(str(VENV / "bin/python"), [str(VENV / "bin/python"), str(ROOT / "start"), *sys.argv[1:]])
+
+sys.path.insert(0, str(N31 / "tools"))
+import ipod_vol
+
+OS_SPECS = [
+    ("1",     "iOS 1.1.5",  "build_ios1_rootfs.py",     "Optimal performance",        False),
+    ("2",     "iOS 2.2.1",  "build_ios2_rootfs.py",     "Optimal performance",        False),
+    ("3",     "iOS 3.1.3",  "build_ios3_rootfs.py",     "Recommended",                False),
+    ("4",     "iOS 4.2.1",  "build_ios4_rootfs.py",     "App compatibility",          False),
+    ("4.3.5", "iOS 4.3.5",  "build_ios_4_3_5_rootfs.py","App compatibility",          True),
+    ("5",     "iOS 5.1.1",  "build_ios5_rootfs.py",     "App compatibility",          True),
+    ("6",     "iOS 6.1.6",  "build_ios6_rootfs.py",     "App compatibility",          True),
+    ("7",     "iOS 7.1.2",  "build_ios7_rootfs.py",     "Experimental",               True),
+    ("8",     "iOS 8.4.1",  "build_ios8_rootfs.py",     "Experimental",               True),
+    ("9",     "iOS 9.3.5",  "build_ios9_rootfs.py",     "Experimental",               True),
+    ("10",    "iOS 10.3.4", "build_ios10_rootfs.py",    "Experimental",               True),
+]
+DEFAULT_OS = "3"
+OS_MAP = {row[0]: row for row in OS_SPECS}
+OS_CHOICES = list(OS_MAP.keys()) + ["435"]  # accept legacy "435" silently
+
+BREW_FORMULAE = [
+    ("arm-none-eabi-gcc", "arm-none-eabi-gcc"),
+    ("gmake",             "make"),
+    ("ninja",             "ninja"),
+    ("meson",             "meson"),
+    ("pkg-config",        "pkgconf"),
+    ("python3",           "python3"),
+]
+BREW_LIBS = ["glib", "pixman", "sdl2", "libusb", "openssl@3"]
+
+
+def _have(cmd: str) -> bool:
+    return shutil.which(cmd) is not None
+
+
+def _brew_prefix() -> str:
+    for p in ("/opt/homebrew", "/usr/local"):
+        if os.path.isfile(f"{p}/bin/brew"):
+            return p
+    if _have("brew"):
+        try:
+            return subprocess.check_output(["brew", "--prefix"], text=True).strip()
+        except Exception:
+            pass
+    return "/opt/homebrew"
+
+
+def _ensure_brew_in_path():
+    prefix = _brew_prefix()
+    bdir = f"{prefix}/bin"
+    cur = os.environ.get("PATH", "")
+    if os.path.isdir(bdir) and bdir not in cur.split(os.pathsep):
+        os.environ["PATH"] = bdir + os.pathsep + cur
+
+
+def _run(cmd, env=None, cwd=None, check=True):
+    printable = cmd if isinstance(cmd, str) else " ".join(str(x) for x in cmd)
+    print(f"  $ {printable}", flush=True)
+    return subprocess.run(
+        ["bash", "-c", cmd] if isinstance(cmd, str) else [str(x) for x in cmd],
+        env=env,
+        cwd=str(cwd) if cwd else None,
+        check=check,
+    )
+
+
+def _confirm(prompt: str, default: bool = True) -> bool:
+    if not sys.stdin.isatty():
+        return default
+    suffix = "[Y/n]" if default else "[y/N]"
+    ans = input(f"{prompt} {suffix} ").strip().lower()
+    return default if not ans else ans in ("y", "yes")
+
+
+def _clang_kext_rt() -> Path | None:
+    try:
+        res = subprocess.check_output(["clang", "-print-resource-dir"], text=True).strip()
+    except Exception:
+        return None
+    for name in ("libclang_rt.cc_kext_ios.a", "libclang_rt.cc_kext.a"):
+        p = Path(res) / "lib/darwin" / name
+        if p.is_file():
+            return p
+    return None
+
+
+def _brew_installed_formulae() -> set[str]:
+    if not _have("brew"):
+        return set()
+    try:
+        out = subprocess.check_output(["brew", "list", "--formula", "-1"], text=True)
+        return set(out.splitlines())
+    except Exception:
+        return set()
+
+
+def _venv_has(mod: str) -> bool:
+    py = VENV / "bin/python"
+    if not py.exists():
+        return False
+    return subprocess.run(
+        [str(py), "-c", f"import {mod}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+def ensure_nanoapps(check_only: bool = False) -> Path | None:
+    """Locate or auto-clone NanoApps dependency."""
+    na = ipod_vol.find_nanoapps_dir(ROOT, auto_clone=False)
+    if (na / "sdk/hb_app.mk").is_file():
+        print(f"  NanoApps dependency    ok ({na})")
+        return na
+    print("  NanoApps dependency    MISSING")
+    if check_only:
+        return None
+    na = ipod_vol.find_nanoapps_dir(ROOT, auto_clone=True)
+    if (na / "sdk/hb_app.mk").is_file():
+        print(f"  NanoApps dependency    cloned ({na})")
+        return na
+    return None
+
+
+def cmd_deps(check_only: bool = False, need_emu: bool = True) -> bool:
+    """Check and (unless check_only) install every prerequisite from scratch."""
+    if platform.system() != "Darwin":
+        print("ERROR: iOS on iPod nano currently requires macOS (Command Line Tools + hdiutil + HFS+ tools).")
+        print("       Linux host support is a great area for community contributions -- see README.md!")
+        return False
+
+    _ensure_brew_in_path()
+    ok = True
+    print("\n=== Checking macOS Build & Runtime Dependencies (No Xcode Required) ===")
+
+    # 1. macOS Command Line Tools (clang + kext runtime library; full Xcode.app is NOT required)
+    rt = _clang_kext_rt()
+    if _have("clang") and rt is not None:
+        print(f"  Command Line Tools     ok ({rt.name})")
+    else:
+        ok = False
+        print("  Command Line Tools     MISSING")
+        if not check_only:
+            print("    -> Triggering macOS Command Line Tools installer (lightweight; full Xcode is NOT needed).")
+            _run(["xcode-select", "--install"], check=False)
+            if _clang_kext_rt() is None:
+                print("    !! Please finish installing Command Line Tools, then re-run ./start.")
+                return False
+
+    # 2. Homebrew
+    if _have("brew"):
+        print(f"  Homebrew               ok ({_brew_prefix()})")
+    else:
+        ok = False
+        print("  Homebrew               MISSING")
+        if not check_only:
+            if _confirm("  Install Homebrew now?", default=True):
+                _run('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"')
+                _ensure_brew_in_path()
+            if not _have("brew"):
+                print("    !! Homebrew is required to install build dependencies automatically.")
+                return False
+
+    # 3. Homebrew CLI tools + libraries
+    installed = _brew_installed_formulae()
+    missing_pkgs = []
+    for binary, formula in BREW_FORMULAE:
+        if _have(binary):
+            print(f"  {binary:<22} ok")
+        else:
+            print(f"  {binary:<22} MISSING (brew: {formula})")
+            if formula not in missing_pkgs:
+                missing_pkgs.append(formula)
+            ok = False
+
+    for lib in BREW_LIBS:
+        if lib in installed or (lib == "sdl2" and "sdl2-compat" in installed):
+            print(f"  brew:{lib:<17} ok")
+        else:
+            print(f"  brew:{lib:<17} MISSING")
+            if lib not in missing_pkgs:
+                missing_pkgs.append(lib)
+            ok = False
+
+    if missing_pkgs and not check_only:
+        print(f"\n  Installing missing Homebrew packages: {' '.join(missing_pkgs)}")
+        _run(["brew", "install", *missing_pkgs])
+        _ensure_brew_in_path()
+        ok = True
+
+    # 4. Repo-local Python .venv with pyusb + Pillow
+    py_ok = _venv_has("usb") and _venv_has("PIL")
+    if py_ok:
+        print(f"  Python .venv (pyusb)   ok ({VENV})")
+    else:
+        print("  Python .venv (pyusb)   MISSING")
+        ok = False
+        if not check_only:
+            py_bin = shutil.which("python3") or sys.executable
+            if not (VENV / "bin/python").exists():
+                print(f"  Creating local virtualenv at {VENV}...")
+                _run([py_bin, "-m", "venv", str(VENV)])
+            print("  Installing pyusb and pillow into .venv...")
+            _run([str(VENV / "bin/pip"), "install", "--upgrade", "pip", "pyusb", "pillow"])
+            ok = _venv_has("usb") and _venv_has("PIL")
+
+    # 5. NanoApps dependency (auto-cloned if not present)
+    if ensure_nanoapps(check_only=check_only) is None:
+        ok = False
+
+    # 6. Open-source ld64 (cctools-port) for armv6/armv7 Mach-O linking
+    ld64_bin = BUILD / "ld64/bin/arm-apple-darwin11-ld"
+    if ld64_bin.is_file():
+        print("  open-source ld64       ok")
+    else:
+        print("  open-source ld64       not built yet")
+        if check_only:
+            ok = False
+        else:
+            _run(["bash", str(N31 / "tools/build_ld64.sh")])
+
+    # 7. mbedTLS 3.6.2 static ARMv6 libs for modern HTTPS/TLS 1.3
+    if (BUILD / "libmbedtls_n31.a").is_file() and (BUILD / "libmbedtls_n31_ios2.a").is_file():
+        print("  mbedTLS 3.6.2 (ARMv6)  ok")
+    else:
+        print("  mbedTLS 3.6.2 (ARMv6)  not built yet")
+        if check_only:
+            ok = False
+        else:
+            _run(["bash", str(N31 / "tools/build_mbedtls.sh")])
+
+    # 8. Vendored NanoEmu emulator binary (optional during check, built on demand)
+    if need_emu:
+        if QEMU_BIN.is_file():
+            print("  vendored NanoEmu       ok")
+        else:
+            print("  vendored NanoEmu       not built yet (will build on first './start emu')")
+            if check_only:
+                ok = False
+
+    if not check_only:
+        os.environ["PATH"] = str(VENV / "bin") + os.pathsep + os.environ.get("PATH", "")
+    return ok
+
+
+def _venv_python() -> str:
+    vp = VENV / "bin/python"
+    return str(vp) if vp.exists() else sys.executable
+
+
+def _env_with_brew() -> dict[str, str]:
+    _ensure_brew_in_path()
+    env = os.environ.copy()
+    prefix = _brew_prefix()
+    lib_dir = f"{prefix}/lib"
+    if os.path.isdir(lib_dir):
+        prev = env.get("DYLD_FALLBACK_LIBRARY_PATH", "")
+        env["DYLD_FALLBACK_LIBRARY_PATH"] = f"{lib_dir}:{prev}" if prev else lib_dir
+    return env
+
+
+def ensure_kernel_and_tools(need_uboot: bool = False):
+    cmd_deps(check_only=False, need_emu=False)
+    env = _env_with_brew()
+    print("\n=== Building XNU Kernel, Bundle & N31 Userspace Tools ===")
+    _run(["make", "-C", str(N31), "kernel", "tools", "bundle"], env=env)
+    if need_uboot and not UBOOT_BIN.is_file():
+        print("\n=== Building FreeMyiPod U-Boot (DFU fallback) ===")
+        _run([_venv_python(), str(N31 / "uboot/build_uboot.py")], env=env)
+
+
+def ensure_nanoemu():
+    cmd_deps(check_only=False, need_emu=True)
+    if QEMU_BIN.is_file():
+        return
+    print("\n=== Building Vendored NanoEmu Emulator (first time takes ~2-4 min) ===")
+    _run(["bash", str(ROOT / "third_party/NanoEmu/emulator/build.sh")], env=_env_with_brew())
+    if not QEMU_BIN.is_file():
+        sys.exit(f"ERROR: NanoEmu build did not produce {QEMU_BIN}")
+
+
+def rootfs_image_path(ver: str) -> Path:
+    v = ipod_vol.normalize_os_ver(ver)
+    canonical = BUILD / ipod_vol.build_img_name(v)
+    if canonical.is_file():
+        return canonical
+    legacy_candidates = {
+        "4.3.5": BUILD / "ios435.img",
+        "6": BUILD / "ios616_clean.img",
+        "9": BUILD / "ios935_clean.img",
+        "10": BUILD / "ios1034_clean.img",
+    }
+    alt = legacy_candidates.get(v)
+    if alt and alt.is_file():
+        return alt
+    return canonical
+
+
+def ensure_bt_firmware():
+    """Auto-dump Broadcom BCM2076B1 PatchRAM from connected iPod's live RetailOS RAM if missing."""
+    hcd_repo = N31 / "firmware/bcm2076b1_patchram.hcd"
+    hcd_build = BUILD / "firmware/bcm2076b1_patchram.hcd"
+    if hcd_repo.is_file() or hcd_build.is_file():
+        return
+    if not (BUILD / "nano_scsi").is_file():
+        return
+    try:
+        subprocess.run(
+            [_venv_python(), str(N31 / "tools/extract_bt_firmware.py"), "--out", str(hcd_build)],
+            env=_env_with_brew(),
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def ensure_rootfs(ver: str, force: bool = False) -> Path:
+    v = ipod_vol.normalize_os_ver(ver)
+    _, label, script_name, _, needs_mbx = OS_MAP[v]
+    out = rootfs_image_path(v)
+    if out.is_file() and not force:
+        mb = out.stat().st_size / (1024 * 1024)
+        print(f"\n[rootfs] Using existing {label} image: {out} ({mb:.0f} MiB)")
+        return out
+
+    ensure_kernel_and_tools(need_uboot=False)
+    ensure_bt_firmware()
+    sys.path.insert(0, str(N31 / "tools"))
+    from ipsw_fetch import ensure_mbxglengine_from_ios421
+
+    if needs_mbx:
+        ensure_mbxglengine_from_ios421(ROOT, BUILD)
+
+    out = BUILD / ipod_vol.build_img_name(v)
+    print(f"\n=== Building {label} RootFS Image -> {out} ===")
+    print("    (Official Apple IPSW(s) will download automatically if not cached in build/ipsw/)")
+    _run(
+        [_venv_python(), str(N31 / "tools" / script_name), "--out", str(out)],
+        env=_env_with_brew(),
+    )
+    return out
+
+
+def emu_bootargs(ver: str, screenshot_mode: bool = False) -> str:
+    v = ipod_vol.normalize_os_ver(ver)
+    xv = ipod_vol.xnu_ios_ver_int(v)
+    ios4_flag = 1 if v in ("1", "2", "3", "4", "4.3.5") else 0
+    args = f"rd=disk0 serial=3 debug=0x144 ios4={ios4_flag} ios_ver={xv}"
+    if v in ("6", "7", "8", "9", "10"):
+        args += " fips_mode=0"
+    args += " n31_native=1"
+    if v not in ("1", "8", "9", "10"):
+        args += " n31_primary_565=1"
+    if screenshot_mode or os.environ.get("NANO7_SCREENSHOT_MODE") == "1":
+        args += " n31_screenshot=1"
+    return args
+
+
+def pack_emu_bundle(ver: str, screenshot_mode: bool = False) -> Path:
+    v = ipod_vol.normalize_os_ver(ver)
+    tag = v.replace(".", "_")
+    bundle = BUILD / f"xnu_ios_{tag}_emu.bin"
+    _run(
+        [
+            _venv_python(),
+            str(N31 / "xboot/pack_bundle.py"),
+            "--kernel", str(KERNEL_BIN),
+            "--bootargs", emu_bootargs(v, screenshot_mode=screenshot_mode),
+            "--out", str(bundle),
+        ],
+        env=_env_with_brew(),
+    )
+    return bundle
+
+
+def cmd_emu(ver: str, rebuild_rootfs: bool = False, screenshot_mode: bool = False):
+    v = ipod_vol.normalize_os_ver(ver)
+    _, label, _, tier, _ = OS_MAP[v]
+    print(f"\n=== Quick Emulator Flow: {label} ({tier}) ===")
+    ensure_nanoemu()
+    ensure_kernel_and_tools(need_uboot=False)
+    img = ensure_rootfs(v, force=rebuild_rootfs)
+    bundle = pack_emu_bundle(v, screenshot_mode=screenshot_mode)
+
+    print(f"\nLaunching {label} in vendored NanoEmu...")
+    print("  Controls: click/drag = touch screen, 'h' = Home button, 'p' = Power/Sleep")
+    print(f"  Image:    {img} (read-write)")
+    print(f"  Bundle:   {bundle}\n")
+    env = _env_with_brew()
+    env["NANO7_BLK_IMAGE"] = str(img)
+    env["NANO7_BLK_RW"] = "1"
+    _run(
+        [
+            str(QEMU_BIN),
+            "-M", "nano7,entry=0x09e00000,cpsr=0xd3",
+            "-device", f"loader,file={bundle},addr=0x09e00000,force-raw=on",
+            "-display", "cocoa,show-cursor=on",
+        ],
+        env=env,
+        check=False,
+    )
+
+
+def _prompt_install_size(img: Path, disk_spec: str | None = None) -> str | None:
+    """Interactively offer the user an optional custom iOS storage size (including >4 GiB!)."""
+    if not sys.stdin.isatty():
+        return None
+    try:
+        vol = ipod_vol.select_ipod_volume(disk_spec=disk_spec, timeout=5.0, interactive=False)
+    except Exception:
+        return None
+    cur_mb = img.stat().st_size // 1048576
+    max_mb = max(cur_mb, (vol["free_bytes"] - ipod_vol.RETAIL_RESERVE_BYTES) // 1048576)
+    fs = vol["fs_type"]
+    note = " (FAT32: >3.5 GiB auto-splits into .img/.img.1/...)" if fs == "FAT32" else " (HFS+: single file even >4 GiB)"
+    print(f"\nChoose iOS storage size for {vol['mount']} [{fs}]{note}:")
+    print(f"  Built image size: {cur_mb} MiB | Max available: {max_mb / 1024:.1f} GiB ({max_mb} MiB)")
+    raw = input(f"  Enter size (e.g. 2G, 4G, 6G, 8G) or press Return for default [{cur_mb}M]: ").strip()
+    return raw if raw else None
+
+
+def cmd_deploy(ver: str, rebuild_rootfs: bool = False, size: str | None = None,
+               disk: str | None = None, ask_size: bool = False):
+    v = ipod_vol.normalize_os_ver(ver)
+    _, label, _, _, _ = OS_MAP[v]
+    ensure_kernel_and_tools(need_uboot=False)
+    ensure_bt_firmware()
+    img = ensure_rootfs(v, force=rebuild_rootfs)
+    if size is None and ask_size:
+        size = _prompt_install_size(img, disk_spec=disk)
+    dst_name = ipod_vol.ipod_img_name(v)
+    print(f"\n=== Safe Wave-Deploy {label} -> <iPod>/iOS/{dst_name} ===")
+    print("  Supports HFS+ (single file >4 GiB) & FAT32 (auto 3.5 GiB split >4 GiB).")
+    print("  Safety: Writes in checkpointed 650 MiB waves with clean unmounts and SHA-256 verify.")
+    cmd = [_venv_python(), str(N31 / "tools/deploy_to_ipod.py"), str(img), dst_name]
+    if disk:
+        cmd.extend(["--disk", disk])
+    if size:
+        cmd.extend(["--size", size])
+    _run(cmd, env=_env_with_brew())
+
+
+def cmd_boot(ver: str, rw_mode: str = "on", monitor: float = 35.0,
+             use_dfu: bool = False, disk: str | None = None,
+             verbose: bool = False, reboot_after: bool = False):
+    v = ipod_vol.normalize_os_ver(ver)
+    _, label, _, _, _ = OS_MAP[v]
+    if not use_dfu:
+        # Default realistic flow: untethered iOS.nanoapp via RetailOS Home Screen
+        ensure_kernel_and_tools(need_uboot=False)
+        print(f"\n=== Booting {label} via Untethered iOS.nanoapp (Default Flow) ===")
+        cmd = [
+            _venv_python(), str(N31 / "tools/test_nanoboot.py"),
+            "--build", "--install", "--launch",
+            "--os", v,
+            "--monitor", str(monitor),
+        ]
+        if disk:
+            cmd.extend(["--disk", disk])
+        if rw_mode == "off":
+            cmd.append("--ro")
+        if verbose:
+            cmd.append("--verbose")
+        if reboot_after:
+            cmd.append("--reboot-after")
+        _run(cmd, env=_env_with_brew())
+        return
+
+    ensure_kernel_and_tools(need_uboot=True)
+    print(f"\n=== Booting {label} via U-Boot DFU Fallback ===")
+    cmd = [
+        _venv_python(),
+        str(N31 / "tools/boot_ios_nand.py"),
+        "--os", v,
+        "--rw-mode", rw_mode,
+        "--monitor", str(monitor),
+    ]
+    if disk:
+        cmd.extend(["--disk", disk])
+    if verbose:
+        cmd.append("--verbose")
+    _run(cmd, env=_env_with_brew())
+
+
+def cmd_nanoboot(
+    ver: str,
+    install: bool = True,
+    launch: bool = False,
+    auto_launch: bool = False,
+    eject: bool = False,
+    reboot_after: bool = False,
+    read_log: bool = False,
+    disk: str | None = None,
+    verbose: bool = False,
+):
+    v = ipod_vol.normalize_os_ver(ver)
+    cmd = [_venv_python(), str(N31 / "tools/test_nanoboot.py")]
+    if read_log:
+        cmd.append("--read-log")
+    else:
+        cmd.extend(["--build", "--os", v])
+        if install:
+            cmd.append("--install")
+        if disk:
+            cmd.extend(["--disk", disk])
+        if eject:
+            cmd.append("--eject")
+        if launch:
+            cmd.append("--launch")
+        if auto_launch:
+            cmd.append("--auto-launch")
+        if verbose:
+            cmd.append("--verbose")
+        if reboot_after:
+            cmd.append("--reboot-after")
+    _run(cmd, env=_env_with_brew())
+
+
+def cmd_reboot():
+    cmd_deps(check_only=False, need_emu=False)
+    print("\n=== Rebooting iPod from iOS back to RetailOS ===")
+    _run(
+        [_venv_python(), str(N31 / "tools/n31_usb_blk_server.py"), "--reboot"],
+        env=_env_with_brew(),
+    )
+
+
+def cmd_status():
+    print("\n=== iOS on iPod nano -- Workspace Status ===")
+    na = ipod_vol.find_nanoapps_dir(ROOT, auto_clone=False)
+    print(f"  XNU kernel:       {'READY' if KERNEL_BIN.is_file() else 'not built'} ({KERNEL_BIN})")
+    print(f"  XNU bundle:       {'READY' if BUNDLE_BIN.is_file() else 'not built'} ({BUNDLE_BIN})")
+    print(f"  NanoApps repo:    {'READY' if (na / 'sdk/hb_app.mk').is_file() else 'not cloned'} ({na})")
+    print(f"  Vendored NanoEmu: {'READY' if QEMU_BIN.is_file() else 'not built'} ({QEMU_BIN})")
+    print(f"  Open-source ld64: {'READY' if (BUILD / 'ld64/bin/arm-apple-darwin11-ld').is_file() else 'not built'}")
+    print("\n  Built RootFS Images:")
+    found = False
+    for ver, label, _, tier, _ in OS_SPECS:
+        p = rootfs_image_path(ver)
+        if p.is_file():
+            found = True
+            print(f"    - {ver:<5} ({label:<10} {tier:<12}): {p.name} ({p.stat().st_size / 1048576:.0f} MiB)")
+    if not found:
+        print("    (none built yet -- run './start emu 6' or './start install 6')")
+
+    vols = ipod_vol.find_ipod_volumes()
+    if not vols:
+        print("\n  Connected iPods:  (none currently mounted)")
+    else:
+        for v in vols:
+            free_gb = v["free_bytes"] / (1024 ** 3)
+            tot_gb = v["total_bytes"] / (1024 ** 3)
+            print(f"\n  Connected iPod: {v['mount']} ({v['dev']}, {v['fs_type']}, "
+                  f"{free_gb:.2f}/{tot_gb:.2f} GiB free) — {len(v['images'])} iOS image(s):")
+            for im in v["images"]:
+                tot = ipod_vol.image_total_bytes(im)
+                parts = ipod_vol.image_part_paths(im)
+                rel = im.relative_to(v["mount"])
+                pnote = f" [{len(parts)} parts]" if len(parts) > 1 else ""
+                print(f"    - /{rel} ({tot / 1048576:.0f} MiB{pnote})")
+
+
+def _pick_os(prompt: str = "Select iOS version", default: str = DEFAULT_OS) -> str:
+    print(f"\n{prompt}:")
+    print("\n  -- iOS 1 through iOS 6 --")
+    print("  iOS 1 up to iOS 3 are recommended for optimal performance.")
+    print("  iOS 4 up to iOS 6 trades performance for app compatibility.")
+    for ver, label, _, tier, _ in OS_SPECS:
+        if ver in ("7", "8", "9", "10"):
+            continue
+        mark = "*" if ver == default else " "
+        print(f"  {mark} [{ver:>5}]  {label:<11} ({tier})")
+    print("\n  -- Experimental (iOS 7 through iOS 10) --")
+    print("  iOS 7 up to iOS 10 are much slower and provided for hobbyists to experiment with.")
+    for ver, label, _, tier, _ in OS_SPECS:
+        if ver not in ("7", "8", "9", "10"):
+            continue
+        mark = "*" if ver == default else " "
+        print(f"  {mark} [{ver:>5}]  {label:<11} ({tier})")
+    raw = input(f"\nEnter version [{default}]: ").strip()
+    if not raw:
+        return default
+    norm = ipod_vol.normalize_os_ver(raw)
+    if norm not in OS_MAP:
+        print(f"Unknown version '{raw}', using {default}.")
+        return default
+    return norm
+
+
+def interactive_menu():
+    print("====================================================")
+    print("  iOS on iPod nano (Beta)")
+    print("  Run iOS 1.1.5 - 10.3.4 on iPod nano 7G or NanoEmu")
+    print("====================================================")
+    while True:
+        print("\nChoose an action:")
+        print("  1) Run iOS in Emulator (Quick Dev Flow -- no iPod needed)")
+        print("  2) Install & Boot iOS on Real iPod nano 7G (Untethered iOS App)")
+        print("  3) Boot Already-Installed iOS on Real iPod nano 7G")
+        print("  4) Install / Update iOS.nanoapp Launcher Only")
+        print("  5) Build Kernel, Bundle & Tools")
+        print("  6) Build Vendored NanoEmu Emulator")
+        print("  7) Build RootFS Image Only")
+        print("  8) Check / Install All Dependencies (including NanoApps)")
+        print("  9) Reboot iPod from iOS back to RetailOS")
+        print("  0) Workspace & Device Status")
+        print("  q) Quit")
+        choice = input("\nSelect [1]: ").strip().lower() or "1"
+        try:
+            if choice == "1":
+                ver = _pick_os("Select iOS version to run in NanoEmu", DEFAULT_OS)
+                cmd_emu(ver)
+            elif choice == "2":
+                ver = _pick_os("Select iOS version to install & boot on iPod nano 7G", DEFAULT_OS)
+                cmd_deploy(ver, ask_size=True)
+                cmd_boot(ver)
+            elif choice == "3":
+                ver = _pick_os("Select iOS version already installed on iPod to boot", DEFAULT_OS)
+                cmd_boot(ver)
+            elif choice == "4":
+                cmd_nanoboot(DEFAULT_OS, install=True, eject=True)
+            elif choice == "5":
+                ensure_kernel_and_tools(need_uboot=False)
+            elif choice == "6":
+                ensure_nanoemu()
+            elif choice == "7":
+                ver = _pick_os("Select iOS version rootfs to build", DEFAULT_OS)
+                ensure_rootfs(ver)
+            elif choice == "8":
+                cmd_deps(check_only=False, need_emu=True)
+            elif choice == "9":
+                cmd_reboot()
+            elif choice == "0":
+                cmd_status()
+            elif choice in ("q", "quit", "exit"):
+                return
+            else:
+                print(f"Unknown choice: {choice}")
+        except subprocess.CalledProcessError as e:
+            print(f"\nERROR: command failed with exit code {e.returncode}")
+        except KeyboardInterrupt:
+            print("\nCancelled.")
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="./start",
+        description="iOS on iPod nano (Beta) -- setup, emulator, build, deploy & boot CLI",
+    )
+    sub = ap.add_subparsers(dest="cmd")
+
+    p_emu = sub.add_parser("emu", help="Quick emulator flow using vendored NanoEmu")
+    p_emu.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_emu.add_argument("--rebuild-rootfs", action="store_true")
+    p_emu.add_argument("--screenshot-mode", action="store_true",
+                       help="Pin status bar clock to 9:41 and battery to 100%% (not charging)")
+
+    p_inst = sub.add_parser("install", help="Build rootfs, wave-deploy to /iOS/, install iOS.nanoapp & boot")
+    p_inst.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_inst.add_argument("--rebuild-rootfs", action="store_true")
+    p_inst.add_argument("--size", default=None, help="Custom iOS volume size (e.g. 2G, 4G, 6G, 8G)")
+    p_inst.add_argument("--disk", default=None, help="Target iPod disk or mount (e.g. /dev/disk45)")
+    p_inst.add_argument("--dfu", action="store_true", help="Boot via U-Boot DFU fallback instead of iOS.nanoapp")
+    p_inst.add_argument("--verbose", action="store_true", help="Enable verbose boot output")
+    p_inst.add_argument("--no-boot", action="store_true", help="Deploy + install iOS.nanoapp without auto-launching")
+
+    p_dep = sub.add_parser("deploy", help="Build rootfs and wave-deploy to <iPod>/iOS/iOS <ver>.img")
+    p_dep.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_dep.add_argument("--rebuild-rootfs", action="store_true")
+    p_dep.add_argument("--size", default=None, help="Custom iOS volume size (e.g. 2G, 4G, 6G, 8G)")
+    p_dep.add_argument("--disk", default=None, help="Target iPod disk or mount (e.g. /dev/disk45)")
+
+    p_boot = sub.add_parser("boot", help="Boot <iPod>/iOS/iOS <ver>.img on real iPod nano 7G (default: iOS.nanoapp)")
+    p_boot.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_boot.add_argument("--disk", default=None, help="Target iPod disk or mount (e.g. /dev/disk45)")
+    p_boot.add_argument("--dfu", action="store_true", help="Use U-Boot DFU fallback instead of untethered iOS.nanoapp")
+    p_boot.add_argument("--rw-mode", choices=["off", "test", "on"], default="on")
+    p_boot.add_argument("--verbose", action="store_true", help="Show verbose boot log instead of Apple logo")
+    p_boot.add_argument("--monitor", type=float, default=25.0)
+    p_boot.add_argument("--reboot-after", action="store_true", help="Reboot back to RetailOS after verifying boot")
+
+    p_nb = sub.add_parser("nanoboot", help="Build/install untethered iOS.nanoapp (--launch / --auto-launch)")
+    p_nb.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_nb.add_argument("--disk", default=None, help="Target iPod disk or mount (e.g. /dev/disk45)")
+    p_nb.add_argument("--no-install", action="store_true", help="Build only (skip installing to iPod)")
+    p_nb.add_argument("--eject", action="store_true", help="Eject iPod cleanly after install")
+    p_nb.add_argument("--launch", "--relaunch", dest="launch", action="store_true",
+                      help="Real Home Screen one-shot auto-launch (install + .autolaunch + .nanoboot_autostart + eject)")
+    p_nb.add_argument("--auto-launch", action="store_true",
+                      help="FastNano direct-exec zero-tap launch over USB")
+    p_nb.add_argument("--verbose", action="store_true", help="Enable verbose boot log")
+    p_nb.add_argument("--reboot-after", action="store_true", help="Reboot back to RetailOS after confirming iOS boot")
+    p_nb.add_argument("--read-log", action="store_true", help="Read persistent bare-metal NBLG1234 DRAM log")
+
+    p_rf = sub.add_parser("rootfs", help="Download IPSW(s) and build local rootfs image")
+    p_rf.add_argument("ver", nargs="?", default=DEFAULT_OS, choices=OS_CHOICES)
+    p_rf.add_argument("--force", action="store_true")
+
+    sub.add_parser("build", help="Build ld64, mbedTLS, XNU kernel, bundle, and n31 tools")
+    sub.add_parser("build-emu", help="Build vendored NanoEmu (third_party/NanoEmu)")
+
+    p_deps = sub.add_parser("deps", help="Check or install all macOS, Python & NanoApps dependencies")
+    p_deps.add_argument("--check", action="store_true", help="Only report status without installing")
+
+    sub.add_parser("reboot", help="Reboot connected iPod from iOS back to RetailOS")
+    sub.add_parser("status", help="Show built artifacts and connected iPod status")
+
+    args = ap.parse_args()
+    if not args.cmd:
+        interactive_menu()
+        return
+    if args.cmd == "deps":
+        ok = cmd_deps(check_only=args.check, need_emu=True)
+        sys.exit(0 if ok else 1)
+    elif args.cmd == "build":
+        ensure_kernel_and_tools(need_uboot=False)
+    elif args.cmd == "build-emu":
+        ensure_nanoemu()
+    elif args.cmd == "rootfs":
+        ensure_rootfs(args.ver, force=args.force)
+    elif args.cmd == "emu":
+        cmd_emu(args.ver, rebuild_rootfs=args.rebuild_rootfs, screenshot_mode=args.screenshot_mode)
+    elif args.cmd == "deploy":
+        cmd_deploy(args.ver, rebuild_rootfs=args.rebuild_rootfs, size=args.size, disk=args.disk, ask_size=(args.size is None))
+    elif args.cmd == "boot":
+        cmd_boot(args.ver, rw_mode=args.rw_mode, monitor=args.monitor,
+                 use_dfu=args.dfu, disk=args.disk, verbose=args.verbose, reboot_after=args.reboot_after)
+    elif args.cmd == "nanoboot":
+        cmd_nanoboot(
+            args.ver,
+            install=not args.no_install,
+            launch=args.launch,
+            auto_launch=args.auto_launch,
+            eject=args.eject,
+            reboot_after=args.reboot_after,
+            read_log=args.read_log,
+            disk=args.disk,
+            verbose=args.verbose,
+        )
+    elif args.cmd == "install":
+        cmd_deploy(args.ver, rebuild_rootfs=args.rebuild_rootfs, size=args.size, disk=args.disk, ask_size=(args.size is None))
+        if args.no_boot:
+            cmd_nanoboot(args.ver, install=True, eject=True, disk=args.disk)
+        else:
+            cmd_boot(args.ver, use_dfu=args.dfu, disk=args.disk, verbose=args.verbose)
+    elif args.cmd == "reboot":
+        cmd_reboot()
+    elif args.cmd == "status":
+        cmd_status()
+
+
+if __name__ == "__main__":
+    main()

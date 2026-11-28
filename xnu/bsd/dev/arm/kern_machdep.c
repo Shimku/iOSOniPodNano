@@ -49,11 +49,20 @@
  *		for which we are actually capable of executing the
  *		binary, either directly or via an imputed interpreter.
  **********************************************************************/
-int grade_binary(cpu_type_t exectype, __unused cpu_subtype_t execsubtype)
+int grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype)
 {
     switch (exectype) {
     case CPU_TYPE_ARM:
-        return 1;
+        switch (execsubtype & ~CPU_SUBTYPE_MASK) {
+        case CPU_SUBTYPE_ARM_V7S:
+            return 4;
+        case CPU_SUBTYPE_ARM_V7:
+            return 3;
+        case CPU_SUBTYPE_ARM_V6:
+            return 2;
+        default:
+            return 1;
+        }
 #ifdef __LP64__
     case CPU_TYPE_ARM64:
         return 1;

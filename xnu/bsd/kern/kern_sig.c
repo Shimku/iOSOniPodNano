@@ -1680,8 +1680,12 @@ threadsignal(thread_t sig_actthread, int signum, mach_exception_code_t code)
 	p = (proc_t)(get_bsdtask_info(sig_task));
 
 	uth = get_bsdthread_info(sig_actthread);
+	if (uth == NULL)
+		return;
 	if (uth->uu_flag & UT_VFORK)
 		p = uth->uu_proc;
+	if (p == PROC_NULL)
+		return;
 #if BOARD_CONFIG_ARMPBA8
     if (ios7lab_preferences_lifecycle_target(p))
         ios7lab_preferences_lifecycle_note(1, p->p_pid,

@@ -1299,6 +1299,21 @@ exec_activate_image(struct image_params *imgp)
 
 	/* Use imgp->ip_strings, which contains the copyin-ed exec path */
 	DTRACE_PROC1(exec, uintptr_t, imgp->ip_strings);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		extern volatile uint32_t gN31ProfExecs;
+		extern char gN31ProfLastExec[24];
+		gN31ProfExecs++;
+		const char *ep = imgp->ip_strings;
+		if (ep) {
+			const char *bn = ep;
+			for (const char *q = ep; *q; q++) if (*q == '/') bn = q + 1;
+			unsigned k = 0;
+			for (; k < 23u && bn[k]; k++) gN31ProfLastExec[k] = bn[k];
+			gN31ProfLastExec[k] = '\0';
+		}
+	}
+#endif
 
 	NDINIT(&nd, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF | AUDITVNPATH1,
 		   UIO_SYSSPACE, CAST_USER_ADDR_T(imgp->ip_strings), imgp->ip_vfs_context);
@@ -1808,8 +1823,11 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
 			error = copyin(uap->adesc, &px_args, sizeof(px_args));
 		} else {
 			struct user32__posix_spawn_args_desc px_args32;
+			extern volatile uint32_t gN31DetectedIOSMajor;
+			size_t desc_sz = (gN31DetectedIOSMajor == 1U) ? 16U : sizeof(px_args32);
 
-			error = copyin(uap->adesc, &px_args32, sizeof(px_args32));
+			bzero(&px_args32, sizeof(px_args32));
+			error = copyin(uap->adesc, &px_args32, desc_sz);
 
 			/*
 			 * Convert arguments descriptor from external 32 bit
@@ -1836,8 +1854,12 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
 			 * This could lose some of the port_actions pointer, 
 			 * but we already have it from px_args. 
 			 */
-			if ((error = copyin(px_args.attrp, &px_sa, sizeof(px_sa))) != 0)
-			goto bad;
+			bzero(&px_sa, sizeof(px_sa));
+			{
+				size_t copy_sz = px_args.attr_size < sizeof(px_sa) ? px_args.attr_size : sizeof(px_sa);
+				if ((error = copyin(px_args.attrp, &px_sa, copy_sz)) != 0)
+					goto bad;
+			}
 
 			imgp->ip_px_sa = &px_sa;
 		}
@@ -2701,6 +2723,15 @@ exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp)
 {
 	proc_t p = vfs_context_proc(imgp->ip_vfs_context);
 	int	ptr_size = (imgp->ip_flags & IMGPF_IS_64BIT) ? 8 : 4;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		extern int n31_debug_enabled(void);
+		extern unsigned int vm_page_free_count;
+		if (n31_debug_enabled())
+			printf("N31 exec: pid=%d %s (free=%u)\n",
+			       p->p_pid, imgp->ip_startargv ? imgp->ip_startargv : "?", vm_page_free_count);
+	}
+#endif
 	int	ptr_area_size;
 	void *ptr_buffer_start, *ptr_buffer;
 	int string_size;
@@ -3081,6 +3112,50 @@ exec_extract_strings(struct image_params *imgp)
 		imgp->ip_argspace -= new_ptr_size; /* to hold envv[] entry */
 		imgp->ip_envc++;
 	}
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* On iOS 6+, launchd spawns UIKit apps directly (stripping SpringBoard's
+	 * DYLD_INSERT_LIBRARIES). Inject /usr/lib/libn31ui.dylib into .app/ bundles
+	 * so Settings (App Scaling + Slide to Unlock) and all stock/3rd-party apps
+	 * receive N31 240x432 UI layout & scaling hooks automatically. */
+	{
+		static int n31_ios_ver = -1;
+		if (n31_ios_ver < 0) {
+			int v = 0;
+			n31_ios_ver = PE_parse_boot_argn("ios_ver", &v, sizeof(v)) ? v : 0;
+		}
+		boolean_t is_app = FALSE;
+		if (n31_ios_ver >= 6 && imgp->ip_strings) {
+			const char *p = imgp->ip_strings;
+			for (int k = 0; k < 512 && p[k]; k++) {
+				if (p[k] == '.' && p[k+1] == 'a' && p[k+2] == 'p' && p[k+3] == 'p' && p[k+4] == '/') {
+					is_app = TRUE;
+					break;
+				}
+			}
+		}
+		if (is_app) {
+			boolean_t has_insert = FALSE;
+			const char *ep = imgp->ip_endargv;
+			const char *eend = imgp->ip_strendp;
+			while (ep < eend) {
+				if (strncmp(ep, "DYLD_INSERT_LIBRARIES=", 22) == 0) {
+					has_insert = TRUE;
+					break;
+				}
+				while (ep < eend && *ep != '\0') ep++;
+				ep++;
+			}
+			if (!has_insert && imgp->ip_argspace >= new_ptr_size) {
+				static const char n31_ui_env[] = "DYLD_INSERT_LIBRARIES=/usr/lib/libn31ui.dylib";
+				if (exec_add_user_string(imgp, CAST_USER_ADDR_T(n31_ui_env), UIO_SYSSPACE, TRUE) == 0) {
+					imgp->ip_argspace -= new_ptr_size;
+					imgp->ip_envc++;
+				}
+			}
+		}
+	}
+#endif
 
 	/* Save space for envv[] NULL terminator */
 	if (imgp->ip_argspace < new_ptr_size) {
@@ -4079,7 +4154,7 @@ check_for_signature(proc_t p, struct image_params *imgp)
 	kr = task_get_task_access_port(p->task, &port);
 	if (KERN_SUCCESS != kr || !IPC_PORT_VALID(port)) {
 		error = 0;
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED && !defined(BOARD_CONFIG_S5L8740_N31)
 		/* fatal on the desktop when entitlements are present */
 		if (NULL != blob)
 			error = EACCES;

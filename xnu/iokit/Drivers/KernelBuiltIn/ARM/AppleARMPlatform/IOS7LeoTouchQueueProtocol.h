@@ -27,8 +27,13 @@ static int leo_touch_queue_enqueue(volatile QueueWord *head,volatile QueueWord *
 {
  typedef char LeoQueueWord32[(sizeof(QueueWord)==4)?1:-1];(void)sizeof(LeoQueueWord32);
  if(notificationFlags)*notificationFlags=0;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(!head || !tail || !queue || !data || !hooks || !hooks->barrier || !hooks->copy ||
+  !notificationFlags || capacity!=4096U || bytes<16U || bytes>512U || (bytes&3U))return 0;
+#else
  if(!head || !tail || !queue || !data || !hooks || !hooks->barrier || !hooks->copy ||
   !notificationFlags || capacity!=4096U || bytes!=204U)return 0;
+#endif
  uint32_t h=*head,t=*tail,entry=bytes+4U;
  if(h>capacity || t>capacity || (h&3U) || (t&3U))return 0;
  hooks->barrier(hooks->cookie);

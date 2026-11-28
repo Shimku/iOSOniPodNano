@@ -257,7 +257,7 @@ nanoseconds_to_absolutetime(uint64_t nanoseconds, uint64_t* result)
 
 void clock_get_system_nanotime(clock_sec_t * secs, clock_nsec_t * nanosecs)
 {
-#ifdef BOARD_CONFIG_QSD8250_LEO
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
     /* The hardware provider returns32768Hz GPT ticks; absolute time is ns. */
     uint64_t now = mach_absolute_time();
 #else
@@ -334,7 +334,15 @@ int rtclock_init(void)
 
 void clock_timebase_info(mach_timebase_info_t info)
 {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    /* Apple iOS 4.2.1 BTServer has an infinite-loop bug in gcd(numer, denom)
+     * when numer == denom (uses >= instead of > in swap loop). 65537/65536 is
+     * within 15 ppm of 1 ns/tick and terminates gcd() in 2 iterations. */
+    info->numer = 65537;
+    info->denom = 65536;
+#else
     info->numer = info->denom = 1;
+#endif
 }
 
 

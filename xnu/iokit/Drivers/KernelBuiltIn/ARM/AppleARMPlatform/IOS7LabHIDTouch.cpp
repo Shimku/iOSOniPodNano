@@ -1,4 +1,4 @@
-#if !defined(BOARD_CONFIG_QSD8250_LEO)
+#if defined(BOARD_CONFIG_ARMPBA8)
 /* Native event-service transport for the RealView PL050 mouse.
  * It implements the original iOS7 IOHIDLib service protocol and emits only
  * actual button/motion packets. No userland gesture or foreground app helper. */

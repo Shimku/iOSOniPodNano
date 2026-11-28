@@ -372,6 +372,9 @@ struct knote {
 	void			*kn_hook;
 	int			kn_hookid;
 	int64_t			kn_sdata;	/* saved data field */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	int32_t			kn_qos;		/* iOS 10+ kevent_qos QoS class/flags */
+#endif
 
 #define KN_ACTIVE	0x01			/* event has been triggered */
 #define KN_QUEUED	0x02			/* event is on queue */

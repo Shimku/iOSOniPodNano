@@ -1084,6 +1084,13 @@ io_free(
 
 	if (otype == IOT_PORT) {
 		port = (ipc_port_t) object;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		if (ip_active(port)) {
+			panic("N31 io_free ACTIVE port=%p bits=0x%x srights=%u sorights=%u rname=0x%x kobj=0x%x",
+			      port, port->ip_object.io_bits, port->ip_srights, port->ip_sorights,
+			      port->ip_receiver_name, (unsigned)port->ip_kobject);
+		}
+#endif
 		ipc_port_finalize(port);
 	}
 	io_lock_destroy(object);

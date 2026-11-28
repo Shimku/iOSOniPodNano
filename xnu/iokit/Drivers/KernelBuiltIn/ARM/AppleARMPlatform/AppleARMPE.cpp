@@ -36,6 +36,14 @@ extern void ios7lab_register_display(IOService *platform);
 extern void ios7lab_register_hid_touch(IOService *platform);
 extern void ios7lab_register_sd(IOService *platform);
 #endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern void n31_register_storage(IOService *platform);
+extern void n31_register_pmu(IOService *platform);
+extern void n31_register_peripherals(IOService *platform);
+extern "C" void n31_register_mbx(IOService *platform);
+extern void ios7leo_register_display(IOService *platform);
+extern void ios7leo_register_hid_touch(IOService *platform);
+#endif
 
 void AppleARMPE::registerNVRAMController(IONVRAMController * caller)
 {
@@ -88,6 +96,14 @@ bool AppleARMPE::start(IOService * provider)
     ios7leo_prepare_root_file();
     ios7leo_prepare_log_reader(); /* optional owned logger before rawmedia publication */
     ios7leo_register_sd(this);
+    ios7leo_register_hid_touch(this);
+#endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    ios7leo_register_display(this);
+    n31_register_mbx(this);
+    n31_register_pmu(this);
+    n31_register_peripherals(this);
+    n31_register_storage(this);
     ios7leo_register_hid_touch(this);
 #endif
     return true;

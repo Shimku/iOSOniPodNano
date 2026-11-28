@@ -75,7 +75,8 @@ int ios7lab_mach_port_construct_trap(void *saved_registers)
         rv = MACH_SEND_INVALID_DATA;
         goto done;
     }
-    if ((options[0] & ~0x7FU) || regs[3] || options[2] || options[3] || options[4] || options[5]) {
+    if (((ios7_compat_ios_ver() >= 8) ? (options[0] & ~0xFFFFU) : (options[0] & ~0x7FU)) ||
+        regs[3] || options[2] || options[3] || options[4] || options[5]) {
         rv = KERN_INVALID_ARGUMENT;
         goto done;
     }
@@ -165,6 +166,42 @@ int ios7lab_mach_port_unguard_trap(void *saved_registers)
     return ios7lab_mach_port_context_guard(saved_registers, 1);
 }
 
+int n31_mach_generate_activity_id_trap(void *saved_registers)
+{
+    uint32_t *regs = (uint32_t *)saved_registers;
+    static uint64_t next_act_id = 0x100ULL;
+    uint32_t count = regs[1] ? regs[1] : 1U;
+    uint64_t base = next_act_id;
+    next_act_id += (uint64_t)count;
+    if (regs[2]) {
+        if (copyout(&base, (user_addr_t)regs[2], sizeof(base)))
+            return KERN_INVALID_ADDRESS;
+    }
+    return KERN_SUCCESS;
+}
+
+int n31_host_create_mach_voucher_trap(void *saved_registers)
+{
+    uint32_t *regs = (uint32_t *)saved_registers;
+    mach_port_name_t zero = MACH_PORT_NULL;
+    if (regs[3]) {
+        if (copyout(&zero, (user_addr_t)regs[3], sizeof(zero)))
+            return KERN_INVALID_ADDRESS;
+    }
+    return KERN_SUCCESS;
+}
+
+int n31_mach_voucher_extract_attr_recipe_trap(void *saved_registers)
+{
+    uint32_t *regs = (uint32_t *)saved_registers;
+    uint32_t zero = 0;
+    if (regs[3]) {
+        if (copyout(&zero, (user_addr_t)regs[3], sizeof(zero)))
+            return KERN_INVALID_ADDRESS;
+    }
+    return KERN_SUCCESS;
+}
+
 int ios7lab_mach_port_destruct_trap(void *saved_registers)
 {
     uint32_t *regs = (uint32_t *)saved_registers;
@@ -197,6 +234,80 @@ done:
     return rv;
 }
 
+/* iOS 5.x 32-bit VM fast traps (-11 vm_allocate, -13 vm_deallocate, -15 vm_protect).
+ * XNU 2050 (iOS 6/7) removed -11/-13 and repurposed -15 as mach_vm_map_trap.
+ * XNU 3248+ (iOS 9/10) repurposed -11 as _kernelrpc_mach_vm_purgable_control_trap. */
+int n31_vm_allocate_trap(void *saved_registers)
+{
+    uint32_t *regs = (uint32_t *)saved_registers;
+    mach_vm_offset_t address32 = 0;
+    task_t task = port_name_to_task(regs[0]);
+    int rv = MACH_SEND_INVALID_DEST;
+    if (!ios7_compat_is_ios5()) {
+        /* iOS 9/10+ trap -11 is _kernelrpc_mach_vm_purgable_control_trap:
+         *   r0 = target_task (mach_port_name_t)
+         *   r1 = address_lo, r2 = address_hi (mach_vm_offset_t)
+         *   r3 = control (vm_purgable_t)
+         *   r4 = state_ptr (int *)
+         */
+        int state = 0;
+        vm_purgable_t control = (vm_purgable_t)regs[3];
+        if (task != current_task())
+            goto done;
+        if (regs[2] != 0) {
+            rv = KERN_INVALID_ADDRESS;
+            goto done;
+        }
+        if (control != VM_PURGABLE_PURGE_ALL) {
+            if (!regs[4] || copyin((user_addr_t)regs[4], (char *)&state, sizeof(state))) {
+                rv = KERN_INVALID_ADDRESS;
+                goto done;
+            }
+            /* Mask iOS 8+ VM_PURGABLE_NO_AGING bits (16..17) unknown to XNU 1504 */
+            state &= VM_PURGABLE_ALL_MASKS;
+        }
+        rv = vm_map_purgable_control(task->map,
+                                     vm_map_trunc_page((vm_map_offset_t)regs[1]),
+                                     control,
+                                     &state);
+        if (rv == KERN_SUCCESS && control != VM_PURGABLE_PURGE_ALL && regs[4]) {
+            if (copyout(&state, (user_addr_t)regs[4], sizeof(state)))
+                rv = KERN_INVALID_ADDRESS;
+        }
+        goto done;
+    }
+    if (task != current_task())
+        goto done;
+    if (copyin((user_addr_t)regs[1], (char *)&address32, sizeof(address32)))
+        goto done;
+    if (regs[3] & VM_FLAGS_ANYWHERE)
+        address32 = 0;
+    rv = mach_vm_allocate(task->map, &address32, regs[2], regs[3]);
+    if (rv == KERN_SUCCESS)
+        rv = copyout(&address32, (user_addr_t)regs[1], sizeof(address32));
+done:
+    if (task)
+        task_deallocate(task);
+    return rv;
+}
+
+int n31_vm_deallocate_trap(void *saved_registers)
+{
+    uint32_t *regs = (uint32_t *)saved_registers;
+    task_t task;
+    int rv = MACH_SEND_INVALID_DEST;
+    if (!ios7_compat_is_ios5())
+        return KERN_FAILURE;
+    task = port_name_to_task(regs[0]);
+    if (task != current_task())
+        goto done;
+    rv = mach_vm_deallocate(task->map, (mach_vm_address_t)regs[1], (mach_vm_size_t)regs[2]);
+done:
+    if (task)
+        task_deallocate(task);
+    return rv;
+}
+
 /* ARMv7's original trap stub places the eighth argument in r8, preserving
  * the r7 frame pointer. Match the saved register frame, not a packed C ABI.
  * Native mapping semantics follow Apple's common mach_vm_map fast trap. */
@@ -211,6 +322,17 @@ int ios7lab_mach_vm_map_trap(void *saved_registers)
     static unsigned int logged = 0;
     if (!ios7_compat_vmabi_enabled())
         return rv;
+    if (ios7_compat_is_ios5()) {
+        /* iOS 5.x trap -15 is _kernelrpc_vm_protect_trap(target, addr32, size32, set_max, new_prot). */
+        task = port_name_to_task(regs[0]);
+        if (task == current_task())
+            rv = mach_vm_protect(task->map, (mach_vm_address_t)regs[1],
+                                 (mach_vm_size_t)regs[2], (boolean_t)regs[3],
+                                 (vm_prot_t)regs[4]);
+        if (task)
+            task_deallocate(task);
+        return rv;
+    }
     task = port_name_to_task(regs[0]);
     if (task != current_task())
         goto done;
@@ -273,7 +395,7 @@ done:
 
 
 /* IOS7LEO_VM_RANGE054_BEGIN */
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
 #include "ios7lab_vm_range_wire.h"
 #include "IOS7LeoVmRangeObservation.h"
 #include <machine/machine_routines.h>
@@ -352,7 +474,7 @@ done:
 /* IOS7LEO_VM_RANGE054_END */
 
 /* IOS7LEO_VM_BEGIN */
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
 #include <mach/vm_statistics.h>
 /* Original iOS7 ARM32 trap-10 register wire and 64-bit in/out address.
  * Only the existing real allocation adapter is selected on Leo; no IPC bypasses. */
@@ -400,7 +522,7 @@ int
 _kernelrpc_mach_vm_allocate_trap(struct _kernelrpc_mach_vm_allocate_trap_args *args)
 {
 /* IOS7LEO_VM_BEGIN */
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     return ios7leo_vm_allocate((struct ios7leo_vm_allocate_wire *)args);
 #endif
 /* IOS7LEO_VM_END */
@@ -433,7 +555,7 @@ done:
 int
 _kernelrpc_mach_vm_deallocate_trap(struct _kernelrpc_mach_vm_deallocate_args *args)
 {
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     return ios7leo_vm_deallocate64((struct ios7lab_vm_range_wire *)args);
 #endif
 	task_t task = port_name_to_task(args->target);
@@ -453,7 +575,7 @@ done:
 int
 _kernelrpc_mach_vm_protect_trap(struct _kernelrpc_mach_vm_protect_args *args)
 {
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     return ios7leo_vm_protect64((struct ios7lab_vm_protect_wire *)args);
 #endif
 	task_t task = port_name_to_task(args->target);

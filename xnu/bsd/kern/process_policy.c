@@ -60,6 +60,9 @@
 #include <mach/vm_region.h>
 
 #include <sys/process_policy.h>
+#if BOARD_CONFIG_S5L8740_N31
+#include <arm/ios7_compat.h>
+#endif
 #include <sys/proc_info.h>
 #include <sys/bsdtask_info.h>
 #include <sys/kdebug.h>
@@ -358,6 +361,13 @@ handle_resourceuse(__unused int scope, __unused int action, __unused int policy,
 
 	switch (action) {
 		case PROC_POLICY_ACTION_GET: 
+#if BOARD_CONFIG_S5L8740_N31
+			if (ios7_compat_ios_ver() >= 8) {
+				bzero(&cpuattr, sizeof(cpuattr));
+				error = copyout((proc_policy_cpuusage_attr_t *)&cpuattr, (user_addr_t)attrp, sizeof(proc_policy_cpuusage_attr_t));
+				break;
+			}
+#endif
 			error = proc_get_task_ruse_cpu(proc->task, &cpuattr.ppattr_cpu_attr,
                                         &cpuattr.ppattr_cpu_percentage,
                                         &cpuattr.ppattr_cpu_attr_interval,
@@ -368,6 +378,14 @@ handle_resourceuse(__unused int scope, __unused int action, __unused int policy,
 
 		case PROC_POLICY_ACTION_APPLY: 
 		case PROC_POLICY_ACTION_SET: 
+#if BOARD_CONFIG_S5L8740_N31
+			if (ios7_compat_ios_ver() >= 8) {
+				/* iOS 8+ proc_set_cpumon_params_fatal passes interval in seconds (not ns),
+				 * which XNU 1699 interprets as nanoseconds -> instant EXC_RESOURCE hang in assertiond. */
+				error = 0;
+				break;
+			}
+#endif
 			error = copyin((user_addr_t)attrp, (proc_policy_cpuusage_attr_t *)&cpuattr, sizeof(proc_policy_cpuusage_attr_t));
 
 			if (error == 0) {
@@ -379,6 +397,12 @@ handle_resourceuse(__unused int scope, __unused int action, __unused int policy,
 			break;
 
 		case PROC_POLICY_ACTION_RESTORE:
+#if BOARD_CONFIG_S5L8740_N31
+			if (ios7_compat_ios_ver() >= 8) {
+				error = 0;
+				break;
+			}
+#endif
 			error = proc_clear_task_ruse_cpu(proc->task);
 			break;
 

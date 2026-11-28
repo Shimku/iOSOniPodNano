@@ -30,14 +30,21 @@ static bool ios7lab_surface_geometry(const IOS7LabSimpleSurfaceRequest *input,
 {
     if (!input || !output || input->memoryAddressHigh ||
         !input->width || !input->height || input->width > IOS7LAB_SURFACE_MAX_WIDTH ||
-        input->height > IOS7LAB_SURFACE_MAX_HEIGHT ||
-        input->bytesPerElement != 4 ||
+        input->height > IOS7LAB_SURFACE_MAX_HEIGHT) return false;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    if (input->bytesPerElement != 1 && input->bytesPerElement != 2 && input->bytesPerElement != 4)
+        return false;
+    uint32_t bpe = input->bytesPerElement;
+#else
+    if (input->bytesPerElement != 4 ||
         (input->pixelFormat != 0x42475241U && input->pixelFormat != 0x52474241U)) return false;
+    uint32_t bpe = 4;
+#endif
     *output = *input;
-    uint64_t minimumRow = (uint64_t)input->width * 4;
+    uint64_t minimumRow = (uint64_t)input->width * bpe;
     if (!output->bytesPerRow) output->bytesPerRow = (uint32_t)((minimumRow + 63) & ~63ULL);
     if (output->bytesPerRow < minimumRow || output->bytesPerRow > IOS7LAB_SURFACE_MAX_ROW_BYTES ||
-        (output->bytesPerRow & 3)) return false;
+        (output->bytesPerRow & (bpe - 1U))) return false;
     uint64_t fullRowBytes = (uint64_t)output->bytesPerRow * output->height;
     uint64_t minimumBytes = fullRowBytes;
     /* Only an explicit borrowed buffer may omit padding after its last

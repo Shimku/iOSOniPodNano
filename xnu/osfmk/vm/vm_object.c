@@ -6818,8 +6818,25 @@ vm_object_cluster_size(vm_object_t object, vm_object_offset_t *start,
 	max_ph_size = preheat_pages_max;
 
 	if (isSSD) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		/* On 64 MiB N31, random dyld_shared_cache faults must bring in ONLY
+		 * 1 page (4 KiB) so read-ahead never evicts hot working-set pages;
+		 * n31_nand.c's 16-slot PPN page cache still caches the full 16 KiB
+		 * flash page for 2 us adjacent hits. On iOS >= 6 (190+ MiB shared cache
+		 * in 64 MiB DRAM), cap sequential read-ahead to 4 pages (16 KiB = 1
+		 * physical S5L8740 NAND page) so cold app launches don't thrash cache! */
+		static int n31_v = -1;
+		if (n31_v < 0) {
+			int v = 0;
+			PE_parse_boot_argn("ios_ver", &v, sizeof(v));
+			n31_v = v;
+		}
+		min_ph_size = 1;
+		max_ph_size = (n31_v >= 6) ? 4 : 8;
+#else
 		min_ph_size /= 2;
 		max_ph_size /= 8;
+#endif
 	}
 	if (min_ph_size < 1)
 		min_ph_size = 1;
@@ -6887,7 +6904,15 @@ vm_object_cluster_size(vm_object_t object, vm_object_offset_t *start,
 
 			*io_streaming = 1;
 		} else {
-
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			/* On 64 MiB N31, non-sequential faults (e.g. random dyld_shared_cache
+			 * faults during cold app launches and Spotlight) must bring in ONLY
+			 * 1 page (4 KiB): n31_nand.c's 16-slot PPN page cache already holds
+			 * the full 16 KiB physical flash page for 2 us hits on adjacent
+			 * 4 KiB faults, whereas 12 KiB VM read-ahead multiplies disk I/O
+			 * ~2.5x and evicts hot SpringBoard/backboardd working-set pages. */
+			pre_heat_size = PAGE_SIZE;
+#else
 			if (object->pages_created < (20 * min_ph_size)) {
 			        /*
 				 * prime the pump
@@ -6907,6 +6932,7 @@ vm_object_cluster_size(vm_object_t object, vm_object_offset_t *start,
 				else
 					pre_heat_size = round_page(pre_heat_size);
 			}
+#endif
 		}
 		break;
 

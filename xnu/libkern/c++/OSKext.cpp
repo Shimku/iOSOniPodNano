@@ -847,7 +847,7 @@ OSKext::removeKextBootstrap(void)
      * its booter-allocated memory, free the booter memory, reallocate proper
      * managed memory, then copy the segment back in.
      */
-#if CONFIG_KXLD
+#if CONFIG_KXLD && !defined(BOARD_CONFIG_S5L8740_N31)
     if (!sKeepSymbols) {
         kern_return_t mem_result;
         void *seg_copy = NULL;
@@ -913,6 +913,10 @@ OSKext::removeKextBootstrap(void)
         */
         kmem_free(kernel_map, seg_copy_offset, seg_length);
     }
+#elif defined(BOARD_CONFIG_S5L8740_N31)
+    /* N31 loads zero dynamic kexts; skip copying __LINKEDIT (saves ~974 KiB wired RAM
+     * and avoids ARM ml_static_mfree leaking the original segment while keeping panic symbols). */
+    (void)seg_to_remove;
 #else /* we are not CONFIG_KXLD */
 #error CONFIG_KXLD is expected for this arch
 

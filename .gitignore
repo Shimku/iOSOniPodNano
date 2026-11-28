@@ -1,0 +1,10 @@
+
+# N31 local build outputs & Python virtualenv
+/build/
+/state/
+/xnu/state/
+/.venv/
+/n31/sdk/armv6/
+*.pyc
+__pycache__/
+.DS_Store

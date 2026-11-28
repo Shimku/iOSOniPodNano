@@ -772,6 +772,9 @@ pmap_steal_memory(
 		pmap_enter(kernel_pmap, vaddr, phys_page,
 			   VM_PROT_READ|VM_PROT_WRITE, VM_PROT_NONE,
 				VM_WIMG_USE_DEFAULT, FALSE);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		bzero((void *)vaddr, PAGE_SIZE);
+#endif
 		/*
 		 * Account for newly stolen memory
 		 */

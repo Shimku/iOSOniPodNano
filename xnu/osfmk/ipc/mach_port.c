@@ -1762,6 +1762,19 @@ mach_port_set_attributes(
 			return kr;
 		break;
 	}
+#if BOARD_CONFIG_S5L8740_N31
+	case 4: /* MACH_PORT_TEMPOWNER (iOS 5/6/7 libxpc) */
+	case 5: /* MACH_PORT_IMPORTANCE_RECEIVER (iOS 6/7) */
+	case 6: /* MACH_PORT_DENAP_RECEIVER (iOS 7) */ {
+		if (!MACH_PORT_VALID(name))
+			return KERN_INVALID_RIGHT;
+		kr = ipc_port_translate_receive(space, name, &port);
+		if (kr != KERN_SUCCESS)
+			return kr;
+		ip_unlock(port);
+		break;
+	}
+#endif
         default:
 		return KERN_INVALID_ARGUMENT;
                 /*NOTREACHED*/

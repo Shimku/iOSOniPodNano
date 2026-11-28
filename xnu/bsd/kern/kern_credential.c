@@ -2066,9 +2066,31 @@ kauth_cred_grnam2guid(char *grnam, guid_t *guidp)
  * Implicit returns:
  *		*uidp				Modified, if successful
  */
+#if !CONFIG_EXT_RESOLVER && defined(BOARD_CONFIG_S5L8740_N31)
+/* Embedded iOS compatibility GUID prefixes (for libsystem_info uid/gid UUID conversion):
+ *   UID: FFFFEEEE-DDDD-CCCC-BBBB-AAAA<uid32_be>
+ *   GID: ABCDEFAB-CDEF-ABCD-EFAB-CDEF<gid32_be>
+ * Required on iOS 9/10 where containermanagerd creates SystemGroup/Library dirs
+ * with mode 0000 and an ACL granting systemusers (GID 299 = 0x12B) full access. */
+static const unsigned char n31_compat_uid_prefix[12] = {
+	0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd, 0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa
+};
+static const unsigned char n31_compat_gid_prefix[12] = {
+	0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef
+};
+#endif
+
 int
 kauth_cred_guid2uid(guid_t *guidp, uid_t *uidp)
 {
+#if !CONFIG_EXT_RESOLVER && defined(BOARD_CONFIG_S5L8740_N31)
+	if (guidp && uidp && bcmp(guidp->g_guid, n31_compat_uid_prefix, 12) == 0) {
+		uint32_t raw;
+		bcopy(&guidp->g_guid[12], &raw, sizeof(raw));
+		*uidp = (uid_t)OSSwapBigToHostInt32(raw);
+		return 0;
+	}
+#endif
 	return(kauth_cred_cache_lookup(KI_VALID_GUID, KI_VALID_UID, guidp, uidp));
 }
 
@@ -2090,6 +2112,14 @@ kauth_cred_guid2uid(guid_t *guidp, uid_t *uidp)
 int
 kauth_cred_guid2gid(guid_t *guidp, gid_t *gidp)
 {
+#if !CONFIG_EXT_RESOLVER && defined(BOARD_CONFIG_S5L8740_N31)
+	if (guidp && gidp && bcmp(guidp->g_guid, n31_compat_gid_prefix, 12) == 0) {
+		uint32_t raw;
+		bcopy(&guidp->g_guid[12], &raw, sizeof(raw));
+		*gidp = (gid_t)OSSwapBigToHostInt32(raw);
+		return 0;
+	}
+#endif
 	return(kauth_cred_cache_lookup(KI_VALID_GUID, KI_VALID_GID, guidp, gidp));
 }
 
@@ -2174,6 +2204,14 @@ kauth_cred_ntsid2guid(ntsid_t *sidp, guid_t *guidp)
 int
 kauth_cred_uid2guid(uid_t uid, guid_t *guidp)
 {
+#if !CONFIG_EXT_RESOLVER && defined(BOARD_CONFIG_S5L8740_N31)
+	if (guidp) {
+		uint32_t raw = OSSwapHostToBigInt32((uint32_t)uid);
+		bcopy(n31_compat_uid_prefix, guidp->g_guid, 12);
+		bcopy(&raw, &guidp->g_guid[12], sizeof(raw));
+		return 0;
+	}
+#endif
 	return(kauth_cred_cache_lookup(KI_VALID_UID, KI_VALID_GUID, &uid, guidp));
 }
 
@@ -2217,6 +2255,14 @@ kauth_cred_getguid(kauth_cred_t cred, guid_t *guidp)
 int
 kauth_cred_gid2guid(gid_t gid, guid_t *guidp)
 {
+#if !CONFIG_EXT_RESOLVER && defined(BOARD_CONFIG_S5L8740_N31)
+	if (guidp) {
+		uint32_t raw = OSSwapHostToBigInt32((uint32_t)gid);
+		bcopy(n31_compat_gid_prefix, guidp->g_guid, 12);
+		bcopy(&raw, &guidp->g_guid[12], sizeof(raw));
+		return 0;
+	}
+#endif
 	return(kauth_cred_cache_lookup(KI_VALID_GID, KI_VALID_GUID, &gid, guidp));
 }
 
@@ -3006,7 +3052,22 @@ kauth_cred_ismember_guid(__unused kauth_cred_t cred, guid_t *guidp, int *resultp
 		}
 	}
 #else	/* CONFIG_EXT_RESOLVER */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		gid_t gid;
+		uid_t uid;
+		if (kauth_cred_guid2gid(guidp, &gid) == 0) {
+			error = kauth_cred_ismember_gid(cred, gid, resultp);
+		} else if (kauth_cred_guid2uid(guidp, &uid) == 0) {
+			*resultp = 0;
+			error = 0;
+		} else {
+			error = ENOENT;
+		}
+	}
+#else
 		error = ENOENT;
+#endif
 #endif	/* CONFIG_EXT_RESOLVER */
 		break;
 	}

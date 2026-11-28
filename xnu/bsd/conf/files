@@ -621,6 +621,9 @@ bsd/dev/dtrace/profile_prvd.c		optional config_dtrace
 bsd/dev/dtrace/fasttrap.c		optional config_dtrace
 
 bsd/kern/imageboot.c                  optional config_imageboot
+bsd/kern/n31_bt_bsd.c                 standard
+bsd/kern/n31_usbmux.c                 standard
+bsd/kern/n31_user_ethernet.c          standard
 
 osfmk/kperf/kperfbsd.c			optional kperf
 

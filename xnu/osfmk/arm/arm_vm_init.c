@@ -194,8 +194,13 @@ void l2_map_linear_range(uint32_t pa_cache_start, uint32_t phys_start,
         *ptv |= L2_SMALL_PAGE;
         *ptv |= L2_ACCESS_PRW;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        /* Outer & Inner Write-Back, Write-Allocate (TEX=101, C=0, B=1). */
+        *ptv |= (MMU_TEXCB_CA_WB_WA << 2) | ((4u | MMU_TEXCB_CA_WB_WA) << 6);
+#else
         /* Writethrough, no write allocate. */
         *ptv |= (MMU_TEXCB_CA_WT_NWA << 2);
+#endif
 
         pte_iter += sizeof(unsigned int);
         phys_iter += PAGE_SIZE;
@@ -345,9 +350,14 @@ void arm_vm_init(uint32_t mem_limit, boot_args * args)
                managedCachePA);
 
     /*
-     * Bit generous.. 
+     * Bit generous.. On 64 MiB N31, l2_cache_to_range only populates gMemSize (~64 KiB),
+     * so l2_size(0x40000000) permanently leaked ~960 KiB of physical RAM!
      */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    first_avail = (managedCachePA + l2_size(gMemSize) + L1_SIZE - 1) & ~(L1_SIZE - 1);
+#else
     first_avail = managedCachePA + l2_size(0x40000000);
+#endif
 
     /*
      * Configure tables for identity mapping.. 
@@ -378,6 +388,7 @@ void arm_vm_init(uint32_t mem_limit, boot_args * args)
      * Map them... 
      */
     vm_offset_t *vecpt_start = (vm_offset_t *)(first_avail), *vectp, *va_vecpt;
+    bzero((void *)phys_to_virt(vecpt_start), L1_SIZE);
     vectp = (vm_offset_t *)addr_to_tte(phys_to_virt(cpu_ttb), VECTORS_BASE);
     *vectp = (((uint32_t) vecpt_start) | L1_TYPE_PTE);
     va_vecpt = (vm_offset_t *)(phys_to_virt(vecpt_start) + pte_offset(VECTORS_BASE));
@@ -405,6 +416,10 @@ void arm_vm_init(uint32_t mem_limit, boot_args * args)
      * Clean caches and flush TLBs.. 
      */
     kdb_printf("arm_vm_init: switching translation-tables now...\n");
+#ifdef BOARD_CONFIG_S5L8740_N31
+    extern void n31_vm_will_switch(void);
+    n31_vm_will_switch();
+#endif
     set_mmu_ttb(cpu_ttb);
     set_mmu_ttb_alt(cpu_ttb);
     set_mmu_ttbcr(2);

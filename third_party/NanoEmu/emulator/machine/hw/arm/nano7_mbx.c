@@ -108,8 +108,8 @@ static void mbx_job_done(void *opaque)
 {
     Nano7MbxState *s = opaque;
 
-    /* bits 2 and 6 together (bit 3 / 2|3 alone leave the slot busy) */
-    s->core[MBX_STATUS] |= 0x04 | 0x40;
+    /* bits 2, 3, and 6 together (matches real S5L8740 ISP completion status) */
+    s->core[MBX_STATUS] |= 0x04 | 0x08 | 0x40;
     s->jobs++;
     mbx_update_irq(s);
 }
@@ -131,6 +131,9 @@ static void mbx_core_reset(Nano7MbxState *s)
 {
     memset(s->core, 0, sizeof(s->core));
     memset(s->sync_left, 0, sizeof(s->sync_left));
+    if (s->r) {
+        mbxr_reset(s->r);
+    }
     s->core[0xf00 / 4] = 0x01020003;
     s->core[0xf10 / 4] = 0x00010500;
     /* Identification signature checked by the driver. Remaining ID words

@@ -1,0 +1,20 @@
+Sample Media Licenses (Creative Commons)
+========================================
+
+1. Carefree.m4a
+   Title:   Carefree
+   Artist:  Kevin MacLeod (https://incompetech.com)
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+            https://creativecommons.org/licenses/by/4.0/
+
+2. BigBuckBunny.m4v
+   Title:   Big Buck Bunny (15-second excerpt)
+   Creator: (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org
+   License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+            https://creativecommons.org/licenses/by/3.0/
+
+3. ios6_ml_schema.sql
+   SQLite table/index DDL required for interoperability with iOS 5-10
+   MediaLibrary.sqlitedb databases when seeding the Creative Commons sample
+   media above during rootfs generation.
+

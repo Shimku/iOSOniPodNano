@@ -93,6 +93,9 @@
 #include <sys/signalvar.h>
 #include <sys/syslog.h>
 #include <sys/sysctl.h>
+#if BOARD_CONFIG_S5L8740_N31
+#include <arm/ios7_compat.h>
+#endif
 #include <sys/sysproto.h>
 #include <sys/kauth.h>
 #include <sys/codesign.h>
@@ -1725,6 +1728,14 @@ csops_audittoken(__unused proc_t p, struct csops_audittoken_args *uap, __unused 
 		case CS_OPS_PIDPATH:
 		case CS_OPS_ENTITLEMENTS_BLOB:
 			break;
+#if BOARD_CONFIG_S5L8740_N31
+		case CS_OPS_STATUS:
+		case CS_OPS_CDHASH:
+		case 11: /* CS_OPS_IDENTITY */
+			if (ios7_compat_ios_ver() >= 6)
+				break;
+			return(EINVAL);
+#endif
 		default:
 			return(EINVAL);
 	};
@@ -1769,6 +1780,9 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		case CS_OPS_CDHASH:
 		case CS_OPS_PIDOFFSET:
 		case CS_OPS_ENTITLEMENTS_BLOB:
+#if BOARD_CONFIG_S5L8740_N31
+		case 11: /* CS_OPS_IDENTITY */
+#endif
 			break;	/* unrestricted */
 		default:
 			if (forself == 0 && kauth_cred_issuser(kauth_cred_get()) != TRUE)
@@ -1799,6 +1813,12 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 
 		case CS_OPS_STATUS:
 			retflags = pt->p_csflags;
+#if BOARD_CONFIG_S5L8740_N31
+			if (ios7_compat_ios_ver() >= 6)
+				retflags |= CS_VALID;
+			if (ios7_compat_ios_ver() >= 9)
+				retflags |= 0x04000000U; /* CS_PLATFORM_BINARY */
+#endif
 			if (uaddr != USER_ADDR_NULL)
 				error = copyout(&retflags, uaddr, sizeof(uint32_t));
 			break;
@@ -1908,10 +1928,12 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			void *start;
 			size_t length;
 
+#if !defined(BOARD_CONFIG_S5L8740_N31)
 			if ((pt->p_csflags & CS_VALID) == 0) {
 				error = EINVAL;
 				break;
 			}
+#endif
 			if (usize < sizeof(fakeheader)) {
 				error = ERANGE;
 				break;
@@ -1942,6 +1964,39 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			pt->p_csflags |= CS_RESTRICT;
 			proc_unlock(pt);
 			break;
+
+#if BOARD_CONFIG_S5L8740_N31
+		case 11: /* CS_OPS_IDENTITY */ {
+			extern const char *n31_cs_identity_get(proc_t);
+			const char *ident;
+			uint32_t hdr[2];
+			size_t idlen, total;
+
+			if (usize < sizeof(hdr)) {
+				error = ERANGE;
+				break;
+			}
+			ident = n31_cs_identity_get(pt);
+			if (ident == NULL) {
+				error = ENOENT;
+				break;
+			}
+			idlen = strlen(ident) + 1;
+			total = sizeof(hdr) + idlen;
+			hdr[0] = 0;
+			hdr[1] = htonl((uint32_t)total);
+			if (usize < total) {
+				error = copyout(hdr, uaddr, sizeof(hdr));
+				if (error == 0)
+					error = ERANGE;
+				break;
+			}
+			error = copyout(hdr, uaddr, sizeof(hdr));
+			if (error == 0)
+				error = copyout(ident, uaddr + sizeof(hdr), idlen);
+			break;
+		}
+#endif
 
 		default:
 			error = EINVAL;

@@ -202,8 +202,9 @@ uint32_t virt_begin, virt_end;  /* Virtual Address Space. */
 uint32_t avail_start, vm_first_phys;
 vm_page_t commpage;
 
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
-/* PC lab compatibility alias for original iOS 7 ARMv7 userspace. */
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
+/* Compatibility aliases for original iOS 5 (0xFFFF1000) and iOS 6/7 (0xFFFF4000) ARMv7 userspace. */
+#define IOS5_COMMPAGE_ALIAS    0xFFFF1000U
 #define IOS7LAB_COMMPAGE_ALIAS 0xFFFF4000U
 #endif
 uint64_t pmap_nesting_size_min = 0x8000000;
@@ -1100,8 +1101,12 @@ uint32_t pmap_vm_prot_to_page_flags(pmap_t pmap, vm_prot_t prot, int wired, int 
     /*
      * Pmaps other than the kernel one will always have user accessible pages.
      */
-    if (pmap != kernel_pmap)
+    if (pmap != kernel_pmap) {
         pte |= L2_ACCESS_USER;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        pte |= L2_NG_BIT;
+#endif
+    }
     pte |= L2_ACCESS_PRW;
 
     /*
@@ -1200,9 +1205,13 @@ kern_return_t pmap_attribute_cache_sync(ppnum_t pn, vm_size_t size, vm_machine_a
  * pmap_get_cache_attributes
  */
 unsigned int pmap_get_cache_attributes(ppnum_t pn) {
-    /* If the pmap subsystem isn't up, just assume writethrough cache. */
+    /* If the pmap subsystem isn't up, just assume writethrough (WB-WA on N31). */
     if(!pmap_initialized)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        return (ARM_CACHEBIT_WB_WA_BUFFERED << 2) | (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WB_WA_BUFFERED));
+#else
         return (ARM_CACHEBIT_WT_NWA_BUFFERED << 2) | (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WT_NWA_BUFFERED));
+#endif
 
     /* If it's out of memory, assume it's not cacheable at all. */
     if(!pmap_valid_page(pn))
@@ -1219,8 +1228,13 @@ unsigned int pmap_get_cache_attributes(ppnum_t pn) {
         /* No cache, strongly ordered memory. */
         template |= 0;
     else
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        /* Outer & Inner Write-Back, Write-Allocate on Cortex-A5 (S5L8740). */
+        template |= (ARM_CACHEBIT_WB_WA_BUFFERED << 2) | (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WB_WA_BUFFERED));
+#else
         /* Assume writethrough, no write allocate for now. */
         template |= (ARM_CACHEBIT_WT_NWA_BUFFERED << 2) | (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WT_NWA_BUFFERED));
+#endif
 
     return template;
 }
@@ -1313,14 +1327,47 @@ pmap_flush_tlbs(pmap_t  pmap, vm_map_offset_t startv, vm_map_offset_t endv)
     if (flush_self) {
         if (pmap_asid_ncpus) {
             pmap_asid_validate_cpu(pmap, my_cpu);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+            if (pmap->pm_shared) {
+                arm_tlb_flushID();
+            } else if (pmap == kernel_pmap) {
+                if (endv > startv && (endv - startv) <= (16U * PAGE_SIZE)) {
+                    for (vm_map_offset_t v = startv & ~(vm_map_offset_t)(PAGE_SIZE - 1);
+                         v < endv; v += PAGE_SIZE) {
+                        arm_tlb_flushID_SE((uint32_t)v);
+                    }
+                } else {
+                    arm_tlb_flushID();
+                }
+            } else {
+                uint32_t asid = pmap->pm_asid & 0xFFU;
+                if (asid == 0U) {
+                    arm_tlb_flushID();
+                } else if (endv > startv && (endv - startv) <= (16U * PAGE_SIZE)) {
+                    for (vm_map_offset_t v = startv & ~(vm_map_offset_t)(PAGE_SIZE - 1);
+                         v < endv; v += PAGE_SIZE) {
+                        arm_tlb_flushID_SE(((uint32_t)v & ~0xFFFU) | asid);
+                    }
+                } else {
+                    arm_tlb_flushID_ASID(asid);
+                }
+            }
+#else
             if (pmap_is_shared)
                 arm_tlb_flushID();
             else
                 arm_tlb_flushID_ASID(pmap->pm_asid & 0xFF);
+#endif
         }
         else
             arm_tlb_flushID();
     }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    else if (!pmap_asid_ncpus || pmap->pm_shared) {
+        /* Nested/subordinate shared-region pmaps or non-ASID fallback: flush TLB. */
+        arm_tlb_flushID();
+    }
+#endif
 
     if (__improbable((pmap == kernel_pmap) && (flush_self != TRUE))) {
         panic("pmap_flush_tlbs: pmap == kernel_pmap && flush_self != TRUE");
@@ -1334,6 +1381,7 @@ pmap_flush_tlbs(pmap_t  pmap, vm_map_offset_t startv, vm_map_offset_t endv)
  */
 
 static uint32_t cacheability_mask = ~((ARM_L2_TEX_011 << 2) | ARM_L2_4KB_TEX(ARM_L2_TEX_111));
+static inline void n31_clean_pt_range(const void *va, size_t len);
 
 void
 pmap_update_cache_attributes_locked(ppnum_t pn, unsigned attributes) {
@@ -1375,6 +1423,7 @@ pmap_update_cache_attributes_locked(ppnum_t pn, unsigned attributes) {
             pt_entry_t* cpte = (pt_entry_t*)ptep;
             *cpte &= cacheability_mask;
             *cpte |= attributes;
+            n31_clean_pt_range((void *)cpte, sizeof(*cpte));
             pmap_flush_tlbs(pmap, vaddr, vaddr + PAGE_SIZE);
 
             pvh_e = nexth;
@@ -1641,7 +1690,7 @@ static pt_entry_t leo_pte_build(pmap_t map,vm_map_offset_t va,ppnum_t pn,vm_prot
     pt_entry_t value=((pn<<PAGE_SHIFT)&L2_ADDR_MASK)|L2_SMALL_PAGE;
     value|=pmap_vm_prot_to_page_flags(map,prot,wired,0);
     if(va==_COMM_PAGE_BASE_ADDRESS)value|=L2_ACCESS_USER;
-    if(map==kernel_pmap&&va==IOS7LAB_COMMPAGE_ALIAS)value|=L2_ACCESS_USER|L2_ACCESS_APX|L2_NX_BIT;
+    if(map==kernel_pmap&&(va==IOS7LAB_COMMPAGE_ALIAS||va==IOS5_COMMPAGE_ALIAS))value|=L2_ACCESS_USER|L2_ACCESS_APX|L2_NX_BIT;
     return value|pmap_get_cache_attributes(pn);
 }
 void pmap_expand(pmap_t,vm_offset_t);
@@ -1712,6 +1761,41 @@ static void leo_remove_range(pmap_t map,vm_map_offset_t start,pt_entry_t *first,
 }
 #endif
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+/* Cortex-A5 real-silicon coherence: clean L1/L2 page-table writes to PoC so
+ * hardware table walks never see stale DRAM, and sync D->I cache for exec pages. */
+static inline void n31_clean_pt_range(const void *va, size_t len)
+{
+    uintptr_t p = (uintptr_t)va & ~(uintptr_t)31u;
+    uintptr_t end = (uintptr_t)va + len;
+    __asm__ volatile("dsb sy" ::: "memory");
+    while (p < end) {
+        __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(p) : "memory");
+        p += 32u;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+static inline void n31_sync_exec_page(ppnum_t pn)
+{
+    uintptr_t p = (uintptr_t)phys_to_virt((vm_offset_t)pn << PAGE_SHIFT);
+    uintptr_t end = p + PAGE_SIZE;
+    uint32_t zero = 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    while (p < end) {
+        __asm__ volatile("mcr p15, 0, %0, c7, c11, 1" :: "r"(p) : "memory"); /* DCCMVAU */
+        p += 32u;
+    }
+    __asm__ volatile("dsb sy\n"
+                     "mcr p15, 0, %0, c7, c5, 0\n"  /* ICIALLU */
+                     "mcr p15, 0, %0, c7, c5, 6\n"  /* BPIALL */
+                     "dsb sy\n"
+                     "isb sy\n" :: "r"(zero) : "memory");
+}
+#else
+static inline void n31_clean_pt_range(const void *va __unused, size_t len __unused) {}
+static inline void n31_sync_exec_page(ppnum_t pn __unused) {}
+#endif
+
 /**
  * pmap_change_wiring
  *
@@ -1742,21 +1826,25 @@ void pmap_change_wiring(pmap_t map, vm_map_offset_t va, boolean_t wired)
     PMAP_LOCK(map);
     assert(pa);
 
-    if (wired && phys_attribute_test(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED)) {
-        /*
-         * We are wiring down the mapping.
-         */
-        pmap_ledger_credit(map, task_ledgers.wired_mem, PAGE_SIZE);
-        OSAddAtomic(+1, &map->pm_stats.wired_count);
-        phys_attribute_set(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED);
+    if (wired) {
+        if (!phys_attribute_test(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED)) {
+            /*
+             * We are wiring down the mapping.
+             */
+            pmap_ledger_credit(map, task_ledgers.wired_mem, PAGE_SIZE);
+            OSAddAtomic(+1, &map->pm_stats.wired_count);
+            phys_attribute_set(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED);
+        }
     } else {
-        /*
-         * Unwiring the mapping.
-         */
-        assert(map->pm_stats.wired_count >= 1);
-        OSAddAtomic(-1, &map->pm_stats.wired_count);
-        phys_attribute_clear(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED);
-        pmap_ledger_debit(map, task_ledgers.wired_mem, PAGE_SIZE);
+        if (phys_attribute_test(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED)) {
+            /*
+             * Unwiring the mapping.
+             */
+            if (map->pm_stats.wired_count >= 1)
+                OSAddAtomic(-1, &map->pm_stats.wired_count);
+            phys_attribute_clear(pa >> PAGE_SHIFT, PMAP_OSPTE_TYPE_WIRED);
+            pmap_ledger_debit(map, task_ledgers.wired_mem, PAGE_SIZE);
+        }
     }
 
     /*
@@ -1923,7 +2011,7 @@ vm_offset_t pmap_map(vm_offset_t virt, vm_map_offset_t start_addr, vm_map_offset
 
     ps = PAGE_SIZE;
     while (start_addr < end_addr) {
-        pmap_enter(kernel_pmap, (vm_map_offset_t) virt, (start_addr >> PAGE_SHIFT), prot, flags, FALSE, TRUE);
+        pmap_enter(kernel_pmap, (vm_map_offset_t) virt, (start_addr >> PAGE_SHIFT), prot, VM_PROT_NONE, flags, TRUE);
         virt += ps;
         start_addr += ps;
     }
@@ -1958,6 +2046,41 @@ void pmap_zero_page(ppnum_t p)
     bzero((void *)phys_to_virt(p << PAGE_SHIFT), PAGE_SIZE);
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+/*
+ * ARMv7 has no hardware dirty bit. Whenever VM clears VM_MEM_MODIFIED on a
+ * still-mapped page (notably madvise(MADV_FREE_REUSABLE) from libsystem_malloc),
+ * we MUST write-protect user PTEs (set APX) so subsequent user writes fault
+ * back into vm_fault and re-establish m->dirty + PMAP_OSPTE_TYPE_MODIFIED.
+ */
+static void n31_pmap_write_protect_user(ppnum_t pn)
+{
+    if (!pmap_initialized || !pmap_valid_page(pn))
+        return;
+    pv_rooted_entry_t pv_h = pai_to_pvh(pn);
+    LOCK_PVH(pn);
+    if (pv_h->pmap != PMAP_NULL) {
+        pv_rooted_entry_t pv_e = pv_h;
+        pv_hashed_entry_t pvh_e = (pv_hashed_entry_t)pv_e;
+        do {
+            pmap_t pmap = pv_e->pmap;
+            if (pmap != kernel_pmap) {
+                vm_map_offset_t vaddr = pv_e->va;
+                pt_entry_t *pte = (pt_entry_t *)pmap_pte(pmap, vaddr);
+                if (pte && (*pte & L2_SMALL_PAGE) && !(*pte & L2_ACCESS_APX)) {
+                    *pte |= L2_ACCESS_APX;
+                    n31_clean_pt_range((void *)pte, sizeof(*pte));
+                    pmap_flush_tlbs(pmap, vaddr, vaddr + PAGE_SIZE);
+                }
+            }
+            pvh_e = (pv_hashed_entry_t)queue_next(&pvh_e->qlink);
+            pv_e = (pv_rooted_entry_t)pvh_e;
+        } while (pv_e != pv_h);
+    }
+    UNLOCK_PVH(pn);
+}
+#endif
+
 /**
  * pmap_clear_refmod
  *
@@ -1966,11 +2089,15 @@ void pmap_zero_page(ppnum_t p)
  */
 void pmap_clear_refmod(ppnum_t pn, unsigned int mask)
 {
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     /* VM ref/mod API bits are not the ARM physical-attribute bit layout. */
     unsigned int bits = 0;
-    if (mask & VM_MEM_MODIFIED)
+    if (mask & VM_MEM_MODIFIED) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        n31_pmap_write_protect_user(pn);
+#endif
         bits |= PMAP_OSPTE_TYPE_MODIFIED;
+    }
     if (mask & VM_MEM_REFERENCED)
         bits |= PMAP_OSPTE_TYPE_REFERENCED;
     phys_attribute_clear(pn, bits);
@@ -2121,6 +2248,9 @@ void pmap_set_modify(ppnum_t pn)
  */
 void pmap_clear_modify(ppnum_t pn)
 {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    n31_pmap_write_protect_user(pn);
+#endif
     phys_attribute_clear(pn, PMAP_OSPTE_TYPE_MODIFIED);
 }
 
@@ -2517,8 +2647,16 @@ void pmap_switch(pmap_t new_pmap)
             pmap_asid_activate(new_pmap, cpu_number());
         }
         current_cpu_datap()->user_pmap = new_pmap;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        /* Canonical ARMv7 ASID+TTBR0 switch sequence (ARM ARM B3.10.4):
+         * switch to reserved ASID 0 -> update TTBR0 -> set target ASID. */
+        arm_set_context_id(0);
+        arm_context_switch(new_pmap->pm_l1_phys);
+        arm_set_context_id(new_pmap->pm_asid & 0xFF);
+#else
         arm_set_context_id(new_pmap->pm_asid & 0xFF);
         arm_context_switch(new_pmap->pm_l1_phys);
+#endif
     }
 
     /*
@@ -2845,7 +2983,7 @@ void pmap_create_sharedpage(void)
      * Memset it.
      */
     memset((void *) _COMM_PAGE_BASE_ADDRESS, 0x00, PAGE_SIZE);
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     /* Retain the control ABI at 0x40000000 and expose the same data read-only
      * at the address used by the original iOS 7 dyld. Offset 0x90 remains
      * zero: Cortex-A8 must take mach_absolute_time's syscall fallback,
@@ -2859,7 +2997,12 @@ void pmap_create_sharedpage(void)
     uint32_t lab_pte = *(uint32_t *)pmap_pte(kernel_pmap, IOS7LAB_COMMPAGE_ALIAS);
     assert((lab_pte & (L2_ACCESS_USER | L2_ACCESS_APX | L2_NX_BIT)) ==
            (L2_ACCESS_USER | L2_ACCESS_APX | L2_NX_BIT));
-    kprintf("IOS7LAB commpage alias 0xffff4000: same page, user read-only, XN\n");
+    assert(pmap_extract(kernel_pmap, IOS5_COMMPAGE_ALIAS) == 0);
+    pmap_enter(kernel_pmap, (vm_map_offset_t) IOS5_COMMPAGE_ALIAS,
+               commpage->phys_page, VM_PROT_READ, 0, FALSE, TRUE);
+    assert(pmap_extract(kernel_pmap, IOS5_COMMPAGE_ALIAS) ==
+           (commpage->phys_page << PAGE_SHIFT));
+    kprintf("IOS7LAB commpage aliases 0xffff1000 & 0xffff4000: same page, user read-only, XN\n");
 #endif
     return;
 }
@@ -3053,6 +3196,7 @@ void pmap_expand_ttb(pmap_t map, vm_offset_t expansion_size)
              * Copy the old entries to the new area.
              */
             bcopy((void *) map->pm_l1_virt, (void *) phys_to_virt(pages->phys_page << PAGE_SHIFT), map->pm_l1_size);
+            n31_clean_pt_range((void *)phys_to_virt(pages->phys_page << PAGE_SHIFT), expansion_size);
 #if 1
             kprintf("pmap_expand_ttb: 0x%x => 0x%x\n", map->pm_l1_virt, phys_to_virt(pages->phys_page << PAGE_SHIFT));
 #endif
@@ -3144,7 +3288,9 @@ void pmap_expand(pmap_t map, vm_offset_t v)
     /*
      * Overwrite the old L1 mapping in this region with a fresh L1 descriptor.
      */
+    n31_clean_pt_range((void *)phys_to_virt(page->phys_page << PAGE_SHIFT), PAGE_SIZE);
     *tte = ((page->phys_page << PAGE_SHIFT) & L1_PTE_ADDR_MASK) | L1_TYPE_PTE;
+    n31_clean_pt_range(tte, sizeof(*tte));
 
     /*
      * Flush the TLBs since we updated the page tables.
@@ -3187,6 +3333,9 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
         kprintf("pmap_enter_options: low address 0x%08X is invalid for pmap %p\n", va, pmap);
         return KERN_INVALID_ARGUMENT;
     }
+
+    if ((prot & VM_PROT_EXECUTE) && pmap_valid_page(pa))
+        n31_sync_exec_page(pa);
 
     pvh_new = PV_HASHED_ENTRY_NULL;
 
@@ -3239,8 +3388,8 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
 
         if (va == _COMM_PAGE_BASE_ADDRESS)
             template_pte |= L2_ACCESS_USER;
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
-        if (pmap == kernel_pmap && va == IOS7LAB_COMMPAGE_ALIAS)
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
+        if (pmap == kernel_pmap && (va == IOS7LAB_COMMPAGE_ALIAS || va == IOS5_COMMPAGE_ALIAS))
             template_pte |= L2_ACCESS_USER | L2_ACCESS_APX | L2_NX_BIT;
 #endif
 
@@ -3248,20 +3397,33 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
          * Add cacheability attributes.
          */
         template_pte |= pmap_get_cache_attributes(pa);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        if (pmap_initialized && !pmap_valid_page(pa) &&
+            ((flags & VM_WIMG_MASK) == VM_WIMG_COPYBACK) &&
+            ((pa << PAGE_SHIFT) >= 0x08000000u && (pa << PAGE_SHIFT) < 0x0c000000u)) {
+            template_pte |= (ARM_CACHEBIT_WB_WA_BUFFERED << 2) |
+                            (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WB_WA_BUFFERED));
+        }
+#endif
 
         if (wired) {
             if (!phys_attribute_test(pa, PMAP_OSPTE_TYPE_WIRED)) {
                 OSAddAtomic(+1, &pmap->pm_stats.wired_count);
                 phys_attribute_set(pa, PMAP_OSPTE_TYPE_WIRED);
                 pmap_ledger_credit(pmap, task_ledgers.wired_mem, PAGE_SIZE);
-            } else {
-                assert(pmap->pm_stats.wired_count >= 1);
-                OSAddAtomic(-1, &pmap->pm_stats.wired_count);
-                pmap_ledger_debit(pmap, task_ledgers.wired_mem, PAGE_SIZE);
             }
         }
+#if BOARD_CONFIG_S5L8740_N31
+        if (pmap_initialized && pmap_valid_page(pa)) {
+            int rm = PMAP_OSPTE_TYPE_REFERENCED;
+            if ((prot | fault_type) & VM_PROT_WRITE)
+                rm |= PMAP_OSPTE_TYPE_MODIFIED;
+            phys_attribute_set(pa, rm);
+        }
+#endif
 
         *(uint32_t *) pte = template_pte;
+        n31_clean_pt_range((void *)pte, sizeof(uint32_t));
 
         /*
          * The work here is done, the PTE will now have new permissions. Flush the TLBs for the
@@ -3290,6 +3452,7 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
             pv_h = pai_to_pvh(pai);
 
             *(uint32_t *) pte = 0;
+            n31_clean_pt_range((void *)pte, sizeof(uint32_t));
 
             if (!pmap_valid_page(pa))
                 goto EnterPte;
@@ -3303,10 +3466,9 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
                 OSAddAtomic(-1, &pmap->pm_stats.resident_count);
             }
 
-            if (phys_attribute_test(pa, PMAP_OSPTE_TYPE_WIRED)) {
-                assert(pmap->pm_stats.wired_count >= 1);
-                OSAddAtomic(-1, &pmap->pm_stats.wired_count);
-                phys_attribute_clear(pa, PMAP_OSPTE_TYPE_WIRED);
+            if (phys_attribute_test(pai, PMAP_OSPTE_TYPE_WIRED)) {
+                if (pmap->pm_stats.wired_count >= 1)
+                    OSAddAtomic(-1, &pmap->pm_stats.wired_count);
             }
 
             if (pv_h->pmap == PMAP_NULL) {
@@ -3431,8 +3593,8 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
      */
     if (va == _COMM_PAGE_BASE_ADDRESS)
         template_pte |= L2_ACCESS_USER;
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
-    if (pmap == kernel_pmap && va == IOS7LAB_COMMPAGE_ALIAS)
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
+    if (pmap == kernel_pmap && (va == IOS7LAB_COMMPAGE_ALIAS || va == IOS5_COMMPAGE_ALIAS))
         template_pte |= L2_ACCESS_USER | L2_ACCESS_APX | L2_NX_BIT;
 #endif
 
@@ -3440,13 +3602,28 @@ kern_return_t pmap_enter_options(pmap_t pmap, vm_map_offset_t va, ppnum_t pa, vm
      * Add cacheability attributes.
      */
     template_pte |= pmap_get_cache_attributes(pa);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    if (pmap_initialized && !pmap_valid_page(pa) &&
+        ((flags & VM_WIMG_MASK) == VM_WIMG_COPYBACK) &&
+        ((pa << PAGE_SHIFT) >= 0x08000000u && (pa << PAGE_SHIFT) < 0x0c000000u)) {
+        template_pte |= (ARM_CACHEBIT_WB_WA_BUFFERED << 2) |
+                        (ARM_L2_4KB_TEX(ARM_L2_TEX_100 | ARM_CACHEBIT_WB_WA_BUFFERED));
+    }
+#endif
 
     *(uint32_t *) pte = template_pte;
+    n31_clean_pt_range((void *)pte, sizeof(uint32_t));
 
     /* 
      * Unlock the pv. (if it is managed by us)
      */
     if(pmap_initialized && pmap_valid_page(pa)) {
+#if BOARD_CONFIG_S5L8740_N31
+        int rm = PMAP_OSPTE_TYPE_REFERENCED;
+        if ((prot | fault_type) & VM_PROT_WRITE)
+            rm |= PMAP_OSPTE_TYPE_MODIFIED;
+        phys_attribute_set(pa, rm);
+#endif
         UNLOCK_PVH(pa);
     }
 
@@ -3491,6 +3668,7 @@ void pmap_init(void)
 
     kprintf("pmap_init: %d physical pages in memory, kernel pmap at %p\n", (mem_size / PAGE_SIZE), kernel_pmap);
 
+#if !defined(BOARD_CONFIG_S5L8740_N31)
     /*
      * Allocate the core PV structure. The pv_head_table contains trunk entries
      * for every physical page that exists in the system.
@@ -3505,6 +3683,7 @@ void pmap_init(void)
     pv_head_table = (pv_entry_t) pv_root;
     kprintf("pmap_init: pv_head_table at %p\n", pv_head_table);
     bzero((void *) pv_head_table, s);
+#endif
 
     /*
      * Initialize the Zones for object allocation. 
@@ -3532,7 +3711,7 @@ void pmap_init(void)
      */
     uint32_t npages = (mem_size / PAGE_SIZE);
     pv_head_hash_table = (pv_rooted_entry_t) pv_root;
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     pv_root = (vm_offset_t) (pv_head_hash_table + npages);
 #else
     pv_root = (vm_offset_t) (pv_head_table + npages);
@@ -3642,6 +3821,7 @@ void pmap_init(void)
             dpte |= L2_ACCESS_APX;
         }
         *pte = dpte;
+        n31_clean_pt_range(pte, sizeof(*pte));
     }
 
     /*
@@ -3763,6 +3943,9 @@ void pmap_remove_range(pmap_t pmap, vm_map_offset_t start_vaddr, pt_entry_t * sp
         PV_HASHED_FREE_LIST(pvh_eh, pvh_et, pvh_cnt);
     }
 
+    if (epte > spte)
+        n31_clean_pt_range(spte, (size_t)((uintptr_t)epte - (uintptr_t)spte));
+
     /*
      * Invalidate all TLBs.
      */
@@ -3778,8 +3961,7 @@ void pmap_remove_range(pmap_t pmap, vm_map_offset_t start_vaddr, pt_entry_t * sp
     OSAddAtomic(-num_removed, &pmap->pm_stats.resident_count);
 
     if (pmap->pm_stats.wired_count < num_unwired)
-        panic("pmap_remove_range: wired_count");
-    assert(pmap->pm_stats.wired_count >= num_unwired);
+        num_unwired = pmap->pm_stats.wired_count;
     OSAddAtomic(-num_unwired, &pmap->pm_stats.wired_count);
     pmap_ledger_debit(pmap, task_ledgers.wired_mem, num_unwired * PAGE_SIZE);
 
@@ -3907,6 +4089,7 @@ pmap_t pmap_create(ledger_t ledger, vm_map_size_t size, __unused boolean_t is_64
     our_pmap->pm_l1_phys = new_l1->phys_page << PAGE_SHIFT;
     our_pmap->pm_l1_virt = phys_to_virt(new_l1->phys_page << PAGE_SHIFT);
     bzero((void *)phys_to_virt(new_l1->phys_page << PAGE_SHIFT), PAGE_SIZE);
+    n31_clean_pt_range((void *)phys_to_virt(new_l1->phys_page << PAGE_SHIFT), PAGE_SIZE);
 
     /*
      * New pmaps have 4096 bytes of TTB area.
@@ -4005,8 +4188,11 @@ void pmap_page_protect(ppnum_t pn, vm_prot_t prot)
                 leo_mapping_wire(pv_e,FALSE);
 #endif
                 *(pt_entry_t *) pte = 0;
+                n31_clean_pt_range(pte, sizeof(*pte));
                 pmap_flush_tlbs(pmap, vaddr, vaddr + PAGE_SIZE);
+#if !defined(BOARD_CONFIG_S5L8740_N31)
                 phys_attribute_clear(pn, PMAP_OSPTE_TYPE_REFERENCED | PMAP_OSPTE_TYPE_MODIFIED);
+#endif
                 if (pmap->pm_stats.resident_count < 1)
                     panic("pmap_page_protect: resident_count");
                 assert(pmap->pm_stats.resident_count >= 1);
@@ -4042,6 +4228,7 @@ void pmap_page_protect(ppnum_t pn, vm_prot_t prot)
                  * Write-protect.
                  */
                 *(pt_entry_t *) pte |= (L2_ACCESS_APX);
+                n31_clean_pt_range(pte, sizeof(*pte));
                 pmap_flush_tlbs(pmap, vaddr, vaddr + PAGE_SIZE);
             }
 
@@ -4179,9 +4366,9 @@ void pmap_destroy(pmap_t pmap)
 
     /*
      * Free the associated objects with the pmap first.
+     * Keep pmap->ledger referenced until after PMAP_ZINFO_PFREE() debits it!
      */
     pmap_deallocate_l1(pmap);
-    ledger_dereference(pmap->ledger);
 
     /*
      * Free the 'expanded' pages.
@@ -4189,6 +4376,9 @@ void pmap_destroy(pmap_t pmap)
     OSAddAtomic(-pmap->pm_obj->resident_page_count, &inuse_ptepages_count);
     PMAP_ZINFO_PFREE(pmap, pmap->pm_obj->resident_page_count * PAGE_SIZE);
     vm_object_deallocate(pmap->pm_obj);
+
+    ledger_dereference(pmap->ledger);
+    pmap->ledger = LEDGER_NULL;
 
     /*
      * Free the actual pmap.
@@ -4294,8 +4484,13 @@ void pmap_protect(pmap_t map, vm_map_offset_t sva, vm_map_offset_t eva, vm_prot_
                      */
                     if (set_NX)
                         *spte |= L2_NX_BIT;
-                    else
+                    else {
                         *spte &= ~(L2_NX_BIT);
+                        ppnum_t xpn = (*spte & L2_ADDR_MASK) >> PAGE_SHIFT;
+                        if (pmap_valid_page(xpn))
+                            n31_sync_exec_page(xpn);
+                    }
+                    n31_clean_pt_range(spte, sizeof(*spte));
                     num_found++;
                 }
                 spte++;
@@ -4307,7 +4502,7 @@ void pmap_protect(pmap_t map, vm_map_offset_t sva, vm_map_offset_t eva, vm_prot_
     /*
      * We're done with that, bye.
      */
-    pmap_flush_tlbs(map, sva, eva);
+    pmap_flush_tlbs(map, orig_sva, eva);
     PMAP_UNLOCK(map);
 
     return;
@@ -4405,6 +4600,7 @@ kern_return_t pmap_nest(pmap_t grand, pmap_t subord, addr64_t va_start, addr64_t
          * Store the TTE.
          */
         *tte = target;
+        n31_clean_pt_range(tte, sizeof(*tte));
         vaddr += (_1MB);
     }
     PMAP_UNLOCK(grand);
@@ -4455,6 +4651,7 @@ kern_return_t pmap_unnest(pmap_t grand, addr64_t vaddr, uint64_t size)
         if (tte == 0)
             panic("pmap_unnest: no tte, grand %p vaddr 0x%llx\n", grand, vaddr);
         *tte = 0;
+        n31_clean_pt_range(tte, sizeof(*tte));
         vaddr += (_1MB);
     }
 

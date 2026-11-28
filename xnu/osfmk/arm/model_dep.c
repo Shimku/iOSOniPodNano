@@ -195,7 +195,8 @@ panic_print_macho_symbol_name(kernel_mach_header_t *mh, vm_address_t search, con
         cmd = (struct load_command *) ((uintptr_t) cmd + cmd->cmdsize);
     }
     
-    if ((orig_ts == NULL) || (orig_st == NULL) || (orig_le == NULL))
+    if ((orig_ts == NULL) || (orig_st == NULL) || (orig_le == NULL) ||
+        (orig_le->vmsize == 0) || (orig_st->nsyms == 0))
         return 0;
     
     if ((search < orig_ts->vmaddr) ||
@@ -206,6 +207,9 @@ panic_print_macho_symbol_name(kernel_mach_header_t *mh, vm_address_t search, con
     
     sym = (kernel_nlist_t *)(uintptr_t)(orig_le->vmaddr + orig_st->symoff - orig_le->fileoff);
     strings = (char *)(uintptr_t)(orig_le->vmaddr + orig_st->stroff - orig_le->fileoff);
+    if (!kvtophys((vm_offset_t)sym) || !kvtophys((vm_offset_t)strings) ||
+        !kvtophys((vm_offset_t)(orig_le->vmaddr + orig_le->vmsize - 4)))
+        return 0;
     diff = search;
     
     for (i = 0; i < orig_st->nsyms; i++) {
@@ -375,7 +379,10 @@ Debugger(
     hw_atomic_add(&debug_mode, 1);   
     if (!panic_is_inited) {
         /* Halt forever. */
-#ifdef _ARM_ARCH_7
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        extern void n31_panic_halt(void);
+        n31_panic_halt();
+#elif defined(_ARM_ARCH_7)
         asm("cpsid if; wfi; b .");
 #else
         asm("cpsid if; b .");

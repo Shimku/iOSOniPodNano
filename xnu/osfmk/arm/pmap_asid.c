@@ -287,6 +287,9 @@ void    pmap_asid_activate(pmap_t tpmap, int ccpu) {
     }
     if (__improbable(pending_flush || asid_conflict)) {
         pmap_asid_validate_cpu(tpmap, ccpu);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        arm_tlb_flushID_ASID(new_asid & 0xFF);
+#endif
     }
     /* Consider making this a unique id */
     cpu_datap(ccpu)->cpu_asid_last_pmap_dispatched[new_asid] = tpmap;

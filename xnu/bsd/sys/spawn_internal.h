@@ -142,13 +142,10 @@ typedef struct _posix_spawnattr {
 /*
  * posix_spawn apptype and process attribute settings.
  */
-#if TARGET_OS_EMBEDDED || CONFIG_EMBEDDED
 #define POSIX_SPAWN_APPTYPE_IOS_APPLEDAEMON    0x0001          /* it is an iOS apple daemon  */
-#else /* TARGET_OS_EMBEDDED */
 #define POSIX_SPAWN_APPTYPE_OSX_TAL	0x0001		/* it is a TAL app */
 #define POSIX_SPAWN_APPTYPE_OSX_WIDGET	0x0002		/* it is a widget */
 #define POSIX_SPAWN_APPTYPE_DELAYIDLESLEEP   0x10000000	/* Process is marked to delay idle sleep on disk IO */
-#endif /* TARGET_OS_EMBEDDED */
 
 /*
  * Allowable posix_spawn() file actions

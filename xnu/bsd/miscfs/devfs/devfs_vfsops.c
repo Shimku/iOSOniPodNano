@@ -113,7 +113,7 @@ devfs_init(__unused struct vfsconf *vfsp)
     if (devfs_sinit())
 	return (ENOTSUP);
     devfs_make_node(makedev(0, 0), DEVFS_CHAR, 
-		    UID_ROOT, GID_WHEEL, 0622, "console");
+		    UID_ROOT, GID_WHEEL, 0666, "console");
     devfs_make_node(makedev(2, 0), DEVFS_CHAR, 
 		    UID_ROOT, GID_WHEEL, 0666, "tty");
 #if !defined(SECURE_KERNEL)

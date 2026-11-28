@@ -3508,3 +3508,38 @@ zone_debug_disable(
 
 
 #endif	/* ZONE_DEBUG */
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+void
+n31_dump_top_zones(void)
+{
+	struct { const char *name; uint32_t cur_kb; uint32_t used_kb; } top[10];
+	uint32_t total_kb = 0, total_used_kb = 0;
+	for (int i = 0; i < 10; i++) { top[i].name = NULL; top[i].cur_kb = 0; top[i].used_kb = 0; }
+
+	simple_lock(&all_zones_lock);
+	for (zone_t z = first_zone; z != ZONE_NULL; z = z->next_zone) {
+		uint32_t ckb = (uint32_t)(z->cur_size >> 10);
+		uint32_t ukb = (uint32_t)((z->count * z->elem_size) >> 10);
+		total_kb += ckb;
+		total_used_kb += ukb;
+		if (ckb > top[9].cur_kb) {
+			int pos = 9;
+			while (pos > 0 && ckb > top[pos - 1].cur_kb) {
+				top[pos] = top[pos - 1];
+				pos--;
+			}
+			top[pos].name = z->zone_name;
+			top[pos].cur_kb = ckb;
+			top[pos].used_kb = ukb;
+		}
+	}
+	simple_unlock(&all_zones_lock);
+
+	kprintf("N31-ZONES: total=%uKiB(used=%uKiB)", total_kb, total_used_kb);
+	for (int i = 0; i < 10 && top[i].name; i++) {
+		kprintf(" %s=%u/%uK", top[i].name, top[i].used_kb, top[i].cur_kb);
+	}
+	kprintf("\n");
+}
+#endif

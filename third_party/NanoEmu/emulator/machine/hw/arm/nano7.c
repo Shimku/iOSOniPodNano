@@ -515,6 +515,191 @@ static const MemoryRegionOps nano7_rng_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
+/* --- NBLK host-COW DMA block device at 0x3e400000 (for XNU iOS testing) --- */
+typedef struct Nano7NblkState {
+    MemoryRegion iomem;
+    int fd;
+    bool rw;
+    uint64_t sectors;
+    uint32_t lba_lo, lba_hi, dma_phys, count, status;
+    GHashTable *cow; /* uint64_t sector -> uint8_t[512] */
+} Nano7NblkState;
+
+static uint64_t nblk_read(void *opaque, hwaddr off, unsigned size)
+{
+    Nano7NblkState *s = opaque;
+    switch (off) {
+    case 0x00: return s->fd >= 0 ? 0x4b4c424eu : 0u; /* "NBLK" */
+    case 0x08: return (uint32_t)(s->sectors & 0xffffffffu);
+    case 0x0c: return (uint32_t)(s->sectors >> 32);
+    case 0x24: return s->status;
+    default: return 0;
+    }
+}
+
+static void nblk_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
+{
+    Nano7NblkState *s = opaque;
+    uint32_t v = (uint32_t)val;
+    switch (off) {
+    case 0x10: s->lba_lo = v; break;
+    case 0x14: s->lba_hi = v; break;
+    case 0x18: s->dma_phys = v; break;
+    case 0x1c: s->count = v; break;
+    case 0x20: {
+        uint64_t lba = ((uint64_t)s->lba_hi << 32) | s->lba_lo;
+        s->status = 0;
+        if (s->fd < 0 || lba + s->count > s->sectors) {
+            s->status = 1;
+            break;
+        }
+        if (s->rw) {
+            uint32_t bytes = s->count * 512u;
+            uint8_t *buf = g_malloc(bytes);
+            if (v == 1u) { /* BULK READ */
+                ssize_t r = pread(s->fd, buf, bytes, (off_t)(lba * 512ULL));
+                if (r < (ssize_t)bytes) {
+                    memset(buf + (r > 0 ? r : 0), 0, bytes - (r > 0 ? (size_t)r : 0));
+                }
+                address_space_write(&address_space_memory, s->dma_phys,
+                                    MEMTXATTRS_UNSPECIFIED, buf, bytes);
+            } else if (v == 2u) { /* BULK PERSISTENT WRITE */
+                address_space_read(&address_space_memory, s->dma_phys,
+                                   MEMTXATTRS_UNSPECIFIED, buf, bytes);
+                ssize_t w = pwrite(s->fd, buf, bytes, (off_t)(lba * 512ULL));
+                if (w != (ssize_t)bytes) s->status = 1;
+            }
+            g_free(buf);
+            break;
+        }
+        uint8_t sec[512];
+        for (uint32_t i = 0; i < s->count; i++) {
+            uint64_t cur = lba + i;
+            if (v == 1u) { /* READ */
+                uint8_t *cached = g_hash_table_lookup(s->cow, &cur);
+                if (cached) {
+                    memcpy(sec, cached, 512);
+                } else {
+                    ssize_t r = pread(s->fd, sec, 512, (off_t)(cur * 512ULL));
+                    if (r != 512) memset(sec, 0, 512);
+                }
+                address_space_write(&address_space_memory,
+                                    s->dma_phys + i * 512u,
+                                    MEMTXATTRS_UNSPECIFIED, sec, 512);
+            } else if (v == 2u) { /* WRITE (volatile COW) */
+                address_space_read(&address_space_memory,
+                                   s->dma_phys + i * 512u,
+                                   MEMTXATTRS_UNSPECIFIED, sec, 512);
+                uint8_t *cached = g_hash_table_lookup(s->cow, &cur);
+                if (!cached) {
+                    uint64_t *key = g_new(uint64_t, 1);
+                    *key = cur;
+                    cached = g_malloc(512);
+                    g_hash_table_insert(s->cow, key, cached);
+                }
+                memcpy(cached, sec, 512);
+            }
+        }
+        break;
+    }
+    default: break;
+    }
+}
+
+static const MemoryRegionOps nblk_ops = {
+    .read = nblk_read,
+    .write = nblk_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+static uint64_t nano7_uart3_read(void *opaque, hwaddr off, unsigned size)
+{
+    (void)opaque; (void)size;
+    static int ctl_init = 0;
+    static const char *ctl_path = NULL;
+    static off_t ctl_off = 0;
+    static uint8_t ctl_buf[512];
+    static size_t ctl_pos = 0, ctl_len = 0;
+    if (!ctl_init) {
+        ctl_init = 1;
+        ctl_path = getenv("NANO7_CTL_FILE");
+    }
+    if (ctl_path && ctl_path[0] && ctl_pos >= ctl_len && (off == 0x10 || off == 0x24)) {
+        int fd = open(ctl_path, O_RDONLY);
+        if (fd >= 0) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && st.st_size > ctl_off) {
+                ssize_t n = pread(fd, ctl_buf, sizeof(ctl_buf), ctl_off);
+                if (n > 0) {
+                    ctl_off += n;
+                    ctl_pos = 0;
+                    ctl_len = (size_t)n;
+                }
+            }
+            close(fd);
+        }
+    }
+    if (off == 0x10) return 0x6 | ((ctl_pos < ctl_len) ? 0x1 : 0x0); /* UTRSTAT */
+    if (off == 0x18) return 0x0; /* UFSTAT: TX FIFO count 0 */
+    if (off == 0x24) {
+        if (ctl_pos < ctl_len) return ctl_buf[ctl_pos++];
+        return 0;
+    }
+    return 0;
+}
+
+static void nano7_uart3_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
+{
+    (void)opaque; (void)size;
+    if (off == 0x20) {
+        fputc((int)(val & 0xff), stdout);
+        if ((val & 0xff) == '\n') fflush(stdout);
+    }
+}
+
+static const MemoryRegionOps nano7_uart3_ops = {
+    .read = nano7_uart3_read,
+    .write = nano7_uart3_write,
+    .endianness = DEVICE_NATIVE_ENDIAN,
+};
+
+static void nano7_uart3_attach(MemoryRegion *sysmem)
+{
+    MemoryRegion *mr = g_new0(MemoryRegion, 1);
+    memory_region_init_io(mr, NULL, &nano7_uart3_ops, NULL, "nano7-uart3", 0x1000);
+    memory_region_add_subregion(sysmem, 0x3dd00000, mr);
+}
+
+static void nano7_nblk_attach(MemoryRegion *sysmem)
+{
+    const char *path = getenv("NANO7_BLK_IMAGE");
+    if (!path || !path[0]) return;
+    const char *rw_env = getenv("NANO7_BLK_RW");
+    bool rw = (rw_env && rw_env[0] == '1');
+    int fd = open(path, rw ? O_RDWR : O_RDONLY);
+    if (fd < 0) {
+        warn_report("nano7-nblk: cannot open '%s' (rw=%d)", path, (int)rw);
+        return;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 512) {
+        close(fd);
+        return;
+    }
+    Nano7NblkState *s = g_new0(Nano7NblkState, 1);
+    s->fd = fd;
+    s->rw = rw;
+    s->sectors = (uint64_t)st.st_size / 512ULL;
+    s->cow = rw ? NULL : g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
+    memory_region_init_io(&s->iomem, NULL, &nblk_ops, s, "nano7-nblk", 0x1000);
+    memory_region_add_subregion_overlap(sysmem, 0x3e400000, &s->iomem, 2);
+    info_report("nano7-nblk: '%s' (%llu MiB, %s) at 0x3e400000",
+                path, (unsigned long long)(st.st_size >> 20),
+                rw ? "persistent RW" : "volatile COW");
+}
+
 static void nano7_init(MachineState *machine)
 {
     Nano7MachineState *s = NANO7_MACHINE(machine);
@@ -731,6 +916,8 @@ static void nano7_init(MachineState *machine)
      * completion), see nano7_adsp.c */
     nano7_adsp_attach(get_system_memory(), 0x38500000,
                       s->vic_in[NANO7_IRQ_ADSP]);
+    nano7_uart3_attach(get_system_memory());
+    nano7_nblk_attach(get_system_memory());
     /* PowerVR MBX GPU (0x3b000000 core, FIFO apertures, planes 0x391-3,
      * IRQ 53): job completion only, nothing is rendered (nano7_mbx.c) */
     nano7_mbx_attach(get_system_memory(), s->vic_in[NANO7_IRQ_MBX]);

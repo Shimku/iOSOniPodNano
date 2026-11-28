@@ -1184,7 +1184,11 @@ mbuf_table_init(void)
 	 * clusters (1/64th each.)
 	 */
 	c = P2ROUNDDOWN((nclusters >> 6), 2);		/* in 2KB unit */
+	if (c < 2 && nclusters >= 16)
+		c = 2;
 	b = P2ROUNDDOWN((nclusters >> (6 + NCLPBGSHIFT)), 2); /* in 4KB unit */
+	if (b < 2 && nclusters >= 16)
+		b = 2;
 	s = nclusters - (c + (b << NCLPBGSHIFT));	/* in 2KB unit */
 
 	/*

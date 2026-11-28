@@ -50,6 +50,9 @@ void PE_early_puts(char *s)
 #ifdef BOARD_CONFIG_QSD8250_LEO
         extern void ios7leo_debug_putc(char);
         ios7leo_debug_putc(*s); /* boundedRAM debug text, no monitor/UART/video */
+#elif defined(BOARD_CONFIG_S5L8740_N31)
+        extern void n31_early_putc(char);
+        n31_early_putc(*s);
 #else
         PE_semihost_write_char(*s);
 #endif

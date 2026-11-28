@@ -109,10 +109,18 @@ bsd_startupearly(void)
 	/* clip the number of buf headers upto 16k */
 	if (max_nbuf_headers == 0)
 		max_nbuf_headers = atop_kernel(sane_size / 50);	/* Get 2% of ram, but no more than we can map */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* On 64 MiB N31, default ~317 headers let buf.8192 swell to 2.5+ MiB of wired RAM
+	 * during HFS+ catalog scans; cap at 96 headers (~768 KiB max) unless overridden. */
+	if (customnbuf == 0 && max_nbuf_headers > 96)
+		max_nbuf_headers = 96;
+#endif
 	if ((customnbuf == 0) && (max_nbuf_headers > 16384))
 		max_nbuf_headers = 16384;
+#if !defined(BOARD_CONFIG_S5L8740_N31)
 	if (max_nbuf_headers < CONFIG_MIN_NBUF)
 		max_nbuf_headers = CONFIG_MIN_NBUF;
+#endif
 
 	/* clip the number of hash elements  to 200000 */
 	if ( (customnbuf == 0 ) && nbuf_hashelements == 0) {
@@ -189,6 +197,11 @@ bsd_startupearly(void)
 			 * but can be smaller or larger. 
 			 */
 			desiredvnodes  = (sane_size/65536) + 1024;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			/* On 64 MiB N31, 2016 vnodes + HFS cnodes + namecache consumes >1 MiB wired RAM. */
+			if (desiredvnodes > 512)
+				desiredvnodes = 512;
+#endif
 #ifdef CONFIG_VNODES
 				if (desiredvnodes > CONFIG_VNODES)
 					desiredvnodes = CONFIG_VNODES;
@@ -269,7 +282,7 @@ bsd_mbuf_cluster_reserve(boolean_t *overridden)
 	if (mbuf_pool != 0)
 		ncl = (mbuf_pool << MBSHIFT) >> MCLSHIFT;
 
-#ifdef BOARD_CONFIG_QSD8250_LEO
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
 	/* The inherited 128-cluster fallback leaves no pure 4KB reserve.
 	 * A 1MB pool caps sockets below syslogd's 128KB receive request.
 	 * Add only 8KB to enter the existing >1MB socket-budget policy.

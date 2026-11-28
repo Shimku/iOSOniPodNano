@@ -115,6 +115,7 @@
 #include <ipc/ipc_table.h>
 
 #include <security/mac_mach_internal.h>
+#include <arm/ios7_compat.h>
 
 #include <string.h>
 
@@ -1576,10 +1577,20 @@ ipc_kmsg_copyin_header(
 	ipc_space_t		space,
 	boolean_t		notify)
 {
-	mach_msg_bits_t mbits = msg->msgh_bits & MACH_MSGH_BITS_USER;
+	mach_msg_bits_t mbits;
 	mach_port_name_t dest_name = CAST_MACH_PORT_TO_NAME(msg->msgh_remote_port);
 	mach_port_name_t reply_name = CAST_MACH_PORT_TO_NAME(msg->msgh_local_port);
 	kern_return_t kr;
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (ios7_compat_ios_ver() >= 8) {
+		/* iOS 8+ sets MACH_MSGH_BITS_VOUCHER (0x001f0000) and importance bits
+		 * in msgh_bits, and passes voucher port in msgh_reserved. Strip them. */
+		msg->msgh_bits &= MACH_MSGH_BITS_USER;
+		msg->msgh_reserved = 0;
+	}
+#endif
+	mbits = msg->msgh_bits & MACH_MSGH_BITS_USER;
 
 	mach_msg_type_name_t dest_type = MACH_MSGH_BITS_REMOTE(mbits);
 	mach_msg_type_name_t reply_type = MACH_MSGH_BITS_LOCAL(mbits);

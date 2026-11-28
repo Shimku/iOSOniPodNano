@@ -105,6 +105,9 @@
 #include <vm/memory_object.h>
 #include <vm/vm_purgeable_internal.h>
 #include <vm/vm_shared_region.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <vm/n31_zpager.h>
+#endif
 /*
  * ENCRYPTED SWAP:
  */
@@ -1370,8 +1373,19 @@ Restart:
 
 done_moving_active_pages:
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		/* With in-RAM LZ4 compression (25us/page), never pre-compress pages
+		 * while free RAM is already above target; compress actively under pressure! */
+		if ((vm_page_free_count + local_freed) < vm_page_free_target &&
+		    vm_page_anonymous_count > 0 && n31_zpager_can_compress()) {
+			vm_pageout_need_to_refill_clean_queue = TRUE;
+		} else {
+			vm_pageout_need_to_refill_clean_queue = FALSE;
+		}
+#else
 		if (vm_page_cleaned_count < VM_PAGE_CLEANED_MIN && vm_page_anonymous_count > vm_page_anonymous_min)
 			vm_pageout_need_to_refill_clean_queue = TRUE;
+#endif
 
 		if (vm_page_free_count + local_freed >= vm_page_free_target) {
 			if (object != NULL) {
@@ -1848,6 +1862,28 @@ consider_inactive:
 					break;
 				}
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				/* Under RAM pressure on N31 (64 MiB DRAM), protect the hottest 4 MiB
+				 * (1024 pages) of file-backed dyld_shared_cache by compressing cold
+				 * anonymous pages first; above 4 MiB external inactive, let stock XNU
+				 * alternate 1:1 so cold file pages shrink alongside anonymous heap. */
+				{
+					unsigned int ext_inact = (vm_page_inactive_count > vm_page_anonymous_count)
+					    ? (vm_page_inactive_count - vm_page_anonymous_count) : 0;
+					if (vm_pageout_need_to_refill_clean_queue == TRUE &&
+					    !VM_PAGE_Q_THROTTLED(iq) &&
+					    !queue_empty(&vm_page_queue_anonymous) &&
+					    (grab_anonymous == TRUE ||
+					     queue_empty(&vm_page_queue_inactive) ||
+					     ext_inact < 1024u)) {
+						m = (vm_page_t) queue_first(&vm_page_queue_anonymous);
+
+						page_prev_state = PAGE_STATE_ANONYMOUS;
+						grab_anonymous = FALSE;
+						break;
+					}
+				}
+#endif
 				if (grab_anonymous == FALSE || queue_empty(&vm_page_queue_anonymous)) {
 
 					if ( !queue_empty(&vm_page_queue_inactive) ) {
@@ -1860,7 +1896,11 @@ consider_inactive:
 					}
 				}
 			}
-			if (vm_pageout_need_to_refill_clean_queue == TRUE) {
+			if (vm_pageout_need_to_refill_clean_queue == TRUE
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			    || pageout_making_free
+#endif
+			    ) {
 				if ( !queue_empty(&vm_page_queue_anonymous) ) {
 					m = (vm_page_t) queue_first(&vm_page_queue_anonymous);
 
@@ -2893,7 +2933,12 @@ vm_pageout_iothread_continue(struct vm_pageout_queue *q)
 		   vm_object_paging_end(object);
 		   vm_object_unlock(object);
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		   if (q != &vm_pageout_queue_internal)
+			   vm_pageout_io_throttle();
+#else
 		   vm_pageout_io_throttle();
+#endif
 
 		   vm_page_lockspin_queues();
 	}
@@ -3026,7 +3071,7 @@ uint32_t vm_pageout_considered_page_last = 0;
  * called once per-second via "compute_averages"
  */
 void
-compute_pageout_gc_throttle()
+compute_pageout_gc_throttle(void *arg __unused)
 {
 	if (vm_pageout_considered_page != vm_pageout_considered_page_last) {
 
@@ -3100,6 +3145,21 @@ vm_pageout(void)
 	 *	Initialize some paging parameters.
 	 */
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* N31 uses in-RAM LZ4 n31_zpager (~25us/page) instead of spinning disk swap;
+	 * slash HDD-era 10-300ms scanner sleeps that stall page reclaim in processor_idle(). */
+	if (vm_pageout_idle_wait == 0)
+		vm_pageout_idle_wait = 2;
+
+	if (vm_pageout_burst_wait == 0)
+		vm_pageout_burst_wait = 4;
+
+	if (vm_pageout_empty_wait == 0)
+		vm_pageout_empty_wait = 20;
+
+	if (vm_pageout_deadlock_wait == 0)
+		vm_pageout_deadlock_wait = 30;
+#else
 	if (vm_pageout_idle_wait == 0)
 		vm_pageout_idle_wait = VM_PAGEOUT_IDLE_WAIT;
 
@@ -3111,6 +3171,7 @@ vm_pageout(void)
 
 	if (vm_pageout_deadlock_wait == 0)
 		vm_pageout_deadlock_wait = VM_PAGEOUT_DEADLOCK_WAIT;
+#endif
 
 	if (vm_pageout_deadlock_relief == 0)
 		vm_pageout_deadlock_relief = VM_PAGEOUT_DEADLOCK_RELIEF;
@@ -3159,16 +3220,19 @@ vm_pageout(void)
 	vm_pageout_queue_external.pgo_inited = FALSE;
 
 
-	queue_init(&vm_pageout_queue_internal.pgo_pending);
-	vm_pageout_queue_internal.pgo_maxlaundry = 0;
-	vm_pageout_queue_internal.pgo_laundry = 0;
-	vm_pageout_queue_internal.pgo_idle = FALSE;
-	vm_pageout_queue_internal.pgo_busy = FALSE;
-	vm_pageout_queue_internal.pgo_throttled = FALSE;
-	vm_pageout_queue_internal.pgo_draining = FALSE;
-	vm_pageout_queue_internal.pgo_lowpriority = FALSE;
-	vm_pageout_queue_internal.pgo_tid = -1;
-	vm_pageout_queue_internal.pgo_inited = FALSE;
+	if (!vm_pageout_queue_internal.pgo_inited &&
+	    vm_pageout_queue_internal.pgo_pending.next == NULL) {
+		queue_init(&vm_pageout_queue_internal.pgo_pending);
+		vm_pageout_queue_internal.pgo_maxlaundry = 0;
+		vm_pageout_queue_internal.pgo_laundry = 0;
+		vm_pageout_queue_internal.pgo_idle = FALSE;
+		vm_pageout_queue_internal.pgo_busy = FALSE;
+		vm_pageout_queue_internal.pgo_throttled = FALSE;
+		vm_pageout_queue_internal.pgo_draining = FALSE;
+		vm_pageout_queue_internal.pgo_lowpriority = FALSE;
+		vm_pageout_queue_internal.pgo_tid = -1;
+		vm_pageout_queue_internal.pgo_inited = FALSE;
+	}
 
 	/* internal pageout thread started when default pager registered first time */
 	/* external pageout and garbage collection threads started here */
@@ -3232,6 +3296,17 @@ vm_pageout_internal_start(void)
 {
 	kern_return_t result;
 
+	if (vm_pageout_queue_internal.pgo_pending.next == NULL) {
+		queue_init(&vm_pageout_queue_internal.pgo_pending);
+		vm_pageout_queue_internal.pgo_laundry = 0;
+		vm_pageout_queue_internal.pgo_idle = FALSE;
+		vm_pageout_queue_internal.pgo_busy = FALSE;
+		vm_pageout_queue_internal.pgo_throttled = FALSE;
+		vm_pageout_queue_internal.pgo_draining = FALSE;
+		vm_pageout_queue_internal.pgo_lowpriority = FALSE;
+		vm_pageout_queue_internal.pgo_tid = -1;
+		vm_pageout_queue_internal.pgo_inited = FALSE;
+	}
 	vm_pageout_queue_internal.pgo_maxlaundry = VM_PAGE_LAUNDRY_MAX;
 	result = kernel_thread_start_priority((thread_continue_t)vm_pageout_iothread_internal, NULL, BASEPRI_PREEMPT - 1, &vm_pageout_internal_iothread);
 	if (result == KERN_SUCCESS)

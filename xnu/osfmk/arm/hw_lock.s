@@ -283,7 +283,7 @@ EnterARM(lck_rw_lock_shared_to_exclusive)
     ands        r2, r1, r3
     beq         rwlsepanic
     bic         r1, r1, r3
-    LOAD_ADDR(r12, lck_rw_lock_shared_gen)
+    LOAD_ADDR(r12, lck_rw_lock_shared_to_exclusive_gen)
     subs        r2, r2, #0x10000
     bxne        r12
     ands        r3, r1, #5
@@ -454,7 +454,7 @@ mlckslow:
     str     r3, [r0]
     b       __enable_preemption
 mlckwait:
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     /* lock_wait requires the interlock; unlock needs bit 1 to wake waiters. */
     orr     r3, r3, #3
 #else
@@ -682,4 +682,5 @@ EnterARM(hw_unlock_bit)
 
 LOAD_ADDR_GEN_DEF(thread_wakeup)
 LOAD_ADDR_GEN_DEF(lck_rw_lock_shared_gen)
+LOAD_ADDR_GEN_DEF(lck_rw_lock_shared_to_exclusive_gen)
 LOAD_ADDR_GEN_DEF(lck_rw_lock_exclusive_gen)

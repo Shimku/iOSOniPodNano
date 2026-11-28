@@ -85,6 +85,9 @@
 #include <kern/clock.h>
 #include <kern/task.h>
 #include <kern/thread_call.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <arm/ios7_compat.h>
+#endif
 #if CONFIG_MACF
 #include <security/mac_framework.h>
 #endif
@@ -126,8 +129,24 @@ __unused	struct proc	*p,
 		clock_usec_t	usecs;
 
 		clock_gettimeofday(&secs, &usecs);
-		retval[0] = secs;
-		retval[1] = usecs;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		if (ios7_compat_ios_ver() >= 10) {
+			/* iOS 10 libsystem_kernel ___gettimeofday expects the kernel
+			 * to copyout struct timeval to uap->tp and return 0! */
+			struct user32_timeval atv;
+			atv.tv_sec = (user32_time_t)secs;
+			atv.tv_usec = (suseconds_t)usecs;
+			error = copyout((caddr_t)&atv, CAST_USER_ADDR_T(uap->tp), sizeof(atv));
+			if (error)
+				return (error);
+			retval[0] = 0;
+			retval[1] = 0;
+		} else
+#endif
+		{
+			retval[0] = secs;
+			retval[1] = usecs;
+		}
 	}
 	
 	if (uap->tzp) {

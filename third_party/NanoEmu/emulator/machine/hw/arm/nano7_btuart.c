@@ -75,6 +75,11 @@
 #include "chardev/char-fe.h"
 #include "migration/vmstate.h"
 #include "ui/input.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <errno.h>
 
 #define BT_SIZE         0x1000
 #define BT_RXQ          65536           /* power of two */
@@ -145,13 +150,23 @@ typedef struct Nano7BtUartState {
     uint64_t tx_bytes, rx_bytes, cmds, events, acl_tx;
     uint32_t patch_records, patch_bytes;
     bool rd_seen;
+    /* PAN-NAP (BNEP over L2CAP PSM 0x000f -> UDP 127.0.0.1:4556) */
+    bool pan;
+    int pan_fd;
+    uint16_t pan_hcid;
+    bool pan_open;
+    QEMUTimer *pan_timer;
+    uint8_t acl_rx[2048];
+    uint16_t acl_rx_len, acl_rx_need, acl_rx_cid;
 } Nano7BtUartState;
 
 static Nano7BtUartState *bt_dev;
 
-/* simulated peer: HID gamepad (locally administered address) */
+/* simulated peer: HID gamepad or PAN-NAP Personal Hotspot */
 static const uint8_t bt_peer_addr[6] = { 0x01, 0x44, 0x41, 0x50, 0x4e, 0x02 };
-static const char bt_peer_name[] = "NanoPad";
+static const char bt_peer_name_pad[] = "NanoPad";
+static const char bt_peer_name_pan[] = "iPhone Hotspot";
+#define bt_peer_name (getenv("NANO7_BT_PEER_PAN") ? bt_peer_name_pan : bt_peer_name_pad)
 static uint8_t bt_peer_cod[3] = { 0x08, 0x25, 0x00 };   /* 0x002508 */
 #define BT_PEER_RSSI    0xd3                    /* -45 dBm */
 #define BT_PEER_CLKOFF  0x9234                  /* bit15 = valid */
@@ -369,16 +384,23 @@ static void bt_peer_timer(void *opaque)
             *e++ = 0x09;            /* Complete Local Name */
             memcpy(e, bt_peer_name, nl);
             e += nl;
-            /* NANO7_BT_PEER_A2DP=1 also lists Audio Sink 0x110b: the only
-             * way past the stock A2DP discovery vote 0x082b4dfc besides
-             * an Audio/Video class (Session 37) */
-            *e++ = a2dp ? 5 : 3;
-            *e++ = 0x03;            /* Complete list of 16-bit UUIDs */
-            *e++ = 0x24;            /* 0x1124 HID */
-            *e++ = 0x11;
-            if (a2dp) {
-                *e++ = 0x0b;        /* 0x110b Audio Sink */
+            if (s->pan) {
+                *e++ = 3;
+                *e++ = 0x03;        /* Complete list of 16-bit UUIDs */
+                *e++ = 0x16;        /* 0x1116 PAN-NAP */
                 *e++ = 0x11;
+            } else {
+                /* NANO7_BT_PEER_A2DP=1 also lists Audio Sink 0x110b: the only
+                 * way past the stock A2DP discovery vote 0x082b4dfc besides
+                 * an Audio/Video class (Session 37) */
+                *e++ = a2dp ? 5 : 3;
+                *e++ = 0x03;        /* Complete list of 16-bit UUIDs */
+                *e++ = 0x24;        /* 0x1124 HID */
+                *e++ = 0x11;
+                if (a2dp) {
+                    *e++ = 0x0b;    /* 0x110b Audio Sink */
+                    *e++ = 0x11;
+                }
             }
         }
         bt_event(s, 0x2f, r, 255);
@@ -476,22 +498,29 @@ static void bt_addr_event(Nano7BtUartState *s, uint8_t code,
 static void bt_l2cap_send(Nano7BtUartState *s, uint16_t cid,
                           const uint8_t *pl, uint16_t n)
 {
-    uint8_t b[5 + 4 + 1000];
+    uint8_t l2[4 + 2000];
+    uint32_t total = 4 + n, off = 0;
 
-    if (n > 1000) {
+    if (n > 2000) {
         return;
     }
-    b[0] = 2;
-    b[1] = BT_PEER_HANDLE & 0xff;
-    b[2] = (BT_PEER_HANDLE >> 8) | 0x20;    /* PB = first, flushable */
-    b[3] = n + 4;
-    b[4] = (n + 4) >> 8;
-    b[5] = n;
-    b[6] = n >> 8;
-    b[7] = cid;
-    b[8] = cid >> 8;
-    memcpy(b + 9, pl, n);
-    bt_reply(s, b, 9 + n);
+    l2[0] = n;
+    l2[1] = n >> 8;
+    l2[2] = cid;
+    l2[3] = cid >> 8;
+    memcpy(l2 + 4, pl, n);
+    while (off < total) {
+        uint8_t b[5 + 1020];
+        uint32_t chunk = MIN(total - off, 1016u);
+        b[0] = 2;
+        b[1] = BT_PEER_HANDLE & 0xff;
+        b[2] = (BT_PEER_HANDLE >> 8) | (off == 0 ? 0x20 : 0x10);
+        b[3] = chunk;
+        b[4] = chunk >> 8;
+        memcpy(b + 5, l2 + off, chunk);
+        bt_reply(s, b, 5 + chunk);
+        off += chunk;
+    }
 }
 
 /* one L2CAP signalling command from the peer */
@@ -787,6 +816,12 @@ static void bt_link_reset(Nano7BtUartState *s)
     memset(s->ch_mine, 0, sizeof(s->ch_mine));
     s->hid_up = false;
     timer_del(s->pad_timer);
+    s->pan_open = false;
+    s->pan_hcid = 0;
+    s->acl_rx_len = s->acl_rx_need = 0;
+    if (s->pan_timer) {
+        timer_del(s->pan_timer);
+    }
 }
 
 static void bt_link_up(Nano7BtUartState *s, bool incoming)
@@ -838,10 +873,13 @@ static void bt_peer_open(Nano7BtUartState *s, uint16_t psm)
     }
 }
 
-/* encrypted link: a gamepad connects HID control first, then interrupt */
+/* encrypted link: a gamepad connects HID control first, then interrupt;
+ * a PAN-NAP hotspot waits for the iPod to initiate L2CAP PSM 0x000f (BNEP). */
 static void bt_peer_link_secure(Nano7BtUartState *s)
 {
-    bt_peer_open(s, 0x11);
+    if (!s->pan) {
+        bt_peer_open(s, 0x11);
+    }
 }
 
 static void bt_auth_done(Nano7BtUartState *s, uint8_t status)
@@ -1365,6 +1403,41 @@ static void bt_sdp_build(void)
     SDP_ATTR(r, 0x0203, w) { de_u16(&w, 0x0100); }   /* version */
     SDP_ATTR(r, 0x0204, w) { de_bool(&w, true); }    /* primary */
     SDP_ATTR(r, 0x0205, w) { de_u16(&w, 0x0002); }   /* VID source USB */
+    if (getenv("NANO7_BT_PEER_PAN")) {
+        /* NANO7_BT_PEER_PAN=1: replace HID with PAN-NAP (0x1116, BNEP PSM 0x000f) */
+        bt_nsdp = 2;
+        r = &bt_sdp[0];
+        memset(r, 0, sizeof(*r));
+        r->handle = 0x00010002;
+        r->uuids[0] = 0x1116; r->uuids[1] = 0x0100; r->uuids[2] = 0x000f;
+        r->uuids[3] = 0x1002; r->nuuid = 4;
+        SDP_ATTR(r, 0x0000, w) { de_u32(&w, r->handle); }
+        SDP_ATTR(r, 0x0001, w) { q = de_seq(&w); de_uuid(&w, 0x1116);
+                                 de_end(&w, q); }
+        SDP_ATTR(r, 0x0004, w) { q = de_seq(&w);
+                                 q2 = de_seq(&w); de_uuid(&w, 0x0100);
+                                 de_u16(&w, 0x000f); de_end(&w, q2);
+                                 q2 = de_seq(&w); de_uuid(&w, 0x000f);
+                                 de_u16(&w, 0x0100);
+                                 q3 = de_seq(&w); de_u16(&w, 0x0800);
+                                 de_u16(&w, 0x0806); de_u16(&w, 0x86dd);
+                                 de_end(&w, q3); de_end(&w, q2);
+                                 de_end(&w, q); }
+        SDP_ATTR(r, 0x0005, w) { q = de_seq(&w); de_uuid(&w, 0x1002);
+                                 de_end(&w, q); }
+        SDP_ATTR(r, 0x0006, w) { q = de_seq(&w); de_u16(&w, 0x656e);
+                                 de_u16(&w, 0x006a); de_u16(&w, 0x0100);
+                                 de_end(&w, q); }
+        SDP_ATTR(r, 0x0009, w) { q = de_seq(&w); q2 = de_seq(&w);
+                                 de_uuid(&w, 0x1116); de_u16(&w, 0x0100);
+                                 de_end(&w, q2); de_end(&w, q); }
+        SDP_ATTR(r, 0x0100, w) { de_str(&w, "Network Access Point", 20); }
+        SDP_ATTR(r, 0x0101, w) { de_str(&w, "Personal Hotspot", 16); }
+        SDP_ATTR(r, 0x030a, w) { de_u16(&w, 0x0001); } /* SecurityDescription */
+        SDP_ATTR(r, 0x030b, w) { de_u16(&w, 0x0005); } /* NetAccessType 10Mb */
+        SDP_ATTR(r, 0x030c, w) { de_u32(&w, 0x001312d0); } /* 10 Mbps */
+        return;
+    }
     if (!getenv("NANO7_BT_PEER_A2DP")) {
         return;
     }
@@ -1728,18 +1801,193 @@ static void bt_hidp(Nano7BtUartState *s, uint16_t psm, uint16_t hcid,
     bt_l2cap_send(s, hcid, &hs, 1);
 }
 
-/* host -> peer ACL data: L2CAP signalling, SDP, HIDP */
+static void bt_pan_ensure_sock(Nano7BtUartState *s)
+{
+    struct sockaddr_in sa;
+    int fl;
+
+    if (s->pan_fd >= 0) {
+        return;
+    }
+    s->pan_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s->pan_fd < 0) {
+        return;
+    }
+    fl = fcntl(s->pan_fd, F_GETFL, 0);
+    if (fl >= 0) {
+        fcntl(s->pan_fd, F_SETFL, fl | O_NONBLOCK);
+    }
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = htons(0);
+    bind(s->pan_fd, (struct sockaddr *)&sa, sizeof(sa));
+}
+
+static void bt_pan_poll_timer(void *opaque)
+{
+    Nano7BtUartState *s = opaque;
+    uint8_t buf[1600];
+    int burst = 0;
+
+    if (!s->pan_open || s->pan_fd < 0 || s->link != 2) {
+        return;
+    }
+    while (burst++ < 8) {
+        ssize_t r = recv(s->pan_fd, buf + 1, sizeof(buf) - 1, 0);
+        if (r < 14) {
+            break;
+        }
+        /* Wrap raw Ethernet frame in BNEP_GENERAL_ETHERNET (type 0x00) */
+        buf[0] = 0x00;
+        bt_l2cap_send(s, s->pan_hcid, buf, (uint16_t)(r + 1));
+    }
+    timer_mod(s->pan_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 5);
+}
+
+static void bt_bnep_rx(Nano7BtUartState *s, uint16_t hcid,
+                       const uint8_t *m, uint16_t n)
+{
+    uint8_t btype;
+    bool ext;
+    uint16_t off = 1;
+    uint8_t eth[1600];
+    uint16_t eth_len = 0;
+    uint8_t peer_mac[6], local_mac[6];
+    int i;
+
+    if (n < 1) {
+        return;
+    }
+    btype = m[0] & 0x7f;
+    ext = (m[0] & 0x80) != 0;
+    for (i = 0; i < 6; i++) {
+        peer_mac[i]  = bt_peer_addr[5 - i];
+        local_mac[i] = s->bdaddr[5 - i];
+    }
+
+    if (btype == 0x01) { /* BNEP_CONTROL */
+        if (n >= 2) {
+            uint8_t ctl = m[1];
+            if (ctl == 0x01) { /* Setup Connection Request */
+                uint8_t rsp[4] = { 0x01, 0x02, 0x00, 0x00 };
+                bt_l2cap_send(s, hcid, rsp, sizeof(rsp));
+                info_report("nano7-bt: BNEP Setup Connection accepted!");
+            } else if (ctl == 0x03) { /* Filter NetType Set */
+                uint8_t rsp[4] = { 0x01, 0x04, 0x00, 0x00 };
+                bt_l2cap_send(s, hcid, rsp, sizeof(rsp));
+            } else if (ctl == 0x05) { /* Filter MultiAddr Set */
+                uint8_t rsp[4] = { 0x01, 0x06, 0x00, 0x00 };
+                bt_l2cap_send(s, hcid, rsp, sizeof(rsp));
+            }
+        }
+        return;
+    }
+
+    switch (btype) {
+    case 0x00: /* General Ethernet: dst(6) src(6) type(2) */
+        if (n < off + 14) return;
+        memcpy(eth, m + off, 14);
+        off += 14;
+        break;
+    case 0x02: /* Compressed Ethernet: type(2) */
+        if (n < off + 2) return;
+        memcpy(eth, peer_mac, 6);
+        memcpy(eth + 6, local_mac, 6);
+        memcpy(eth + 12, m + off, 2);
+        off += 2;
+        break;
+    case 0x03: /* Compressed Src Only: src(6) type(2) */
+        if (n < off + 8) return;
+        memcpy(eth, peer_mac, 6);
+        memcpy(eth + 6, m + off, 6);
+        memcpy(eth + 12, m + off + 6, 2);
+        off += 8;
+        break;
+    case 0x04: /* Compressed Dst Only: dst(6) type(2) */
+        if (n < off + 8) return;
+        memcpy(eth, m + off, 6);
+        memcpy(eth + 6, local_mac, 6);
+        memcpy(eth + 12, m + off + 6, 2);
+        off += 8;
+        break;
+    default:
+        return;
+    }
+
+    while (ext && off + 2 <= n) {
+        uint8_t et = m[off], el = m[off + 1];
+        ext = (et & 0x80) != 0;
+        off += 2 + el;
+    }
+    if (off > n) {
+        return;
+    }
+    eth_len = 14 + (n - off);
+    if (eth_len > sizeof(eth)) {
+        return;
+    }
+    memcpy(eth + 14, m + off, n - off);
+
+    bt_pan_ensure_sock(s);
+    if (s->pan_fd >= 0) {
+        struct sockaddr_in dst;
+        memset(&dst, 0, sizeof(dst));
+        dst.sin_family = AF_INET;
+        dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        dst.sin_port = htons(4556);
+        sendto(s->pan_fd, eth, eth_len, 0,
+               (struct sockaddr *)&dst, sizeof(dst));
+    }
+}
+
+/* host -> peer ACL data: L2CAP signalling, SDP, HIDP, BNEP */
 static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
 {
     uint16_t len, cid, i;
+    const uint8_t *pl;
 
-    if (n < 9 || s->link != 2 ||
-        ((p[1] | p[2] << 8) & 0xfff) != BT_PEER_HANDLE ||
-        (p[2] & 0x30) == 0x10) {    /* continuation fragments: ignored */
+    if (n < 5 || s->link != 2 ||
+        ((p[1] | p[2] << 8) & 0xfff) != BT_PEER_HANDLE) {
         return;
     }
-    len = MIN(p[5] | p[6] << 8, n - 9);
-    cid = p[7] | p[8] << 8;
+    if ((p[2] & 0x30) == 0x10) {
+        /* ACL continuation fragment */
+        uint16_t flen = n - 5;
+        if (s->acl_rx_need == 0) {
+            return;
+        }
+        uint16_t copy = MIN(flen, (uint16_t)(sizeof(s->acl_rx) - s->acl_rx_len));
+        memcpy(s->acl_rx + s->acl_rx_len, p + 5, copy);
+        s->acl_rx_len += copy;
+        if (s->acl_rx_len < s->acl_rx_need) {
+            return;
+        }
+        len = s->acl_rx_need;
+        cid = s->acl_rx_cid;
+        pl = s->acl_rx;
+        s->acl_rx_len = s->acl_rx_need = 0;
+    } else {
+        if (n < 9) {
+            return;
+        }
+        uint16_t l2len = p[5] | p[6] << 8;
+        uint16_t avail = n - 9;
+        cid = p[7] | p[8] << 8;
+        if (avail < l2len) {
+            if (l2len > sizeof(s->acl_rx)) {
+                s->acl_rx_len = s->acl_rx_need = 0;
+                return;
+            }
+            memcpy(s->acl_rx, p + 9, avail);
+            s->acl_rx_len = avail;
+            s->acl_rx_need = l2len;
+            s->acl_rx_cid = cid;
+            return;
+        }
+        len = l2len;
+        pl = p + 9;
+    }
     s->l2cap_rx++;
     if (cid != 0x0001) {
         for (i = 0; i < 4; i++) {
@@ -1747,10 +1995,12 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                 continue;
             }
             if (s->ch_psm[i] == 0x01) {
-                bt_sdp_pdu(s, s->ch_hcid[i], p + 9, len);
+                bt_sdp_pdu(s, s->ch_hcid[i], pl, len);
             } else if ((s->ch_psm[i] == 0x11 || s->ch_psm[i] == 0x13) &&
                        len >= 1) {
-                bt_hidp(s, s->ch_psm[i], s->ch_hcid[i], p + 9, len);
+                bt_hidp(s, s->ch_psm[i], s->ch_hcid[i], pl, len);
+            } else if (s->ch_psm[i] == 0x0f && len >= 1) {
+                bt_bnep_rx(s, s->ch_hcid[i], pl, len);
             } else if (s->l2cap_rx < 64) {
                 info_report("nano7-bt: %u bytes on L2CAP PSM 0x%02x",
                             len, s->ch_psm[i]);
@@ -1758,7 +2008,7 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
         }
         return;
     }
-    p += 9;
+    p = pl;
     while (len >= 4) {
         uint8_t code = p[0], id = p[1];
         uint16_t cl = MIN(p[2] | p[3] << 8, len - 4);
@@ -1773,6 +2023,7 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
 
                 for (i = 0; i < 4 && (psm == 0x01 || psm == 0x11 ||
                                       psm == 0x13 ||
+                                      (psm == 0x0f && s->pan) ||
                                       (psm == 0x19 && bt_nsdp == 3)); i++) {
                     if (!s->ch_state[i]) {
                         slot = i;
@@ -1793,7 +2044,15 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                 info_report("nano7-bt: iPod opens L2CAP PSM 0x%04x: %s", psm,
                             slot >= 0 ? "accepted" : "refused");
                 if (slot >= 0) {
-                    bt_sig_config_req(s, s->ch_hcid[slot]);
+                    if (psm == 0x0f) {
+                        uint8_t cfg[8] = {
+                            s->ch_hcid[slot], s->ch_hcid[slot] >> 8, 0, 0,
+                            0x01, 0x02, 0x9b, 0x06 /* MTU = 1691 */
+                        };
+                        bt_sig_send(s, 0x04, ++s->sig_id, cfg, 8);
+                    } else {
+                        bt_sig_config_req(s, s->ch_hcid[slot]);
+                    }
                 }
             }
             break;
@@ -1850,6 +2109,13 @@ static void bt_peer_acl(Nano7BtUartState *s, const uint8_t *p, uint32_t n)
                         bt_peer_open(s, 0x13);  /* then HID interrupt */
                     } else if (s->ch_psm[i] == 0x13) {
                         bt_hid_up(s);
+                    } else if (s->ch_psm[i] == 0x0f) {
+                        s->pan_open = true;
+                        s->pan_hcid = s->ch_hcid[i];
+                        bt_pan_ensure_sock(s);
+                        timer_mod(s->pan_timer,
+                                  qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 5);
+                        info_report("nano7-bt: PAN-NAP BNEP channel UP -> UDP 127.0.0.1:4556!");
                     }
                 }
             }
@@ -2385,6 +2651,12 @@ void nano7_btuart_attach(MemoryRegion *parent, hwaddr base, qemu_irq irq,
 
     s->irq = irq;
     s->trace = getenv("NANO7_BT_TRACE") != NULL;
+    s->pan = getenv("NANO7_BT_PEER_PAN") != NULL;
+    s->pan_fd = -1;
+    s->pan_timer = timer_new_ms(QEMU_CLOCK_REALTIME, bt_pan_poll_timer, s);
+    if (s->pan) {
+        bt_peer_cod[0] = 0x0c; bt_peer_cod[1] = 0x02; bt_peer_cod[2] = 0x5a;
+    }
     s->baud = 115200;
     s->cod[0] = 0x14; s->cod[1] = 0x04; s->cod[2] = 0x20;  /* audio */
     memcpy(s->local_name, "iPod", 4);

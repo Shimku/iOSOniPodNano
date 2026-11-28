@@ -280,11 +280,19 @@ void machine_thread_init(void)
  */
 static void save_vfp_context(thread_t thread)
 {
+    boolean_t intr = ml_set_interrupts_enabled(FALSE);
     if (thread->machine.vfp_enable && !thread->machine.vfp_dirty) {
         vfp_context_save(thread->machine.uvfp);
         vfp_enable_exception(FALSE);
         thread->machine.vfp_enable = FALSE;
     }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    else {
+        /* Guarantee hardware FPEXC.EN is ALWAYS 0 before switching to the next thread. */
+        vfp_enable_exception(FALSE);
+    }
+#endif
+    ml_set_interrupts_enabled(intr);
 
     return;
 }

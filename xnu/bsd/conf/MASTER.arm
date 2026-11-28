@@ -60,7 +60,7 @@
 #  EMBEDDED_FILESYS =	[ devfs hfs journaling fdesc fifo hfs_compression config_fse ]
 #  EMBEDDED_NET =	[ inet compat_oldsock tcpdrop_synfin bpfilter inet6 zlib ]
 #  EMBEDDED =		[ EMBEDDED_BASE EMBEDDED_NET VPN EMBEDDED_FILESYS libdriver no_printf_str no_kprintf_str no_kdebug ]
-#  DEVELOPMENT =	[ EMBEDDED_BASE NETWORKING PF NFS VPN EMBEDDED_FILESYS libdriver development mach_assert zleaks ]
+#  DEVELOPMENT =	[ EMBEDDED_BASE EMBEDDED_NET EMBEDDED_FILESYS libdriver development memorystatus vm_pressure_events jetsam ]
 #
 ######################################################################
 #

@@ -98,13 +98,21 @@ int kern_invalid_debug = 0;
 
 #include <kern/clock.h>
 #include <mach/mk_timer.h>
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern kern_return_t mk_timer_arm_leeway_trap(void *raw_args);
+#endif
 #include <arm/ios7_compat.h>
 #if IOS7_COMPAT_PLATFORM
+extern int n31_vm_allocate_trap(void *saved_registers);
+extern int n31_vm_deallocate_trap(void *saved_registers);
 extern int ios7lab_mach_vm_map_trap(void *saved_registers);
 extern int ios7lab_mach_port_construct_trap(void *saved_registers);
 extern int ios7lab_mach_port_destruct_trap(void *saved_registers);
 extern int ios7lab_mach_port_guard_trap(void *saved_registers);
 extern int ios7lab_mach_port_unguard_trap(void *saved_registers);
+extern int n31_mach_generate_activity_id_trap(void *saved_registers);
+extern int n31_host_create_mach_voucher_trap(void *saved_registers);
+extern int n31_mach_voucher_extract_attr_recipe_trap(void *saved_registers);
 #endif
 
 const mach_trap_t	mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
@@ -119,9 +127,17 @@ const mach_trap_t	mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
 /* 8 */		MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 9 */		MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 10 */	MACH_TRAP(_kernelrpc_mach_vm_allocate_trap, 5, munge_wwlw, munge_dddd),
+#if IOS7_COMPAT_PLATFORM
+/* 11 */	MACH_TRAP(n31_vm_allocate_trap, 5, NULL, NULL), /* iOS 5 vm_allocate / iOS 9+ mach_vm_purgable_control */
+#else
 /* 11 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
+#endif
 /* 12 */	MACH_TRAP(_kernelrpc_mach_vm_deallocate_trap, 5, munge_wll, munge_ddd),
+#if IOS7_COMPAT_PLATFORM
+/* 13 */	MACH_TRAP(n31_vm_deallocate_trap, 3, NULL, NULL),
+#else
 /* 13 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
+#endif
 /* 14 */	MACH_TRAP(_kernelrpc_mach_vm_protect_trap, 7, munge_wllww, munge_ddddd),
 #if IOS7_COMPAT_PLATFORM
 /* 15 */	MACH_TRAP(ios7lab_mach_vm_map_trap, 8, NULL, NULL),
@@ -170,6 +186,8 @@ const mach_trap_t	mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
 #endif
 #if	!defined(CONFIG_EMBEDDED)
 /* 43 */	MACH_TRAP(map_fd, 5, munge_wwwww, munge_ddddd),
+#elif IOS7_COMPAT_PLATFORM
+/* 43 */	MACH_TRAP(n31_mach_generate_activity_id_trap, 3, NULL, NULL),
 #else
 /* 43 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 #endif	/* !defined(CONFIG_EMBEDDED) */
@@ -200,9 +218,15 @@ const mach_trap_t	mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
 /* 67 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 68 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 69 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
+#if IOS7_COMPAT_PLATFORM
+/* 70 */	MACH_TRAP(n31_host_create_mach_voucher_trap, 4, NULL, NULL),
+/* 71 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
+/* 72 */	MACH_TRAP(n31_mach_voucher_extract_attr_recipe_trap, 4, NULL, NULL),
+#else
 /* 70 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 71 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 72 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
+#endif
 /* 73 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 74 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 75 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
@@ -225,7 +249,11 @@ const mach_trap_t	mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
 /* 92 */	MACH_TRAP(mk_timer_destroy_trap, 1, munge_w, munge_d),
 /* 93 */	MACH_TRAP(mk_timer_arm_trap, 3, munge_wl, munge_dd),
 /* 94 */	MACH_TRAP(mk_timer_cancel_trap, 2, munge_ww, munge_dd),		
+#if defined(BOARD_CONFIG_S5L8740_N31)
+/* 95 */	MACH_TRAP(mk_timer_arm_leeway_trap, 7, NULL, NULL),
+#else
 /* 95 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),		
+#endif
 /* traps 64 - 95 reserved (debo) */
 /* 96 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),
 /* 97 */	MACH_TRAP(kern_invalid, 0, NULL, NULL),

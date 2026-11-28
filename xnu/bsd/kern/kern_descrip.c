@@ -845,10 +845,18 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 		goto out;
 
 	case F_SETLKW:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	case 10: /* F_SETLKWTIMEOUT (struct flock at offset 0) */
+	case 91: /* F_OFD_SETLKW */
+	case 93: /* F_OFD_SETLKWTIMEOUT (iOS 9+ libsqlite3 lock) */
+#endif
 		flg |= F_WAIT;
 		/* Fall into F_SETLK */
 
 	case F_SETLK:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	case 90: /* F_OFD_SETLK */
+#endif
 		if (fp->f_type != DTYPE_VNODE) {
 			error = EBADF;
 			goto out;
@@ -925,6 +933,10 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 		}
 
 	case F_GETLK:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	case 92: /* F_OFD_GETLK */
+	case 94: /* F_OFD_GETLKPID */
+#endif
 #if CONFIG_EMBEDDED
 	case F_GETLKPID:
 #endif
@@ -990,7 +1002,11 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 			    uap->cmd, &fl);
 			if (error == 0)
 #endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			error = VNOP_ADVLOCK(vp, (caddr_t)p, (uap->cmd == 92) ? F_GETLK : uap->cmd, &fl, F_POSIX, &context);
+#else
 			error = VNOP_ADVLOCK(vp, (caddr_t)p, uap->cmd, &fl, F_POSIX, &context);
+#endif
 
 			(void)vnode_put(vp);
 
@@ -1498,6 +1514,24 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 
 	case F_ADDSIGS:
 	case F_ADDFILESIGS:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	case 97: /* F_ADDFILESIGS_RETURN (iOS 9+) */
+	if (uap->cmd == 97 && ios7_compat_vmabi_enabled()) {
+		struct user32_fsignatures fs32;
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		proc_fdunlock(p);
+		error = copyin(argp, &fs32, sizeof(fs32));
+		if (!error) {
+			/* Return end offset of signed region (start of code signature blob) */
+			fs32.fs_file_start = fs32.fs_file_start + (off_t)(uint32_t)fs32.fs_blob_start;
+			error = copyout(&fs32, argp, sizeof(fs32));
+		}
+		goto outdrop;
+	}
+#endif
 	{
 		struct user_fsignatures fs;
 		kern_return_t kr;
@@ -1772,6 +1806,64 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 		break;
 	}
 	
+#else /* !CONFIG_PROTECT */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	case F_GETPROTECTIONCLASS:
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		proc_fdunlock(p);
+		*retval = 4; /* PROTECTION_CLASS_D (no encryption) */
+		error = 0;
+		break;
+	case F_SETPROTECTIONCLASS:
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		proc_fdunlock(p);
+		error = 0;
+		break;
+	case F_GETPROTECTIONLEVEL:
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		proc_fdunlock(p);
+		*retval = 0;
+		error = 0;
+		break;
+	case 85: /* F_BARRIERFSYNC (iOS 9+ libsqlite3 unixSync) */
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		vp = (struct vnode *)fp->f_data;
+		proc_fdunlock(p);
+		if ((error = vnode_getwithref(vp)) == 0) {
+			error = VNOP_FSYNC(vp, MNT_WAIT, &context);
+			(void)vnode_put(vp);
+		}
+		break;
+	case 95:  /* F_SETCONFINED (iOS 10+ libsqlite3/OFD fd confinement) */
+	case 96:  /* F_GETCONFINED */
+		*retval = 0;
+		error = 0;
+		goto out;
+	case 98:  /* F_CHECK_LV */
+	case 99:  /* F_PUNCHHOLE */
+	case 100: /* F_TRIM_ACTIVE_FILE */
+	case 101: /* F_SPECULATIVE_READ */
+		if (fp->f_type != DTYPE_VNODE) {
+			error = EBADF;
+			goto out;
+		}
+		proc_fdunlock(p);
+		*retval = 0;
+		error = 0;
+		break;
+#endif
 #endif /* CONFIG_PROTECT */
 
 	case F_MOVEDATAEXTENTS: {

@@ -145,6 +145,23 @@ void arm_init(boot_args * args)
     PE_early_puts("arm_init: calling PE_init_platform\n");
     PE_init_platform(FALSE, (void *) args);
 
+    {
+        /* iPhone OS 1.x dyld (2007) predates ARMv7 and only recognizes ARMv4T/ARMv6 in isCompatibleMachO.
+         * iOS 10.x (iPhone5,2 14G61) uses dyld_shared_cache_armv7s (CPU_SUBTYPE_ARM_V7S = 11);
+         * Cortex-A5 has native NEON + VFPv4 FMA/FP16 and sleh_undef emulates SDIV/UDIV. */
+        int ios_ver_cpu = 0;
+        if (PE_parse_boot_argn("ios_ver", &ios_ver_cpu, sizeof(ios_ver_cpu))) {
+            extern volatile uint32_t gN31DetectedIOSMajor;
+            if (ios_ver_cpu == 1) {
+                current_cpu_datap()->cpu_subtype = CPU_SUBTYPE_ARM_V6;
+                gN31DetectedIOSMajor = 1U;
+            } else if (ios_ver_cpu >= 10) {
+                current_cpu_datap()->cpu_subtype = CPU_SUBTYPE_ARM_V7S;
+                gN31DetectedIOSMajor = (uint32_t)ios_ver_cpu;
+            }
+        }
+    }
+
     /*
      * Initialize kprintf, but no VM is running yet. 
      */
@@ -194,6 +211,22 @@ void arm_init(boot_args * args)
         cache_initialize();
         kprintf("done\n");
     }
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    /* On real S5L8740 silicon chainloaded from RetailOS, free DRAM above
+     * first_avail still holds stale firmware code/data (unlike zero-filled
+     * NanoEmu). Scrub [first_avail, avail_end) now that D-cache is active so
+     * pmap_steal_memory/locks/page tables/VM never see stale RetailOS words. */
+    {
+        extern uint32_t first_avail, avail_end;
+        if (avail_end > first_avail) {
+            kprintf("N31: scrubbing free DRAM 0x%08x - 0x%08x (%u KiB)... ",
+                    first_avail, avail_end, (avail_end - first_avail) >> 10);
+            bzero((void *)phys_to_virt(first_avail), avail_end - first_avail);
+            kprintf("done\n");
+        }
+    }
+#endif
 
     /*
      * Specify serial mode. 

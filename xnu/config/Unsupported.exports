@@ -147,8 +147,6 @@ _processor_exit
 _processor_info
 _processor_start
 _putc
-_rc4_crypt
-_rc4_init
 _securelevel
 _sha1_hardware_hook
 _sleep

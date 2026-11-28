@@ -235,6 +235,11 @@ fsevents_internal_init(void)
     lck_rw_init(&event_handling_lock, fsevent_rw_group, fsevent_lock_attr);
 
     PE_get_default("kern.maxkfsevents", &max_kfs_events, sizeof(max_kfs_events));
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    /* fs-event-buf is pre-filled Z_COLLECT=FALSE wired memory (256 KiB default, 0 B used on iOS). */
+    if (max_kfs_events > 64)
+        max_kfs_events = 64;
+#endif
 
     event_zone = zinit(sizeof(kfs_event),
 	               max_kfs_events * sizeof(kfs_event),

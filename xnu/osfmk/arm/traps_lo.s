@@ -41,6 +41,9 @@
  * Just halt the processor right here with a forever loop.
  */
 EnterARM(fleh_reset)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    blx     _n31_panic_halt
+#endif
     b       .
 
 /**
@@ -105,6 +108,9 @@ undef_from_kernel:
     blx     _sleh_undef
 
     /* NEVER COME BACK */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    blx     _n31_panic_halt
+#endif
     b       .
 
 /**
@@ -113,7 +119,7 @@ undef_from_kernel:
  * Call the software interrupt handler.
  */
 EnterARM(fleh_swi)
-#if !(BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO)
+#if !(BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31)
     cmn     r12, #3
     beq     swi_trap_tb
 #endif
@@ -159,7 +165,7 @@ leo_frontier_entry_skip:
     ldmfd   sp!, {r0,r1}
 leo_frontier_entry_done:
 #endif
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     /* Original iOS ARMv7's -3 fallback returns the actual 64-bit clock.
      * Use the normal saved-state/kernel-stack path and restore through
      * swi_exit64, preserving both r0 and r1. */
@@ -261,18 +267,26 @@ swi_trap_tb:
     /* Fast return */
     movs    pc, lr
 
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
 ios7lab_timebase:
     blx     _mach_absolute_time
     b       swi_exit64
 #endif
 
 icache_inv_trap:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    bl      _arm_idcache_wbinv_all
+#else
     bl      _arm_icache_inv_all
+#endif
     bl      _thread_exception_return
 
 dcache_inv_trap:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    bl      _arm_dcache_wbinv_all
+#else
     bl      _arm_dcache_inv_all
+#endif
     bl      _thread_exception_return
 
 thread_set_cthread_trap:
@@ -329,10 +343,16 @@ prefetch_abort_in_user:
     mrc     p15, 0, r0, c6, c0, 2
     str     r0, [sp, #0x48]
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    mov     r0, sp
+#endif
+
     /* Supervisor mode */
     cpsid   i, #0x13
 
+#if !defined(BOARD_CONFIG_S5L8740_N31)
     mov     r0, sp
+#endif
 
     LoadThreadRegister(r1)
     ldr     sp, [r1, TH_PCB_ISS]
@@ -477,6 +497,9 @@ data_abort_crash_in_kernel:
  * "Reserved" by ARM standards.
  */
 EnterARM(fleh_dataexc)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    blx     _n31_panic_halt
+#endif
     b       .
 
 /**
@@ -510,8 +533,13 @@ irqhandler_from_kernel:
     sub     sp, sp, #0x50
     stmea   sp, {r0-r12}
 
+    /* Do NOT force bit 0 of saved PC on real Cortex-A5: rfefd uses SPSR.T,
+     * and an odd PC with SPSR.T==0 (ARM mode, e.g. machine_idle/memcpy/hw_lock)
+     * is UNPREDICTABLE on real ARMv7 hardware! */
+#if !defined(BOARD_CONFIG_S5L8740_N31)
     /* Set t-bit */
     orr     lr, lr, #1
+#endif
 
     /* Save lr */
     str     lr, [sp, #0x3C]
@@ -552,7 +580,7 @@ irq_restore_kernel:
     ldr     r0, [r12, MACHINE_THREAD_PREEMPT_COUNT]
 
     /* Preempt thread if necessary */
-#if defined(BOARD_CONFIG_QSD8250_LEO)
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
     cmp     r0, #0
 #endif
     bne     restore_kernel_context

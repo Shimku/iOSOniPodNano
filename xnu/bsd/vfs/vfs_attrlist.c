@@ -389,6 +389,8 @@ static struct getattrlist_attrtab getattrlist_common_tab[] = {
 	{ATTR_CMN_GRPID,	VATTR_BIT(va_gid),		sizeof(gid_t),			KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_ACCESSMASK,	VATTR_BIT(va_mode),		sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_FLAGS,	VATTR_BIT(va_flags),		sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
+	{ATTR_CMN_GEN_COUNT,	0,				sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
+	{ATTR_CMN_DOCUMENT_ID,	0,				sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_USERACCESS,	0,				sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_EXTENDED_SECURITY, VATTR_BIT(va_acl),	sizeof(struct attrreference),		KAUTH_VNODE_READ_SECURITY},
 	{ATTR_CMN_UUID,		VATTR_BIT(va_uuuid),		sizeof(guid_t),			KAUTH_VNODE_READ_ATTRIBUTES},
@@ -397,6 +399,7 @@ static struct getattrlist_attrtab getattrlist_common_tab[] = {
 	{ATTR_CMN_PARENTID,	VATTR_BIT(va_parentid),		sizeof(uint64_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_FULLPATH, 0, 	sizeof(struct attrreference),	KAUTH_VNODE_READ_ATTRIBUTES	},
 	{ATTR_CMN_ADDEDTIME, VATTR_BIT(va_addedtime), ATTR_TIME_SIZE,	KAUTH_VNODE_READ_ATTRIBUTES}, 
+	{ATTR_CMN_DATA_PROTECT_FLAGS, 0,			sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_CMN_RETURNED_ATTRS, 0,				sizeof(attribute_set_t),	0},
 	{0, 0, 0, 0}
 };
@@ -405,6 +408,9 @@ static struct getattrlist_attrtab getattrlist_dir_tab[] = {
 	{ATTR_DIR_LINKCOUNT,	VATTR_BIT(va_dirlinkcount),	sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_DIR_ENTRYCOUNT,	VATTR_BIT(va_nchildren),	sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
 	{ATTR_DIR_MOUNTSTATUS,	0,				sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
+	{ATTR_DIR_ALLOCSIZE,	0,				sizeof(off_t),			KAUTH_VNODE_READ_ATTRIBUTES},
+	{ATTR_DIR_IOBLOCKSIZE,	0,				sizeof(uint32_t),		KAUTH_VNODE_READ_ATTRIBUTES},
+	{ATTR_DIR_DATALENGTH,	0,				sizeof(off_t),			KAUTH_VNODE_READ_ATTRIBUTES},
 	{0, 0, 0, 0}
 };
 static struct getattrlist_attrtab getattrlist_file_tab[] = {
@@ -1260,6 +1266,11 @@ getattrlist_internal(vnode_t vp, struct getattrlist_args *uap, proc_t p, vfs_con
 	/* Check for special packing semantics */
 	return_valid = (al.commonattr & ATTR_CMN_RETURNED_ATTRS);
 	pack_invalid = (uap->options & FSOPT_PACK_INVAL_ATTRS);
+	if ((uap->options & FSOPT_ATTR_CMN_EXTENDED) && return_valid && !pack_invalid) {
+		/* iOS 9+: FSOPT_ATTR_CMN_EXTENDED reuses al.forkattr for ATTR_CMNEXT_*;
+		 * clear unrecognized extended bits so actual.forkattr cleanly reports 0. */
+		al.forkattr = 0;
+	}
 	if (pack_invalid) {
 		/* FSOPT_PACK_INVAL_ATTRS requires ATTR_CMN_RETURNED_ATTRS */
 		if (!return_valid || al.forkattr) {
@@ -1702,6 +1713,16 @@ getattrlist_internal(vnode_t vp, struct getattrlist_args *uap, proc_t p, vfs_con
 		ATTR_PACK4(ab, va.va_flags);
 		ab.actual.commonattr |= ATTR_CMN_FLAGS;
 	}
+	if (al.commonattr & ATTR_CMN_GEN_COUNT) {
+		if (!return_valid || pack_invalid) {
+			ATTR_PACK4(ab, (uint32_t)0);
+		}
+	}
+	if (al.commonattr & ATTR_CMN_DOCUMENT_ID) {
+		if (!return_valid || pack_invalid) {
+			ATTR_PACK4(ab, (uint32_t)0);
+		}
+	}
 	/* We already obtain the user access, so just fill in the buffer here */
 	if (al.commonattr & ATTR_CMN_USERACCESS) {
 #if CONFIG_MACF
@@ -1773,6 +1794,11 @@ getattrlist_internal(vnode_t vp, struct getattrlist_args *uap, proc_t p, vfs_con
 		ATTR_PACK_TIME(ab, va.va_addedtime, proc_is64);
 		ab.actual.commonattr |= ATTR_CMN_ADDEDTIME;
 	}
+	if (al.commonattr & ATTR_CMN_DATA_PROTECT_FLAGS) {
+		/* PROTECTION_CLASS_D (4) — accessible without data protection */
+		ATTR_PACK4(ab, (uint32_t)4);
+		ab.actual.commonattr |= ATTR_CMN_DATA_PROTECT_FLAGS;
+	}
 
 	/* directory attributes *********************************************/
 	if (al.dirattr && (vtype == VDIR)) {
@@ -1800,6 +1826,22 @@ getattrlist_internal(vnode_t vp, struct getattrlist_args *uap, proc_t p, vfs_con
 #endif
 			ATTR_PACK4(ab, mntstat);
 			ab.actual.dirattr |= ATTR_DIR_MOUNTSTATUS;
+		}
+		if (al.dirattr & ATTR_DIR_ALLOCSIZE) {
+			if (!return_valid || pack_invalid) {
+				uint64_t zero64 = 0;
+				ATTR_PACK8(ab, zero64);
+			}
+		}
+		if (al.dirattr & ATTR_DIR_IOBLOCKSIZE) {
+			ATTR_PACK4(ab, (uint32_t)4096);
+			ab.actual.dirattr |= ATTR_DIR_IOBLOCKSIZE;
+		}
+		if (al.dirattr & ATTR_DIR_DATALENGTH) {
+			if (!return_valid || pack_invalid) {
+				uint64_t zero64 = 0;
+				ATTR_PACK8(ab, zero64);
+			}
 		}
 	}
 

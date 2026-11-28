@@ -43,6 +43,7 @@
 #include <netinet/ip_var.h>
 #include <net/if_utun.h>
 #include <net/if_utun_crypto_ipsec.h>
+#if IPSEC
 #include <netinet6/esp.h>
 #include <netinet6/esp6.h>
 #include <netinet6/ipsec.h>
@@ -1087,3 +1088,14 @@ utun_pkt_ipsec_input (struct utun_pcb *pcb, mbuf_t *pkt, protocol_family_t famil
 	(void)utun_pkt_input(pcb, *pkt);
 	return 0;
 }
+#else /* !IPSEC */
+void utun_cleanup_all_crypto_ipsec(struct utun_pcb *pcb __unused) {}
+void utun_ctl_enable_crypto_ipsec(struct utun_pcb *pcb __unused, utun_crypto_args_t *args __unused) {}
+void utun_ctl_disable_crypto_ipsec(struct utun_pcb *pcb __unused) {}
+errno_t utun_ctl_config_crypto_keys_ipsec(struct utun_pcb *pcb __unused, utun_crypto_keys_args_t *args __unused, utun_crypto_keys_t *crypto_ctx_mat __unused) { return ENOTSUP; }
+errno_t utun_ctl_unconfig_crypto_keys_ipsec(utun_crypto_keys_args_t *args __unused, utun_crypto_keys_t *crypto_ctx_mat __unused) { return ENOTSUP; }
+errno_t utun_ctl_generate_crypto_keys_idx_ipsec(utun_crypto_keys_idx_args_t *args __unused) { return ENOTSUP; }
+int utun_pkt_ipsec_output(struct utun_pcb *pcb __unused, mbuf_t *pkt __unused) { return ENOTSUP; }
+int utun_pkt_is_ipsec_keepalive(struct utun_pcb *pcb __unused, mbuf_t *pkt __unused, u_int16_t nxt __unused, u_int32_t flags __unused, size_t off __unused) { return 0; }
+int utun_pkt_ipsec_input(struct utun_pcb *pcb __unused, mbuf_t *pkt __unused, protocol_family_t family __unused) { return ENOTSUP; }
+#endif /* IPSEC */

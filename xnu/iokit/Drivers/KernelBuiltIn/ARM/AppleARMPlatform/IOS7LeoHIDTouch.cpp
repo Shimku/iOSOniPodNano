@@ -1,5 +1,5 @@
 /* HTC HD2 integration/publication changes: Garysss123, 2026-10-04. Original license notices are preserved. */
-#if defined(BOARD_CONFIG_QSD8250_LEO)
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
 /* Real Type2A controller reports through the original iOS7 IOHIDLib queue.
  * PL050, synthetic contacts, buttons and userland routing helpers are absent. */
 #include <IOKit/IOService.h>
@@ -22,8 +22,76 @@
 #include "IOS7LeoTouchQueueProtocol.h"
 extern "C" {
 #include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#include <pexpert/pexpert.h>
+extern kern_return_t thread_policy_set(thread_t thread, thread_policy_flavor_t flavor, thread_policy_t policy_info, mach_msg_type_number_t count);
 extern int proc_selfpid(void);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern int n31_pmu_poll_button(uint16_t *usage_page, uint16_t *usage, uint32_t *down);
+extern int n31_mikey_poll_button(uint16_t *page, uint16_t *usage, uint32_t *down);
+extern int n31_accel_read_xyz(int32_t *out_x_16_16, int32_t *out_y_16_16, int32_t *out_z_16_16);
+struct N31InjTouch { uint16_t x, y; uint32_t down; };
+static volatile struct N31InjTouch gN31InjRing[32];
+static volatile uint32_t gN31InjHead = 0, gN31InjTail = 0;
+void n31_touch_inject(uint16_t x, uint16_t y, uint32_t down)
+{
+    uint32_t next = (gN31InjTail + 1u) & 31u;
+    if (next == gN31InjHead) return;
+    gN31InjRing[gN31InjTail].x = x;
+    gN31InjRing[gN31InjTail].y = y;
+    gN31InjRing[gN31InjTail].down = down ? 1u : 0u;
+    __asm__ volatile("dsb sy" ::: "memory");
+    gN31InjTail = next;
 }
+#endif
+}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+/* 0 = iOS 7 (28B hdr, 88B dig, 24B key),
+ * 1 = iOS 2/3/4.2 (24B hdr, 92B dig, 28B key, 32B accel),
+ * 2 = iOS 4.3/5.1 (24B hdr, 96B dig +depth, 32B key +depth, 36B accel +depth),
+ * 3 = iOS 6.1 (16B hdr, 104B dig, 40B key, 44B accel),
+ * 4 = iOS 8+ (28B hdr, 92B dig +qualityRadiiAccuracy, 24B key, 40B accel). */
+static int n31_hid_wire_mode(void)
+{
+ static int cached = -1;
+ if (cached < 0) {
+  int v = 0, ver = 0, hid43 = 0;
+  bool has_ver = PE_parse_boot_argn("ios_ver", &ver, sizeof(ver));
+  if (has_ver) {
+   if (ver == 435 || ver == 43) {
+    gN31DetectedIOSMajor = 4U;
+    cached = 2;
+   } else if (ver == 5) {
+    gN31DetectedIOSMajor = 5U;
+    cached = 2;
+   } else if (ver == 6) {
+    gN31DetectedIOSMajor = 6U;
+    cached = 3;
+   } else if (ver >= 2 && ver <= 4) {
+    gN31DetectedIOSMajor = (uint32_t)ver;
+    cached = 1;
+   } else if (ver == 7) {
+    gN31DetectedIOSMajor = 7U;
+    cached = 0;
+   } else if (ver == 8) {
+    gN31DetectedIOSMajor = 8U;
+    cached = 4;
+   } else if (ver >= 9) {
+    gN31DetectedIOSMajor = (uint32_t)ver;
+    cached = 5;
+   }
+  }
+  if (PE_parse_boot_argn("hid43", &hid43, sizeof(hid43)) && hid43 != 0) {
+   cached = 2;
+  }
+  if (cached < 0) {
+   cached = (PE_parse_boot_argn("ios4", &v, sizeof(v)) && v != 0) ? 1 : 0;
+  }
+  IOLog("IOS7LEO HID: wire_mode=%d (ios_major=%u)\n", cached, (unsigned)gN31DetectedIOSMajor);
+ }
+ return cached;
+}
+#endif
 static volatile UInt32 leo_touch_observer_guard,leo_touch_observer_loss,leo_touch_observer_unknown;
 static LeoTouchObservation leo_touch_observer_state;
 static void leo_touch_observer_lost(void)
@@ -119,6 +187,17 @@ class IOHIDEventService : public IOService {
  unsigned initValid,published,clientPID,mapCalls,notificationCalls,enqueued,downEvents,moveEvents,upEvents,queueFailures;
  unsigned queueEpoch,lastUpEpoch,lastUpEnqueued,lastUpTail,lastUpSequence,lastUpX,lastUpY,lastUpNotifyFlags;
  uint64_t lastUpTimestamp,serviceSender;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ uint64_t lastContactNs;
+ uint16_t lastContactX,lastContactY;
+ uint8_t lastFingerID;
+ bool accelMode;
+ bool accelExplicitRate;
+ uint32_t accelIntervalUs;
+ uint64_t accelLastNs;
+ int32_t accelLastX, accelLastY, accelLastZ;
+ unsigned accelEvents;
+#endif
  int initResult;
  static uint32_t readRegister(void *,uint32_t,uint32_t);
  static void writeRegister(void *,uint32_t,uint32_t,uint32_t);
@@ -135,6 +214,10 @@ public:
  virtual bool start(IOService *provider);
  virtual void free(void);
  virtual IOReturn newUserClient(task_t,void *,UInt32,OSDictionary *,IOUserClient **);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ virtual IOReturn setProperties(OSObject *properties);
+ void setAccelMode(bool on) { accelMode = on; }
+#endif
  bool claim(IOS7LeoHIDTouchClient *);
  void unclaim(IOS7LeoHIDTouchClient *);
  IOReturn method(uint32_t,IOExternalMethodArguments *);
@@ -176,11 +259,18 @@ bool IOHIDEventService::init(OSDictionary *dictionary)
  queueEpoch=lastUpEpoch=lastUpEnqueued=lastUpTail=lastUpSequence=lastUpX=lastUpY=lastUpNotifyFlags=0;
  /* IORegistryEntry assigns its ID on attachToParent, after init. */
  lastUpTimestamp=0;serviceSender=0;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ lastContactNs=0;lastContactX=0;lastContactY=0;lastFingerID=0;
+ accelMode=false;accelExplicitRate=false;accelIntervalUs=100000U;accelLastNs=0;accelLastX=0;accelLastY=0;accelLastZ=0;accelEvents=0;
+#endif
  initResult=LEO_TOUCH_NOT_READY;
  return true;
 }
 void IOHIDEventService::publishSnapshot(void)
 {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(accelMode)return;
+#endif
  if(!OSCompareAndSwap(0,1,&leo_touch_observer_guard)){leo_touch_observer_lost();return;}
  serviceSender=getRegistryEntryID();
  LeoTouchObservation v={};v.version=IOS7_LEO_TOUCH_OBSERVATION_VERSION;v.known=1;
@@ -234,19 +324,57 @@ int IOHIDEventService::delayMicroseconds(void *,uint32_t microseconds)
 }
 bool IOHIDEventService::publishProperties(void)
 {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(accelMode){
+  setName("N31LIS3DHAccelerometer");setProperty("HIDServiceSupport",true);
+  setProperty("PrimaryUsagePage",0xff00U,32);setProperty("PrimaryUsage",3U,32);
+  setProperty("Built-In",true);setProperty("Transport","I2C");
+  setProperty("Product","N31 LIS3DH Accelerometer");
+  setProperty("Manufacturer","STMicroelectronics");
+  setProperty("VendorID",(unsigned long long)0,32);setProperty("ProductID",2,32);
+  setProperty("ReportInterval",(unsigned long long)accelIntervalUs,32);
+  setProperty("QueueSize",4096,32);
+  OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(1);
+  OSNumber *page=OSNumber::withNumber(0xff00U,32),*usage=OSNumber::withNumber(3U,32);
+  if(!pair || !pairs || !page || !usage){if(pair)pair->release();if(pairs)pairs->release();if(page)page->release();if(usage)usage->release();return false;}
+  pair->setObject("DeviceUsagePage",page);pair->setObject("DeviceUsage",usage);
+  pairs->setObject(pair);page->release();usage->release();pair->release();
+  setProperty("DeviceUsagePairs",pairs);pairs->release();
+  OSDictionary *plugins=OSDictionary::withCapacity(4);
+  OSString *path=OSString::withCString("IOHIDFamily.kext/PlugIns/IOHIDLib.plugin");
+  if(!plugins || !path){if(plugins)plugins->release();if(path)path->release();return false;}
+  plugins->setObject("7DDEECA8-A7B4-11DA-8A0E-0014519758EF",path);
+  plugins->setObject("FA12FA38-6F1A-11D4-BA0C-0005028F18D5",path);
+  plugins->setObject("0516B563-B15B-11DA-96EB-0014519758EF",path);
+  plugins->setObject("40A57A4E-26A0-11D8-9295-000A958A2C78",path);
+  setProperty("IOCFPlugInTypes",plugins);path->release();plugins->release();return true;
+ }
+#endif
  setName("IOS7LeoType2ATouch");setProperty("HIDServiceSupport",true);
  setProperty("IOS7LabBackend","HTC Leo physical Type2A I2C native HID queue");
  setProperty("PrimaryUsagePage",13,32);setProperty("PrimaryUsage",4,32);
  setProperty("Built-In",true);setProperty("DisplayIntegrated",true);
  setProperty("Transport","I2C");setProperty("Product","HTC Leo Type2A touch");
  setProperty("Manufacturer","HD2 legacy lab");setProperty("VendorID",(unsigned long long)0,32);
- setProperty("ProductID",1,32);setProperty("ReportInterval",20000,32);setProperty("QueueSize",4096,32);
- OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(1);
+ setProperty("ProductID",1,32);setProperty("ReportInterval",8000,32);setProperty("QueueSize",4096,32);
+ OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(2);
  OSNumber *page=OSNumber::withNumber(13,32),*usage=OSNumber::withNumber(4,32);
  if(!pair || !pairs || !page || !usage){if(pair)pair->release();if(pairs)pairs->release();if(page)page->release();if(usage)usage->release();return false;}
  pair->setObject("DeviceUsagePage",page);pair->setObject("DeviceUsage",usage);
- pairs->setObject(pair);setProperty("DeviceUsagePairs",pairs);
- page->release();usage->release();pair->release();pairs->release();
+ pairs->setObject(pair);
+ page->release();usage->release();pair->release();
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ {
+  OSDictionary *bpair=OSDictionary::withCapacity(2);
+  OSNumber *bpage=OSNumber::withNumber(12,32),*busage=OSNumber::withNumber(1,32);
+  if(bpair && bpage && busage){
+   bpair->setObject("DeviceUsagePage",bpage);bpair->setObject("DeviceUsage",busage);
+   pairs->setObject(bpair);
+  }
+  if(bpage)bpage->release();if(busage)busage->release();if(bpair)bpair->release();
+ }
+#endif
+ setProperty("DeviceUsagePairs",pairs);pairs->release();
  OSDictionary *plugins=OSDictionary::withCapacity(4);
  OSString *path=OSString::withCString("IOHIDFamily.kext/PlugIns/IOHIDLib.plugin");
  if(!plugins || !path){if(plugins)plugins->release();if(path)path->release();return false;}
@@ -262,7 +390,21 @@ bool IOHIDEventService::start(IOService *provider)
  lock=IOLockAlloc();queue=new IOS7LeoHIDQueue;
  if(!lock || !queue || !queue->initWithCapacity(4096))return false;
  queueMemory=queue->getMemoryDescriptor();if(!queueMemory)return false;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(accelMode){
+  loop=IOWorkLoop::workLoop();timer=IOTimerEventSource::timerEventSource(this,tick);
+  if(!loop || !timer || loop->addEventSource(timer)!=kIOReturnSuccess)return false;
+  if(!publishProperties())return false;
+  if(timer->setTimeoutMS(20)!=kIOReturnSuccess)return false;
+  IOLog("N31AccelHID: published IOHIDEventService usage=0xff00/0x0003 (LIS3DH)\n");
+  return true;
+ }
+#endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ static const uint32_t physical[LEO_TOUCH_REGIONS]={0x3d200000U,0x3c500000U,0x3cf00000U,0x39700000U};
+#else
  static const uint32_t physical[LEO_TOUCH_REGIONS]={0xa9900000U,0xa8600000U,0xa9000000U,0xa9100000U};
+#endif
  for(unsigned n=0;n<LEO_TOUCH_REGIONS;n++){
   device[n]=IOMemoryDescriptor::withPhysicalAddress(physical[n],4096,kIODirectionInOut);
   mapping[n]=device[n]?device[n]->map(kIOMapInhibitCache):0;
@@ -280,8 +422,35 @@ bool IOHIDEventService::start(IOService *provider)
  loop=IOWorkLoop::workLoop();timer=IOTimerEventSource::timerEventSource(this,tick);
  if(!loop || !timer || loop->addEventSource(timer)!=kIOReturnSuccess)return false;
  if(!publishProperties())return false;
- if(timer->setTimeoutMS(20)!=kIOReturnSuccess)return false;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(!accelMode && loop->getThread()){
+  /* Promote SPI2 touch polling to RT Time-Constraint policy (tight 1.0ms
+   * constraint) so finger samples arrive at a steady 200 Hz even during heavy
+   * SpringBoard RenderServer animations without any preemption jitter.
+   * Never promote accelMode to RT — accelerometer polling must not preempt UI! */
+  AbsoluteTime p_abs, c_abs, x_abs;
+  nanoseconds_to_absolutetime(5000000ULL, &p_abs);
+  nanoseconds_to_absolutetime(300000ULL, &c_abs);
+  nanoseconds_to_absolutetime(1000000ULL, &x_abs);
+  uint64_t p64 = 0, c64 = 0, x64 = 0;
+  memcpy(&p64, &p_abs, sizeof(p64));
+  memcpy(&c64, &c_abs, sizeof(c64));
+  memcpy(&x64, &x_abs, sizeof(x64));
+  thread_time_constraint_policy_data_t trt = {
+   (uint32_t)p64, (uint32_t)c64, (uint32_t)x64, TRUE
+  };
+  (void)thread_policy_set(loop->getThread(), THREAD_TIME_CONSTRAINT_POLICY,
+                          (thread_policy_t)&trt, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+ }
+ if(timer->setTimeoutMS(8)!=kIOReturnSuccess)return false;
+#else
+ if(timer->setTimeoutMS(10)!=kIOReturnSuccess)return false;
+#endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ IOLog("IOS7LEO TOUCH service-ready usage13/4 physical240x432 native204B queue4096; SPI2\n");
+#else
  IOLog("IOS7LEO TOUCH service-ready usage13/4 physical480x800 native204B queue4096; not-gesture-proof\n");
+#endif
  return true;
 }
 void IOHIDEventService::free(void)
@@ -294,11 +463,41 @@ void IOHIDEventService::free(void)
  }
  if(lock)IOLockFree(lock);IOService::free();
 }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern "C" int n31_display_is_on(void);
+extern "C" int n31_is_real_hw(void);
+extern "C" void n31_activity_kick(void);
+static uint64_t gN31LastTouchActivityNs = 0;
+static bool gN31LastContactInjected = false;
+#endif
+
 void IOHIDEventService::tick(OSObject *owner,IOTimerEventSource *source)
 {
  IOHIDEventService *service=OSDynamicCast(IOHIDEventService,owner);
  if(service)service->poll();
- IOReturn result=source->setTimeoutMS(20);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ int disp_on = n31_display_is_on();
+ UInt32 nextMs;
+ if (service && service->accelMode) {
+  if (!disp_on || !service->opened || service->accelIntervalUs == 0U) nextMs = disp_on ? 200U : 500U;
+  else {
+   nextMs = service->accelIntervalUs / 1000U;
+   if (nextMs < 20U) nextMs = 20U;
+   if (nextMs > 200U) nextMs = 200U;
+  }
+ } else if (!disp_on) {
+  /* Screen OFF/locked: pause SPI2 touch polling; keep 80 ms PMU/remote button check */
+  nextMs = 80U;
+ } else if (service && service->previousDown) {
+  nextMs = 5U; /* 200 Hz buttery drag/scroll while touching */
+ } else {
+  uint64_t now = mach_absolute_time();
+  nextMs = (gN31LastTouchActivityNs && (now - gN31LastTouchActivityNs) < 1500000000ULL) ? 8U : 16U;
+ }
+ IOReturn result=source->setTimeoutMS(nextMs);
+#else
+ IOReturn result=source->setTimeoutMS(10);
+#endif
  static unsigned logs;if(result!=kIOReturnSuccess && logs<1U){++logs;IOLog("IOS7LEO TOUCH rearm-error=%x; no further polling claimed\n",result);}
 }
 void IOHIDEventService::commitPacket(void)
@@ -319,9 +518,91 @@ void IOHIDEventService::commitPacket(void)
  previousDown=down;lastPacket=pendingPacket;lastValid=true;pending=false;
  publishSnapshot();
 }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static bool n31_enqueue_touch_packet(IOS7LeoHIDQueue *queue, const LeoHIDPacket *pkt)
+{
+ if (!queue || !pkt || !queue->sane()) return false;
+ int wmode = n31_hid_wire_mode();
+ if (wmode == 5) {
+  N31IOS9HIDTouchPacket p9;
+  n31_convert_touch_to_ios9(pkt, &p9);
+  return queue->enqueue(&p9, sizeof(p9));
+ } else if (wmode == 4) {
+  N31IOS8HIDTouchPacket p8;
+  n31_convert_touch_to_ios8(pkt, &p8);
+  return queue->enqueue(&p8, sizeof(p8));
+ } else if (wmode == 3) {
+  N31IOS6HIDTouchPacket p6;
+  n31_convert_touch_to_ios6(pkt, &p6);
+  return queue->enqueue(&p6, sizeof(p6));
+ } else if (wmode == 2) {
+  N31IOS43HIDTouchPacket p43;
+  n31_convert_touch_to_ios43(pkt, &p43);
+  return queue->enqueue(&p43, sizeof(p43));
+ } else if (wmode == 1) {
+  N31IOS2HIDTouchPacket p4;
+  size_t p4sz = n31_convert_touch_to_ios4_ex(pkt, &p4);
+  return queue->enqueue(&p4, p4sz);
+ }
+ return queue->enqueue((void *)pkt, sizeof(*pkt));
+}
+#endif
+
 void IOHIDEventService::poll(void)
 {
  IOLockLock(lock);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(accelMode){
+  if(opened && accelIntervalUs > 0U && n31_display_is_on()){
+   uint64_t now = mach_absolute_time();
+   uint64_t intervalNs = (uint64_t)accelIntervalUs * 1000ULL;
+   if(now - accelLastNs >= intervalNs){
+    accelLastNs = now;
+    int32_t ax=0, ay=0, az=0;
+    if(n31_accel_read_xyz(&ax, &ay, &az)){
+     int32_t dx = ax - accelLastX; if (dx < 0) dx = -dx;
+     int32_t dy = ay - accelLastY; if (dy < 0) dy = -dy;
+     int32_t dz = az - accelLastZ; if (dz < 0) dz = -dz;
+     /* When no app explicitly requested streaming ReportInterval, suppress stationary
+      * noise (<0.05g) so idle backboardd/syslogd stay at 0% CPU on real S5L8740! */
+     if (!accelExplicitRate && accelEvents > 0U && dx < 3276 && dy < 3276 && dz < 3276) {
+      IOLockUnlock(lock);
+      return;
+     }
+     accelLastX = ax; accelLastY = ay; accelLastZ = az;
+     bool aok = false;
+     int wmode = n31_hid_wire_mode();
+     if(wmode >= 4){
+      N31IOS8HIDAccelPacket ap8;
+      aok = n31_make_ios8_accel_packet(ax, ay, az, now, getRegistryEntryID(), &ap8) &&
+            queue->sane() && queue->enqueue(&ap8, sizeof(ap8));
+     }else if(wmode == 3){
+      N31IOS6HIDAccelPacket ap6;
+      aok = n31_make_ios6_accel_packet(ax, ay, az, now, &ap6) &&
+            queue->sane() && queue->enqueue(&ap6, sizeof(ap6));
+     }else if(wmode == 2){
+      N31IOS43HIDAccelPacket ap43;
+      aok = n31_make_ios43_accel_packet(ax, ay, az, now, getRegistryEntryID(), &ap43) &&
+            queue->sane() && queue->enqueue(&ap43, sizeof(ap43));
+     }else{
+      N31IOS4HIDAccelPacket ap;
+      aok = n31_make_ios4_accel_packet(ax, ay, az, now, getRegistryEntryID(), &ap) &&
+            queue->sane() && queue->enqueue(&ap, sizeof(ap));
+     }
+     if(aok){
+      ++accelEvents;
+      if(accelEvents <= 4U){
+       IOLog("N31AccelHID: enqueued #%u q16=(%d,%d,%d) interval=%uus\n",
+             accelEvents, (int)ax, (int)ay, (int)az, (unsigned)accelIntervalUs);
+      }
+     }
+    }
+   }
+  }
+  IOLockUnlock(lock);
+  return;
+ }
+#endif
  UInt32 head=queue->readerHead();
  if(head!=observedHead){
   leo_touch_inc(&readerProgress);
@@ -332,9 +613,158 @@ void IOHIDEventService::poll(void)
   * no new input/read errors. Observation never initiates hardware reads. */
  publishSnapshot();
  if(pending && opened){
-  if(!queue->sane() || !queue->enqueue(&pendingPacket,sizeof(pendingPacket))){leo_touch_inc(&queueFailures);publishSnapshot();IOLockUnlock(lock);return;}
+  bool enq_ok=false;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+  enq_ok = n31_enqueue_touch_packet(queue, &pendingPacket);
+#else
+  enq_ok=queue->sane() && queue->enqueue(&pendingPacket,sizeof(pendingPacket));
+#endif
+  if(!enq_ok){leo_touch_inc(&queueFailures);publishSnapshot();IOLockUnlock(lock);return;}
   commitPacket();
  }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if(opened && !pending){
+  uint16_t bpage=0,busage=0;uint32_t bdown=0;
+  for(unsigned bn=0;bn<4 && (n31_pmu_poll_button(&bpage,&busage,&bdown) || n31_mikey_poll_button(&bpage,&busage,&bdown));bn++){
+   bool ok=false;
+   int wmode = n31_hid_wire_mode();
+   if(wmode == 5 && gN31DetectedIOSMajor >= 10U){
+    N31IOS10HIDButtonPacket bkt10;
+    ok=n31_make_ios10_button_packet(bpage,busage,bdown,mach_absolute_time(),getRegistryEntryID(),&bkt10) &&
+       queue->sane() && queue->enqueue(&bkt10,sizeof(bkt10));
+   }else if(wmode == 3){
+    N31IOS6HIDButtonPacket bkt6;
+    ok=n31_make_ios6_button_packet(bpage,busage,bdown,mach_absolute_time(),&bkt6) &&
+       queue->sane() && queue->enqueue(&bkt6,sizeof(bkt6));
+   }else if(wmode == 2){
+    N31IOS43HIDButtonPacket bkt43;
+    ok=n31_make_ios43_button_packet(bpage,busage,bdown,mach_absolute_time(),getRegistryEntryID(),&bkt43) &&
+       queue->sane() && queue->enqueue(&bkt43,sizeof(bkt43));
+   }else if(wmode == 1){
+    N31IOS4HIDButtonPacket bkt4;
+    ok=n31_make_ios4_button_packet(bpage,busage,bdown,mach_absolute_time(),getRegistryEntryID(),&bkt4) &&
+       queue->sane() && queue->enqueue(&bkt4,sizeof(bkt4));
+   }else{
+    N31HIDButtonPacket bkt;
+    ok=n31_make_button_packet(bpage,busage,bdown,mach_absolute_time(),getRegistryEntryID(),&bkt) &&
+       queue->sane() && queue->enqueue(&bkt,sizeof(bkt));
+   }
+   if(ok){
+    IOLog("IOS7LEO BTN enqueued page=0x%x usage=0x%x down=%u\n",(unsigned)bpage,(unsigned)busage,(unsigned)bdown);
+   }
+  }
+  if (!n31_display_is_on()) {
+   gN31InjHead = gN31InjTail;
+  }
+  while (gN31InjHead != gN31InjTail && !pending) {
+   uint16_t ix = gN31InjRing[gN31InjHead].x;
+   uint16_t iy = gN31InjRing[gN31InjHead].y;
+   uint32_t idown = gN31InjRing[gN31InjHead].down;
+   gN31InjHead = (gN31InjHead + 1u) & 31u;
+   if (leo_touch_make_hid_packet(ix, iy, idown, previousDown,
+       mach_absolute_time(), getRegistryEntryID(), &pendingPacket)) {
+    state.last_x = ix; state.last_y = iy; ++state.sequence;
+    bool tok = n31_enqueue_touch_packet(queue, &pendingPacket);
+    if (tok) {
+     lastContactX = ix; lastContactY = iy;
+     lastContactNs = idown ? mach_absolute_time() : 0;
+     gN31LastContactInjected = idown ? true : false;
+     commitPacket();
+    } else {
+     pending = true;
+     break;
+    }
+   }
+  }
+ }
+#endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ if (!n31_display_is_on()) {
+  if (opened && !pending && previousDown) {
+   if (leo_touch_make_hid_packet(lastContactX, lastContactY, 0, true,
+       mach_absolute_time(), getRegistryEntryID(), &pendingPacket)) {
+    if (n31_enqueue_touch_packet(queue, &pendingPacket)) commitPacket();
+   }
+   lastContactNs = 0;
+  }
+  IOLockUnlock(lock);
+  return;
+ }
+ for(unsigned drain=0;drain<4U;drain++){
+  LeoTouchReport report;int result=leo_touch_transport_poll(&state,&report);
+  if(result>0){
+   gN31LastTouchActivityNs = mach_absolute_time();
+   n31_activity_kick();
+  }
+  if(result<0){
+   publishSnapshot();
+   if(transferLogs<4U){++transferLogs;IOLog("IOS7LEO TOUCH poll-error=%d stage=%u status=%08x diagnostic=%08x; no-synthetic-up\n",result,state.stage,state.last_status,state.last_diagnostic);}
+   break;
+  }
+  if(result==0){
+   /* Real touch hardware streams continuously every 8-16 ms while a finger is down
+    * and goes silent on lift; using a 52 ms lost-contact grace on real silicon avoids
+    * synthetic touch-UP taps during brief Spotlight/FBO layout pauses while keeping
+    * crisp flick velocity (1500 ms for USB-injected drags or NanoEmu motionless holds). */
+   uint64_t lost_ns = (!gN31LastContactInjected && n31_is_real_hw()) ? 52000000ULL : 1500000000ULL;
+   if(drain==0 && opened && !pending && previousDown && lastContactNs &&
+      (mach_absolute_time()-lastContactNs)>=lost_ns){
+    uint64_t up_ts = (!gN31LastContactInjected && n31_is_real_hw())
+        ? (lastContactNs + 4000000ULL)
+        : mach_absolute_time();
+    if (lastValid && up_ts <= lastPacket.header.timeStamp + 1000000ULL)
+        up_ts = lastPacket.header.timeStamp + 1000000ULL;
+    if(leo_touch_make_hid_packet(lastContactX,lastContactY,0,true,
+       up_ts,getRegistryEntryID(),&pendingPacket)){
+     if(n31_enqueue_touch_packet(queue, &pendingPacket)) commitPacket();
+    }
+    state.last_contacts = 0;
+    gN31LastContactInjected = false;
+    lastContactNs=0;
+   }
+   break;
+  }
+  publishSnapshot();
+  if(packetLogs<32U){
+   ++packetLogs;IOLog("IOS7LEO TOUCH real-report seq=%u x=%u y=%u down=%u contacts=%u raw=%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
+    report.sequence,(unsigned)report.x,(unsigned)report.y,(unsigned)report.down,(unsigned)report.contacts,
+    report.raw[0],report.raw[1],report.raw[2],report.raw[3],report.raw[4],report.raw[5],report.raw[6],report.raw[7],report.raw[8]);
+  }
+  if(!opened){previousDown=false;lastContactNs=0;gN31LastContactInjected=false;continue;}
+  if(!report.down && !previousDown){lastContactNs=0;gN31LastContactInjected=false;continue;}
+  /* If the touch controller switched finger ID or signaled a fresh DOWN (raw[1]==3) while previousDown
+   * was still true (missed UP during CPU load), emit UP for the previous contact first. */
+  if(previousDown && report.down && (report.raw[0]!=lastFingerID || report.raw[1]==3U)){
+   if(leo_touch_make_hid_packet(lastContactX,lastContactY,0,true,
+      mach_absolute_time(),getRegistryEntryID(),&pendingPacket)){
+    if(n31_enqueue_touch_packet(queue, &pendingPacket)) commitPacket();
+   }
+  }
+  uint64_t ts = mach_absolute_time();
+  if (lastValid && ts <= lastPacket.header.timeStamp + 1000000ULL) {
+   ts = lastPacket.header.timeStamp + 1000000ULL;
+  }
+  if(!leo_touch_make_hid_packet(report.x,report.y,report.down,previousDown,
+   ts,getRegistryEntryID(),&pendingPacket)){break;}
+  bool enq_ok = n31_enqueue_touch_packet(queue, &pendingPacket);
+  if(!enq_ok){
+   pending=true;
+   leo_touch_inc(&queueFailures);publishSnapshot();
+   if(queueErrors<4U){++queueErrors;IOLog("IOS7LEO TOUCH queue-full-or-invalid; retained pending actual contact, no new hardware read\n");}
+   break;
+  }else{
+   commitPacket();
+   if(report.down){
+    lastFingerID=report.raw[0];lastContactX=report.x;lastContactY=report.y;
+    lastContactNs=mach_absolute_time();
+    gN31LastContactInjected=false;
+   }else{
+    gN31LastContactInjected=false;
+    lastContactNs=0;
+   }
+  }
+ }
+#else
  LeoTouchReport report;int result=leo_touch_transport_poll(&state,&report);
  if(result<0){
   publishSnapshot();
@@ -352,11 +782,13 @@ void IOHIDEventService::poll(void)
  if(!report.down && !previousDown){IOLockUnlock(lock);return;}
  if(!leo_touch_make_hid_packet(report.x,report.y,report.down,previousDown,
   mach_absolute_time(),getRegistryEntryID(),&pendingPacket)){IOLockUnlock(lock);return;}
- if(!queue->sane() || !queue->enqueue(&pendingPacket,sizeof(pendingPacket))){
+ bool enq_ok=queue->sane() && queue->enqueue(&pendingPacket,sizeof(pendingPacket));
+ if(!enq_ok){
   pending=true;
   leo_touch_inc(&queueFailures);publishSnapshot();
   if(queueErrors<4U){++queueErrors;IOLog("IOS7LEO TOUCH queue-full-or-invalid; retained pending actual contact, no new hardware read\n");}
  }else commitPacket();
+#endif
  IOLockUnlock(lock);
 }
 void IOHIDEventService::closeReader(void)
@@ -397,7 +829,6 @@ IOReturn IOHIDEventService::method(uint32_t selector,IOExternalMethodArguments *
  static unsigned logs;if(logs<12U){++logs;IOLog("IOS7LEO TOUCH method=%u sin=%u stin=%u sout=%u stout=%u\n",selector,args->scalarInputCount,args->structureInputSize,args->scalarOutputCount,args->structureOutputSize);}
  if((selector==0 || selector==1) && args->scalarInputCount==1 && args->scalarInput &&
   !args->structureInputSize && !args->scalarOutputCount && !args->structureOutputSize){
-  if(args->scalarInput[0])return kIOReturnUnsupported;
   IOLockLock(lock);
   if(selector==0){if(!opened){closeReader();opened=true;}}
   else closeReader();
@@ -475,13 +906,39 @@ IOReturn IOHIDEventService::newUserClient(task_t task,void *security,UInt32 type
  OSDictionary *properties,IOUserClient **handler)
 {
  static unsigned logs;if(logs<8U){++logs;IOLog("IOS7LEO TOUCH client type=%u pid=%d\n",type,proc_selfpid());}
- if(type || !handler)return kIOReturnBadArgument;*handler=0;
+ /* iOS 7/8 uses type=0; iOS 9/10 IOHIDFamily uses 'HIDD' (0x48494444) */
+ if((type && type != 0x48494444U) || !handler)return kIOReturnBadArgument;*handler=0;
  IOS7LeoHIDTouchClient *client=new IOS7LeoHIDTouchClient;if(!client)return kIOReturnNoMemory;
  if(!client->initWithTask(task,security,type,properties)){client->release();return kIOReturnNoMemory;}
  if(!client->attach(this)){client->release();return kIOReturnError;}
  if(!client->start(this)){client->detach(this);client->release();return kIOReturnExclusiveAccess;}
  *handler=client;return kIOReturnSuccess;
 }
+#if defined(BOARD_CONFIG_S5L8740_N31)
+IOReturn IOHIDEventService::setProperties(OSObject *properties)
+{
+ OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
+ if(dict){
+  OSNumber *ri = OSDynamicCast(OSNumber, dict->getObject("ReportInterval"));
+  if(ri){
+   uint32_t us = ri->unsigned32BitValue();
+   IOLockLock(lock);
+   if(accelMode){
+    if(us == 0U){ accelIntervalUs = 0U; accelExplicitRate = false; }
+    else if(us < 20000U){ accelIntervalUs = 20000U; accelExplicitRate = true; }
+    else if(us > 500000U){ accelIntervalUs = 500000U; accelExplicitRate = true; }
+    else { accelIntervalUs = us; accelExplicitRate = true; }
+    setProperty("ReportInterval", (unsigned long long)accelIntervalUs, 32);
+    static unsigned riLogs;
+    if(riLogs < 8U){ ++riLogs; IOLog("N31AccelHID: ReportInterval=%u -> %u us\n", (unsigned)us, (unsigned)accelIntervalUs); }
+   }
+   IOLockUnlock(lock);
+   return kIOReturnSuccess;
+  }
+ }
+ return IOService::setProperties(properties);
+}
+#endif
 void ios7leo_register_hid_touch(IOService *platform)
 {
  IOHIDEventService *service=new IOHIDEventService;if(!service)return;
@@ -490,5 +947,18 @@ void ios7leo_register_hid_touch(IOService *platform)
   service->registerService();service->notePublished();IOLog("IOS7LEO TOUCH published actual Type2A service\n");
  }else if(attached)service->detach(platform);
  service->release();
+#if defined(BOARD_CONFIG_S5L8740_N31)
+ IOHIDEventService *accel=new IOHIDEventService;
+ if(accel){
+  if(accel->init()){
+   accel->setAccelMode(true);
+   bool aatt=accel->attach(platform);
+   if(aatt && accel->start(platform)){
+    accel->registerService();
+   }else if(aatt)accel->detach(platform);
+  }
+  accel->release();
+ }
+#endif
 }
 #endif

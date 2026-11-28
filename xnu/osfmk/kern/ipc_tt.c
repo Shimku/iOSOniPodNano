@@ -863,6 +863,13 @@ task_get_special_port(
 	    case TASK_ACCESS_PORT:
 		port = ipc_port_copy_send(task->itk_task_access);
 		break;
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	    case 10: /* TASK_DEBUG_CONTROL_PORT (iOS 10+) */
+	    case 11: /* TASK_RESOURCE_NOTIFY_PORT (iOS 10+) */
+		port = IP_NULL;
+		break;
+#endif
 			
 	    default:
                itk_unlock(task);
@@ -922,6 +929,14 @@ task_set_special_port(
 	    case TASK_ACCESS_PORT:
 		whichp = &task->itk_task_access;
 		break;
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	    case 10: /* TASK_DEBUG_CONTROL_PORT */
+	    case 11: /* TASK_RESOURCE_NOTIFY_PORT */
+		if (IP_VALID(port))
+			ipc_port_release_send(port);
+		return KERN_SUCCESS;
+#endif
 		
 	    default:
 		return KERN_INVALID_ARGUMENT;

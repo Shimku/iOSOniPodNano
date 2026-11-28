@@ -1,4 +1,4 @@
-# HTC HD2 integration/publication changes: Garysss123, 2026-10-04. Original license notices are preserved.
+/* HTC HD2 integration/publication changes: Garysss123, 2026-10-04. Original license notices are preserved. */
 /*
  * Copyright (c) 1999-2009 Apple Inc. All rights reserved.
  *

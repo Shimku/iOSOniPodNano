@@ -52,6 +52,43 @@ static int ios7lab_iokit_request32(unsigned char *message, size_t length)
     return 1;
 }
 
+/* iOS 5/6/7 ARM32 io_connect_method_var_output (2872) has 64-bit ool_input /
+ * ool_input_size (24-byte tail instead of 16-byte native tail). Reply has no
+ * mach_vm_size_t and matches native XNU unchanged. */
+static int ios7lab_iokit_var_output_request32(unsigned char *message, size_t length)
+{
+    uint32_t scalars, bytes, tail[6], native_tail[4];
+    size_t offset;
+    if (length < 68 || length > 68 + 128 + 4096 ||
+        ios7lab_wire_get(message + 4) != length ||
+        ios7lab_wire_get(message + 20) != 2872 ||
+        (ios7lab_wire_get(message) & 0x80000000U) || message[28] != 1)
+        return 0;
+    scalars = ios7lab_wire_get(message + 36);
+    if (scalars > 16)
+        return 0;
+    offset = 40 + 8 * scalars;
+    if (offset + 4 > length)
+        return 0;
+    bytes = ios7lab_wire_get(message + offset);
+    if (bytes > 4096)
+        return 0;
+    offset += 4 + ((bytes + 3U) & ~3U);
+    if (offset + 24 != length)
+        return 0;
+    memcpy(tail, message + offset, sizeof(tail));
+    if (tail[1] || tail[3])
+        return 0;
+    native_tail[0] = tail[0];
+    native_tail[1] = tail[2];
+    native_tail[2] = tail[4];
+    native_tail[3] = tail[5];
+    memcpy(message + offset, native_tail, sizeof(native_tail));
+    memset(message + length - 8, 0, 8);
+    ios7lab_wire_put(message + 4, (uint32_t)length - 8);
+    return 1;
+}
+
 static int ios7lab_iokit_reply64(unsigned char *message, size_t capacity)
 {
     uint32_t length, bytes, scalars;
@@ -81,6 +118,72 @@ static int ios7lab_iokit_reply64(unsigned char *message, size_t capacity)
     return 1;
 }
 
+/* iOS 4.x (Darwin 10) ARM32 io_connect_method (2865) has 32-bit OOL sizes
+ * matching native xnu-hd2, EXCEPT scalar_output precedes inband_output in
+ * both request tail counts and reply payload (swapped in Darwin 11+). */
+static int n31_ios4_iokit_request(unsigned char *message, size_t length)
+{
+    uint32_t scalars, bytes, s_cnt, b_cnt;
+    size_t offset;
+    if (length < 68 || length > 68 + 128 + 4096 ||
+        ios7lab_wire_get(message + 4) != length ||
+        ios7lab_wire_get(message + 20) != 2865 ||
+        (ios7lab_wire_get(message) & 0x80000000U) || message[28] != 1)
+        return 0;
+    scalars = ios7lab_wire_get(message + 36);
+    if (scalars > 16)
+        return 0;
+    offset = 40 + 8 * scalars;
+    if (offset + 4 > length)
+        return 0;
+    bytes = ios7lab_wire_get(message + offset);
+    if (bytes > 4096)
+        return 0;
+    offset += 4 + ((bytes + 3U) & ~3U);
+    if (offset + 24 != length)
+        return 0;
+    /* Swap tail[2] (iOS4 scalar_outputCnt) <-> tail[3] (iOS4 inband_outputCnt) */
+    s_cnt = ios7lab_wire_get(message + offset + 8);
+    b_cnt = ios7lab_wire_get(message + offset + 12);
+    ios7lab_wire_put(message + offset + 8, b_cnt);
+    ios7lab_wire_put(message + offset + 12, s_cnt);
+    return 1;
+}
+
+static int n31_ios4_iokit_reply(unsigned char *message, size_t capacity)
+{
+    uint32_t length, bytes, scalars, bytes_aligned, sc_block_len, inb_block_len;
+    unsigned char sc_tmp[4 + 16 * 8];
+    size_t off_sc;
+    if (capacity < 48)
+        return 0;
+    length = ios7lab_wire_get(message + 4);
+    if (length < 48 || length > 48 + 4096 + 128 || length > capacity ||
+        ios7lab_wire_get(message + 20) != 2965 ||
+        ios7lab_wire_get(message + 32) != 0 ||
+        (ios7lab_wire_get(message) & 0x80000000U))
+        return 0;
+    bytes = ios7lab_wire_get(message + 36);
+    if (bytes > 4096)
+        return 0;
+    bytes_aligned = (bytes + 3U) & ~3U;
+    inb_block_len = 4U + bytes_aligned;
+    off_sc = 36U + inb_block_len;
+    if (off_sc + 4U > length)
+        return 0;
+    scalars = ios7lab_wire_get(message + off_sc);
+    if (scalars > 16)
+        return 0;
+    sc_block_len = 4U + 8U * scalars;
+    if (off_sc + sc_block_len + 4U != length)
+        return 0;
+    /* Move scalar_output block before inband_output block; ool_output_size stays last */
+    memcpy(sc_tmp, message + off_sc, sc_block_len);
+    memmove(message + 36U + sc_block_len, message + 36U, inb_block_len);
+    memcpy(message + 36U, sc_tmp, sc_block_len);
+    return 1;
+}
+
 /* mach_port_get_context's request is unchanged; only successful reply widens. */
 static int ios7lab_context_request(unsigned char *message, size_t length)
 {
@@ -106,6 +209,72 @@ static int ios7lab_context_reply64(unsigned char *message, size_t capacity)
         return 0;
     ios7lab_wire_put(message + 40, 0);
     ios7lab_wire_put(message + 4, 44);
+    return 1;
+}
+
+/* iOS 7-10 ARM32 io_connect_map_memory_into_task (2863) carries 64-bit
+ * mach_vm_address_t and mach_vm_size_t (76-byte kernel-normalized request,
+ * 52-byte reply), whereas native ARM32 XNU MIG expects 32-bit fields (68-byte
+ * request, 44-byte reply). */
+static int n31_iokit_map_memory_request32(unsigned char *message, size_t length)
+{
+    uint32_t addr_lo, addr_hi, size_lo, size_hi, flags;
+    if (length != 76 ||
+        ios7lab_wire_get(message + 4) != 76 ||
+        ios7lab_wire_get(message + 20) != 2863 ||
+        !(ios7lab_wire_get(message) & 0x80000000U) ||
+        ios7lab_wire_get(message + 24) != 1 ||
+        message[39] != 0 || message[38] != 17 || message[48] != 1)
+        return 0;
+    addr_lo = ios7lab_wire_get(message + 56);
+    addr_hi = ios7lab_wire_get(message + 60);
+    size_lo = ios7lab_wire_get(message + 64);
+    size_hi = ios7lab_wire_get(message + 68);
+    flags   = ios7lab_wire_get(message + 72);
+    if (addr_hi || size_hi)
+        return 0;
+    ios7lab_wire_put(message + 56, addr_lo);
+    ios7lab_wire_put(message + 60, size_lo);
+    ios7lab_wire_put(message + 64, flags);
+    memset(message + 68, 0, 8);
+    ios7lab_wire_put(message + 4, 68);
+    return 1;
+}
+
+static int n31_iokit_map_memory_reply64(unsigned char *message, size_t capacity)
+{
+    uint32_t addr32, size32;
+    if (capacity < 52 ||
+        ios7lab_wire_get(message + 4) != 44 ||
+        ios7lab_wire_get(message + 20) != 2963 ||
+        ios7lab_wire_get(message + 32) != 0 ||
+        (ios7lab_wire_get(message) & 0x80000000U))
+        return 0;
+    addr32 = ios7lab_wire_get(message + 36);
+    size32 = ios7lab_wire_get(message + 40);
+    ios7lab_wire_put(message + 36, addr32);
+    ios7lab_wire_put(message + 40, 0);
+    ios7lab_wire_put(message + 44, size32);
+    ios7lab_wire_put(message + 48, 0);
+    ios7lab_wire_put(message + 4, 52);
+    return 1;
+}
+
+/* iOS 7-10 ARM32 io_connect_unmap_memory_from_task (2864) carries 64-bit
+ * mach_vm_address_t (64-byte kernel-normalized request vs 60-byte native).
+ * Reply is 36 bytes unchanged. */
+static int n31_iokit_unmap_memory_request32(unsigned char *message, size_t length)
+{
+    if (length != 64 ||
+        ios7lab_wire_get(message + 4) != 64 ||
+        ios7lab_wire_get(message + 20) != 2864 ||
+        !(ios7lab_wire_get(message) & 0x80000000U) ||
+        ios7lab_wire_get(message + 24) != 1 ||
+        message[39] != 0 || message[38] != 17 || message[48] != 1 ||
+        ios7lab_wire_get(message + 60) != 0)
+        return 0;
+    ios7lab_wire_put(message + 60, 0);
+    ios7lab_wire_put(message + 4, 60);
     return 1;
 }
 #endif

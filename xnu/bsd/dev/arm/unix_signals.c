@@ -156,8 +156,12 @@ void sendsig(struct proc *p, user_addr_t ua_catcher, int sig, int mask, __unused
     }
 
     /*
-     * Set up the stack.
+     * Set up the stack. Guard against sp underflow / kernel-VA wraparound
+     * (ARM copyout treats dst >= 0x80000000 as kernel-space without TH_RECOVER).
      */
+    if (ua_sp < 0x1000U || ua_sp >= 0x40000000U)
+        goto bad;
+
     ua_sp -= UC_FLAVOR_SIZE;
     ua_mctxp = ua_sp;
 
@@ -171,6 +175,8 @@ void sendsig(struct proc *p, user_addr_t ua_catcher, int sig, int mask, __unused
      * Align the stack pointer.
      */
     ua_sp = TRUNC_DOWN32(ua_sp, C_32_STK_ALIGN);
+    if (ua_sp < 0x1000U || ua_sp >= 0x40000000U)
+        goto bad;
 
     /*
      * Build the signal context to be used by sigreturn.

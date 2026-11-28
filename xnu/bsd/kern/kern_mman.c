@@ -270,8 +270,13 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 			alloc_flags = fd & (VM_FLAGS_ALIAS_MASK | VM_FLAGS_SUPERPAGE_MASK |
 					    VM_FLAGS_PURGABLE);
 			if (alloc_flags != fd) {
-				/* reject if there are any extra flags */
-				return EINVAL;
+				/* iPhone OS 1.x (Darwin 9) libSystem malloc passes low flag/tag bits
+				 * (e.g. fd=1) to MAP_ANON mmap; Darwin 9 masked them without EINVAL. */
+				extern volatile uint32_t gN31DetectedIOSMajor;
+				if (gN31DetectedIOSMajor != 1U) {
+					/* reject if there are any extra flags */
+					return EINVAL;
+				}
 			}
 		}
 			

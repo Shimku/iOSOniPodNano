@@ -106,6 +106,9 @@ extern void proc_dirty_end(struct proc *p);
 
 extern unsigned int    vm_page_free_count;
 extern unsigned int    vm_page_active_count;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#include <arm/ios7_compat.h>
+#endif
 extern unsigned int    vm_page_inactive_count;
 extern unsigned int    vm_page_throttled_count;
 extern unsigned int    vm_page_purgeable_count;
@@ -180,12 +183,15 @@ static void memorystatus_check_pressure_reset(void);
 
 #endif /* CONFIG_JETSAM */
 
+#if CONFIG_FREEZE || VM_PRESSURE_EVENTS
+static unsigned int memorystatus_suspended_count = 0;
+#endif
+
 /* Freeze */
 
 #if CONFIG_FREEZE
 
 static unsigned int memorystatus_suspended_resident_count = 0;
-static unsigned int memorystatus_suspended_count = 0;
 
 boolean_t memorystatus_freeze_enabled = FALSE;
 int memorystatus_freeze_wakeup = 0;
@@ -520,6 +526,10 @@ memorystatus_remove_node(memorystatus_node *node)
 
 	if (node->state & kProcessSuspended) {
 		memorystatus_suspended_resident_count -= node->resident_pages;
+	}
+#endif
+#if CONFIG_FREEZE || VM_PRESSURE_EVENTS
+	if (node->state & kProcessSuspended) {
 		memorystatus_suspended_count--;
 	}
 #endif
@@ -808,6 +818,8 @@ memorystatus_on_suspend(int pid)
 			node->resident_pages = pages;
 			memorystatus_suspended_resident_count += pages;
 		}
+#endif
+#if CONFIG_FREEZE || VM_PRESSURE_EVENTS
 		memorystatus_suspended_count++;
 #endif
 
@@ -829,6 +841,8 @@ memorystatus_on_resume(int pid)
 			memorystatus_frozen_count--;
 		}
 		memorystatus_suspended_resident_count -= node->resident_pages;
+#endif
+#if CONFIG_FREEZE || VM_PRESSURE_EVENTS
 		memorystatus_suspended_count--;
 #endif
 
@@ -869,9 +883,70 @@ memorystatus_thread(void *param __unused, wait_result_t wr __unused)
 		(void)thread_block((thread_continue_t)memorystatus_thread);
 	}
 
-	/*  Pick next idle exit victim. For now, just iterate through; ideally, this would be be more intelligent. */
+	/*  Pick next idle exit victim(s). On 64 MiB N31, drain all clean expired idle daemons
+	 *  in one pass so heavy background daemons (assetsd/calaccessd/tccd/securityd) promptly
+	 *  return their RAM to clean dyld_shared_cache page cache, while keeping lsd/installd
+	 *  warm (zpager-compressed ~600 KiB) so app launches NEVER pay a 2.5s cold respawn! */
 	current_time = mach_absolute_time();
-	
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	for (int sweep = 0; sweep < 8; sweep++) {
+		victim_pid = -1;
+		lck_mtx_lock(memorystatus_list_mlock);
+		TAILQ_FOREACH(node, &memorystatus_list, link) {
+			if ((node->state & kProcessSupportsIdleExit) && !(node->state & (kProcessDirty|kProcessIgnoreIdleExit))) {
+				if (current_time >= node->clean_time) {
+					victim_pid = node->pid;
+					break;
+				}
+			}
+		}
+		lck_mtx_unlock(memorystatus_list_mlock);
+		if (-1 == victim_pid)
+			break;
+		{
+			proc_t p = proc_find(victim_pid);
+			if (p != NULL) {
+				boolean_t kill = FALSE;
+				boolean_t keep_warm = FALSE;
+				proc_dirty_start(p);
+				if ((p->p_dirty & (P_DIRTY_ALLOW_IDLE_EXIT|P_DIRTY_IS_DIRTY|P_DIRTY_TERMINATED)) == (P_DIRTY_ALLOW_IDLE_EXIT)) {
+					if (ios7_compat_ios_ver() >= 8) {
+						/* Keep core iOS 8+ daemons (assertiond/lsd/BTServer) alive on 64 MiB N31 */
+						kill = FALSE;
+					} else if (p->p_comm &&
+					           (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "installd") == 0)) {
+						/* App launches invoke lsd/installd; keep warm to avoid 16 MiB/2.5s cold respawn */
+						keep_warm = TRUE;
+						kill = FALSE;
+					} else {
+						p->p_dirty |= P_DIRTY_TERMINATED;
+						kill = TRUE;
+					}
+				}
+				proc_dirty_end(p);
+				if (keep_warm) {
+					lck_mtx_lock(memorystatus_list_mlock);
+					TAILQ_FOREACH(node, &memorystatus_list, link) {
+						if (node->pid == victim_pid) {
+							node->state |= kProcessIgnoreIdleExit;
+							break;
+						}
+					}
+					lck_mtx_unlock(memorystatus_list_mlock);
+					proc_rele(p);
+					continue;
+				}
+				if (TRUE == kill) {
+					printf("memorystatus_thread: idle exiting pid %d [%s]\n", victim_pid, (p->p_comm ? p->p_comm : "(unknown)"));
+					psignal(p, SIGKILL);
+				}
+				proc_rele(p);
+				if (!kill)
+					break;
+			}
+		}
+	}
+#else
 	/* Set a cutoff so that we don't idle exit processes that went recently clean */
 	
 	lck_mtx_lock(memorystatus_list_mlock);
@@ -908,6 +983,7 @@ memorystatus_thread(void *param __unused, wait_result_t wr __unused)
 			proc_rele(p);
 		}
 	}
+#endif
 
  	assert_wait(&memorystatus_wakeup, THREAD_UNINT);
 	(void)thread_block((thread_continue_t)memorystatus_thread);
@@ -1193,6 +1269,14 @@ memorystatus_kill_top_proc(boolean_t any, uint32_t cause)
 }
 
 int memorystatus_kill_top_proc_from_VM(void) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* On 64 MiB N31, vm_pageout_scan's forced-reactivate heuristic can fire
+	 * during heavy HFS metadata writes even when >3 MiB of clean pages remain,
+	 * killing lsd mid-boot and triggering an lsd+installd respawn storm. */
+	if (memorystatus_available_pages > 768) {
+		return 0;
+	}
+#endif
 	return memorystatus_kill_top_proc(TRUE, kMemorystatusFlagsKilledVM);
 }
 
@@ -1827,6 +1911,11 @@ memorystatus_update_levels_locked(void) {
 	if (memorystatus_jetsam_policy & kPolicyMoreFree) {
 		memorystatus_available_pages_critical += memorystatus_jetsam_policy_offset_pages_more_free;
 	}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (ios7_compat_ios_ver() >= 8 && memorystatus_available_pages_critical > 384) {
+		memorystatus_available_pages_critical = 384;
+	}
+#endif
 }
 
 static int

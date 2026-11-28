@@ -592,9 +592,10 @@ parse_machfile(
 	for (pass = 1; pass <= 3; pass++) {
 
 		/*
-		 * Check that the entry point is contained in an executable segments
+		 * Check that the entry point is contained in an executable segment
+		 * (skip during VM_MAP_NULL / THREAD_NULL preflight passes for PIE dyld).
 		 */ 
-		if ((pass == 3) && (result->validentry == 0)) {
+		if ((pass == 3) && (result->validentry == 0) && (thread != THREAD_NULL)) {
 			thread_state_initialize(thread);
 			ret = LOAD_FAILURE;
 			break;
@@ -651,6 +652,7 @@ parse_machfile(
 						   slide,
 						   result);
 				break;
+			case LC_THREAD:
 			case LC_UNIXTHREAD:
 				if (pass != 1)
 					break;

@@ -224,6 +224,17 @@ void sleh_fatal_exception(abort_information_context_t * arm_ctx, char *message)
     printf("Control registers:\n"
            "  ttbcr: 0x%08x  ttbr0:  0x%08x  ttbr1:  0x%08x\n",
            ttbcr, ttbr0, ttbr1);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    kprintf("FATAL EXCEPTION: %s pc=0x%08x lr=0x%08x sp=0x%08x cpsr=0x%08x fsr=0x%08x far=0x%08x\n",
+            message ? message : "?",
+            arm_ctx ? arm_ctx->pc : 0u, arm_ctx ? arm_ctx->lr : 0u,
+            arm_ctx ? arm_ctx->sp : 0u, arm_ctx ? arm_ctx->cpsr : 0u,
+            arm_ctx ? arm_ctx->fsr : 0u, arm_ctx ? arm_ctx->far : 0u);
+    {
+        extern void n31_panic_halt(void);
+        n31_panic_halt();
+    }
+#endif
     Debugger("fatal exception");
     printf("We are hanging here ...\n");
 
@@ -274,6 +285,224 @@ ios7leo_installd_fault(thread_t thread, const abort_information_context_t *ctx,
 #include "ios7leo_data_abort037.h"
 #include "IOS7LeoAppFault057.h"
 #endif
+
+/*
+ * Emulate user-mode ARM/Thumb unaligned LDM/STM/LDRD/STRD faults (needed for
+ * ARMv6 iPhone OS 1.x/2.x binaries where gcc-4.0 emits LDM/STM/LDRD/STRD on
+ * 2-byte aligned buffers, e.g. CoreFoundation binary plist writer).
+ * Returns TRUE if emulated and PC advanced, FALSE if unhandled.
+ */
+static uint32_t arm_ctx_get_reg(const abort_information_context_t *ctx, unsigned reg)
+{
+    if (reg < 13u) return ctx->r[reg];
+    if (reg == 13u) return ctx->sp;
+    if (reg == 14u) return ctx->lr;
+    return ctx->pc + ((ctx->cpsr & 0x20u) ? 4u : 8u);
+}
+
+static void arm_ctx_set_reg(abort_information_context_t *ctx, unsigned reg, uint32_t val)
+{
+    if (reg < 13u) ctx->r[reg] = val;
+    else if (reg == 13u) ctx->sp = val;
+    else if (reg == 14u) ctx->lr = val;
+    else ctx->pc = val;
+}
+
+static boolean_t
+arm_emulate_user_alignment_fault(abort_information_context_t *ctx, uint32_t dfar)
+{
+    (void)dfar;
+    if (ctx->cpsr & 0x20u) {
+        /* Thumb 16-bit LDMIA / STMIA: 1100 L Rn[2:0] reglist[7:0] */
+        uint16_t insn16 = 0;
+        if (copyin((user_addr_t)ctx->pc, &insn16, sizeof(insn16)) != 0)
+            return FALSE;
+        if ((insn16 & 0xf000u) == 0xc000u) {
+            unsigned is_load = (insn16 >> 11) & 1u;
+            unsigned rn = (insn16 >> 8) & 7u;
+            unsigned reglist = insn16 & 0xffu;
+            uint32_t addr = arm_ctx_get_reg(ctx, rn);
+            unsigned i;
+            for (i = 0; i < 8u; i++) {
+                if (!(reglist & (1u << i))) continue;
+                uint32_t v;
+                if (is_load) {
+                    if (copyin((user_addr_t)addr, &v, 4) != 0) return FALSE;
+                    arm_ctx_set_reg(ctx, i, v);
+                } else {
+                    v = arm_ctx_get_reg(ctx, i);
+                    if (copyout(&v, (user_addr_t)addr, 4) != 0) return FALSE;
+                }
+                addr += 4u;
+            }
+            if (!is_load || !(reglist & (1u << rn)))
+                arm_ctx_set_reg(ctx, rn, addr);
+            ctx->pc += 2u;
+            return TRUE;
+        }
+        /* Thumb-2 32-bit instructions: hw1[15:11] in {0x1d, 0x1e, 0x1f} */
+        if ((insn16 & 0xe000u) == 0xe000u && (insn16 & 0x1800u) != 0u) {
+            uint16_t hw1 = insn16, hw2 = 0;
+            if (copyin((user_addr_t)(ctx->pc + 2u), &hw2, sizeof(hw2)) != 0)
+                return FALSE;
+            /* Thumb-2 LDRD / STRD (immediate): 1110 100 P U 1 W L Rn | Rt Rt2 imm8 */
+            if ((hw1 & 0xfe40u) == 0xe840u) {
+                unsigned p_bit = (hw1 >> 8) & 1u;
+                unsigned u_bit = (hw1 >> 7) & 1u;
+                unsigned w_bit = (hw1 >> 5) & 1u;
+                unsigned is_load = (hw1 >> 4) & 1u;
+                if (p_bit || w_bit) {
+                    unsigned rn = hw1 & 0xfu;
+                    unsigned rt = (hw2 >> 12) & 0xfu;
+                    unsigned rt2 = (hw2 >> 8) & 0xfu;
+                    uint32_t imm32 = ((uint32_t)(hw2 & 0xffu)) << 2;
+                    uint32_t base = (rn == 15u) ? ((ctx->pc + 4u) & ~3u) : arm_ctx_get_reg(ctx, rn);
+                    uint32_t offset_addr = u_bit ? (base + imm32) : (base - imm32);
+                    uint32_t addr = p_bit ? offset_addr : base;
+                    if (is_load) {
+                        uint32_t v0 = 0, v1 = 0;
+                        if (copyin((user_addr_t)addr, &v0, 4) != 0) return FALSE;
+                        if (copyin((user_addr_t)(addr + 4u), &v1, 4) != 0) return FALSE;
+                        arm_ctx_set_reg(ctx, rt, v0);
+                        arm_ctx_set_reg(ctx, rt2, v1);
+                        if (w_bit && rn != rt && rn != rt2)
+                            arm_ctx_set_reg(ctx, rn, offset_addr);
+                    } else {
+                        uint32_t v0 = arm_ctx_get_reg(ctx, rt);
+                        uint32_t v1 = arm_ctx_get_reg(ctx, rt2);
+                        if (copyout(&v0, (user_addr_t)addr, 4) != 0) return FALSE;
+                        if (copyout(&v1, (user_addr_t)(addr + 4u), 4) != 0) return FALSE;
+                        if (w_bit)
+                            arm_ctx_set_reg(ctx, rn, offset_addr);
+                    }
+                    ctx->pc += 4u;
+                    return TRUE;
+                }
+            }
+            /* Thumb-2 LDM.W / STM.W (0xe880) and LDMDB / STMDB (0xe900) */
+            if ((hw1 & 0xffc0u) == 0xe880u || (hw1 & 0xffc0u) == 0xe900u) {
+                unsigned is_db = ((hw1 & 0xffc0u) == 0xe900u);
+                unsigned w_bit = (hw1 >> 5) & 1u;
+                unsigned is_load = (hw1 >> 4) & 1u;
+                unsigned rn = hw1 & 0xfu;
+                unsigned reglist = hw2;
+                unsigned count = 0, i;
+                for (i = 0; i < 16u; i++)
+                    if (reglist & (1u << i)) count++;
+                uint32_t base = arm_ctx_get_reg(ctx, rn);
+                uint32_t addr = is_db ? (base - 4u * count) : base;
+                uint32_t new_pc = ctx->pc + 4u;
+                boolean_t loaded_pc = FALSE;
+                for (i = 0; i < 16u; i++) {
+                    if (!(reglist & (1u << i))) continue;
+                    uint32_t v;
+                    if (is_load) {
+                        if (copyin((user_addr_t)addr, &v, 4) != 0) return FALSE;
+                        if (i == 15u) {
+                            new_pc = v & ~1u;
+                            if (v & 1u) ctx->cpsr |= 0x20u;
+                            else ctx->cpsr &= ~0x20u;
+                            loaded_pc = TRUE;
+                        } else {
+                            arm_ctx_set_reg(ctx, i, v);
+                        }
+                    } else {
+                        v = (i == 15u) ? (ctx->pc + 4u) : arm_ctx_get_reg(ctx, i);
+                        if (copyout(&v, (user_addr_t)addr, 4) != 0) return FALSE;
+                    }
+                    addr += 4u;
+                }
+                if (w_bit && (!is_load || !(reglist & (1u << rn))))
+                    arm_ctx_set_reg(ctx, rn, is_db ? (base - 4u * count) : (base + 4u * count));
+                ctx->pc = loaded_pc ? new_pc : (ctx->pc + 4u);
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+
+    uint32_t insn = 0;
+    if (copyin((user_addr_t)ctx->pc, &insn, sizeof(insn)) != 0)
+        return FALSE;
+
+    /* ARM LDM / STM: bits[27:25] = 100 */
+    if ((insn & 0x0e000000u) == 0x08000000u) {
+        unsigned p_bit = (insn >> 24) & 1u;
+        unsigned u_bit = (insn >> 23) & 1u;
+        unsigned w_bit = (insn >> 21) & 1u;
+        unsigned is_load = (insn >> 20) & 1u;
+        unsigned rn = (insn >> 16) & 0xfu;
+        unsigned reglist = insn & 0xffffu;
+        unsigned count = 0, i;
+        for (i = 0; i < 16u; i++)
+            if (reglist & (1u << i)) count++;
+        uint32_t base = arm_ctx_get_reg(ctx, rn);
+        uint32_t addr;
+        if (u_bit) {
+            addr = p_bit ? (base + 4u) : base;
+        } else {
+            addr = p_bit ? (base - 4u * count) : (base - 4u * count + 4u);
+        }
+        uint32_t new_pc = ctx->pc + 4u;
+        boolean_t loaded_pc = FALSE;
+        for (i = 0; i < 16u; i++) {
+            if (!(reglist & (1u << i))) continue;
+            uint32_t v;
+            if (is_load) {
+                if (copyin((user_addr_t)addr, &v, 4) != 0) return FALSE;
+                if (i == 15u) {
+                    new_pc = v & ~1u;
+                    if (v & 1u) ctx->cpsr |= 0x20u;
+                    else ctx->cpsr &= ~0x20u;
+                    loaded_pc = TRUE;
+                } else {
+                    arm_ctx_set_reg(ctx, i, v);
+                }
+            } else {
+                v = arm_ctx_get_reg(ctx, i);
+                if (copyout(&v, (user_addr_t)addr, 4) != 0) return FALSE;
+            }
+            addr += 4u;
+        }
+        if (w_bit && (!is_load || !(reglist & (1u << rn)))) {
+            arm_ctx_set_reg(ctx, rn, u_bit ? (base + 4u * count) : (base - 4u * count));
+        }
+        ctx->pc = loaded_pc ? new_pc : (ctx->pc + 4u);
+        return TRUE;
+    }
+
+    /* ARM LDRD / STRD: bits[27:25]=000, bit[20]=0, bits[7:4]=1101(LDRD) or 1111(STRD) */
+    if ((insn & 0x0e1000d0u) == 0x000000d0u) {
+        unsigned p_bit = (insn >> 24) & 1u;
+        unsigned u_bit = (insn >> 23) & 1u;
+        unsigned i_bit = (insn >> 22) & 1u;
+        unsigned w_bit = (insn >> 21) & 1u;
+        unsigned rn = (insn >> 16) & 0xfu;
+        unsigned rd = (insn >> 12) & 0xfu;
+        unsigned is_store = (insn >> 5) & 1u;
+        uint32_t off = i_bit ? (((insn >> 4) & 0xf0u) | (insn & 0xfu))
+                             : arm_ctx_get_reg(ctx, insn & 0xfu);
+        uint32_t base = arm_ctx_get_reg(ctx, rn);
+        uint32_t wb_addr = u_bit ? (base + off) : (base - off);
+        uint32_t ea = p_bit ? wb_addr : base;
+        uint32_t pair[2];
+        if (is_store) {
+            pair[0] = arm_ctx_get_reg(ctx, rd);
+            pair[1] = arm_ctx_get_reg(ctx, rd + 1u);
+            if (copyout(pair, (user_addr_t)ea, 8) != 0) return FALSE;
+        } else {
+            if (copyin((user_addr_t)ea, pair, 8) != 0) return FALSE;
+            arm_ctx_set_reg(ctx, rd, pair[0]);
+            arm_ctx_set_reg(ctx, rd + 1u, pair[1]);
+        }
+        if (!p_bit || w_bit)
+            arm_ctx_set_reg(ctx, rn, wb_addr);
+        ctx->pc += 4u;
+        return TRUE;
+    }
+
+    return FALSE;
+}
 
 static int __abort_count = 0;
 void sleh_abort(void *context, int reason)
@@ -330,11 +559,14 @@ void sleh_abort(void *context, int reason)
     __abort_count++;
 
     /*
-     * Panic if it's an alignment fault?
+     * Panic if it's a kernel-mode alignment fault. User-mode alignment faults
+     * (DFSR FS=1, including writes 0x801) are emulated in the user-mode handler.
      */
-    if ((ifsr == 1) || (dfsr == 1)) {
+    if ((arm_ctx->cpsr & 0x1Fu) != 0x10u &&
+        (((ifsr & 0x40fu) == 1u) || ((dfsr & 0x40fu) == 1u))) {
         sleh_fatal_exception(arm_ctx, "sleh_abort: alignment fault");
     }
+
 
     if (!kernel_map) {
         sleh_fatal_exception(arm_ctx,
@@ -346,6 +578,20 @@ void sleh_abort(void *context, int reason)
     }
 
     if(ml_at_interrupt_context()) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        extern volatile uint32_t gN31IrqEnterCnt, gN31IrqExitCnt;
+        uint32_t cur_cpsr = 0;
+        __asm__ volatile("mrs %0, cpsr" : "=r"(cur_cpsr));
+        void *bp = (thread && thread->task) ? thread->task->bsd_info : NULL;
+        debug_mode = TRUE;
+        kprintf("N31_ABORT_INTR: int_lvl=%d preempt=%d cur_cpsr=0x%08x reason=%d irq_in=%u irq_out=%u proc=%s(%d) pc=0x%08x far=0x%08x fsr=0x%08x\n",
+                current_cpu_datap()->cpu_interrupt_level,
+                get_preemption_level(),
+                cur_cpsr, reason,
+                (unsigned)gN31IrqEnterCnt, (unsigned)gN31IrqExitCnt,
+                bp ? proc_name_address(bp) : "?", bp ? proc_pid(bp) : -1,
+                arm_ctx ? arm_ctx->pc : 0u, arm_ctx ? arm_ctx->far : 0u, arm_ctx ? arm_ctx->fsr : 0u);
+#endif
         sleh_fatal_exception(arm_ctx, "sleh_abort: Abort in interrupt handler");
     }
 
@@ -493,6 +739,21 @@ void sleh_abort(void *context, int reason)
              */
         case SLEH_ABORT_TYPE_PREFETCH_ABORT:{
                 /*
+                 * ARMv7 BKPT instruction raises a prefetch abort with IFSR FS[4:0]=0x2 (debug event).
+                 * Without checking IFSR, vm_fault() returns KERN_SUCCESS on the mapped page and
+                 * retries BKPT in an infinite 100%-CPU loop! Deliver EXC_BREAKPOINT instead.
+                 */
+                if ((ifsr & 0x40fu) == 0x2u) {
+                    __abort_count--;
+                    exception_type = EXC_BREAKPOINT;
+                    exception_subcode = 1; /* EXC_ARM_BREAKPOINT */
+                    printf("%s[%d]: usermode BKPT pc=0x%08x lr=0x%08x\n",
+                           proc_name_address(thread->task->bsd_info),
+                           proc_pid(thread->task->bsd_info),
+                           arm_ctx->pc, arm_ctx->lr);
+                    break;
+                }
+                /*
                  * Attempt to fault it. Same as data except address comes from IFAR.
                  */
                 vm_map_t map;
@@ -513,13 +774,13 @@ void sleh_abort(void *context, int reason)
                              THREAD_UNINT, NULL, vm_map_trunc_page(0));
 
                 /*
-                 * Additionally, see if we can fault one page higher as the instruction
-                 * may be on a page split boundary. libobjc and all require this???
-                 *
-                 * Prefaulting the instruction before allows the prefetch mechanism
-                 * to not abort.
+                 * Only prefault the next page when a 32-bit Thumb-2 instruction actually
+                 * straddles a 4 KiB page boundary (Thumb bit set and offset == 0xffe).
+                 * Calling vm_fault(..., VM_PROT_EXECUTE) unconditionally for >= 0xff0
+                 * falsely triggers NX faults when an ARM stub at 0x...ffc sits right
+                 * before a read-write __DATA segment (e.g. BTServer _write at 0x144ffc).
                  */
-                if((arm_ctx->pc & 0xfff) >= 0xff0)
+                if ((arm_ctx->cpsr & 0x20u) && ((arm_ctx->pc & 0xfffu) == 0xffeu))
                     vm_fault(map, vm_map_trunc_page(arm_ctx->pc) + PAGE_SIZE,
                              (VM_PROT_EXECUTE | VM_PROT_READ), FALSE,
                              THREAD_UNINT, NULL, vm_map_trunc_page(0));
@@ -595,6 +856,20 @@ void sleh_abort(void *context, int reason)
                  */
                 assert(get_preemption_level() == 0);
                 __abort_count--;
+                if ((dfsr & 0x40fu) == 0x1u) {
+                    /* User-mode alignment fault (e.g. ARMv6 unaligned LDM/STM/LDRD/STRD). */
+                    ml_set_interrupts_enabled(TRUE);
+                    if (arm_emulate_user_alignment_fault(arm_ctx, dfar)) {
+                        return;
+                    }
+                    printf("%s[%d]: unhandled user alignment fault pc=0x%08x far=0x%08x fsr=0x%08x cpsr=0x%08x\n",
+                           proc_name_address(thread->task->bsd_info),
+                           proc_pid(thread->task->bsd_info),
+                           arm_ctx->pc, dfar, dfsr, arm_ctx->cpsr);
+                    exception_type = EXC_BAD_ACCESS;
+                    exception_subcode = EXC_ARM_DA_ALIGN;
+                    break;
+                }
                 code =
                     vm_fault(map, vm_map_trunc_page(dfar),
                              (dfsr & 0x800) ? (VM_PROT_READ | VM_PROT_WRITE)
@@ -754,6 +1029,10 @@ void sleh_abort(void *context, int reason)
  *
  * Handle irqs and pass them over to the platform expert.
  */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+volatile uint32_t gN31IrqEnterCnt = 0;
+volatile uint32_t gN31IrqExitCnt = 0;
+#endif
 boolean_t irq_handler(void *context)
 {
     /*
@@ -763,6 +1042,9 @@ boolean_t irq_handler(void *context)
     assert(datap);
 #if defined(BOARD_CONFIG_QSD8250_LEO)
     ios7lab_irq_observe(context);
+#endif
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    gN31IrqEnterCnt++;
 #endif
     datap->cpu_interrupt_level++;
 
@@ -780,6 +1062,9 @@ boolean_t irq_handler(void *context)
      * Go.
      */
     datap->cpu_interrupt_level--;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    gN31IrqExitCnt++;
+#endif
 
     __enable_preemption();
 
@@ -794,11 +1079,241 @@ void irq_iokit_dispatch(uint32_t irq)
     }
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern uint32_t n31_vfp_get_fpexc(void);
+extern uint32_t n31_vfp_get_fpscr(void);
+extern void n31_vfp_set_fpscr(uint32_t fpscr);
+extern uint32_t n31_vfp_scalar_f32_op(uint32_t op_id, uint32_t wd, uint32_t wn, uint32_t wm);
+extern void n31_vfp_scalar_f64_op(uint32_t op_id, uint32_t *d_pair, const uint32_t *n_pair, const uint32_t *m_pair);
+
+static boolean_t n31_eval_arm_cond(uint32_t cond, uint32_t cpsr)
+{
+    uint32_t N = (cpsr >> 31) & 1u;
+    uint32_t Z = (cpsr >> 30) & 1u;
+    uint32_t C = (cpsr >> 29) & 1u;
+    uint32_t V = (cpsr >> 28) & 1u;
+    switch (cond & 0xfu) {
+    case 0x0: return Z != 0;
+    case 0x1: return Z == 0;
+    case 0x2: return C != 0;
+    case 0x3: return C == 0;
+    case 0x4: return N != 0;
+    case 0x5: return N == 0;
+    case 0x6: return V != 0;
+    case 0x7: return V == 0;
+    case 0x8: return (C != 0) && (Z == 0);
+    case 0x9: return (C == 0) || (Z != 0);
+    case 0xa: return N == V;
+    case 0xb: return N != V;
+    case 0xc: return (Z == 0) && (N == V);
+    case 0xd: return (Z != 0) || (N != V);
+    default:  return TRUE;
+    }
+}
+
+static boolean_t n31_emulate_vfp_short_vector(thread_t thread, arm_saved_state_t *arm_ctx, uint32_t insn)
+{
+    if ((insn & 0x0f000e10u) != 0x0e000a00u)
+        return FALSE;
+
+    uint32_t cond = insn >> 28;
+    if (cond == 0xfu)
+        return FALSE;
+
+    uint32_t fpscr = n31_vfp_get_fpscr();
+    uint32_t vlen = ((fpscr >> 16) & 7u) + 1u;
+    uint32_t vstride = (((fpscr >> 20) & 3u) == 3u) ? 2u : 1u;
+    if (vlen <= 1u && vstride == 1u)
+        return FALSE;
+
+    if (!n31_eval_arm_cond(cond, arm_ctx->cpsr)) {
+        arm_ctx->pc += 4u;
+        return TRUE;
+    }
+
+    uint32_t sz   = (insn >> 8) & 1u;
+    uint32_t opc1 = (((insn >> 23) & 1u) << 2) | ((insn >> 20) & 3u);
+    uint32_t opc3 = (insn >> 6) & 1u;
+    uint32_t opc2 = (insn >> 16) & 0xfu;
+    uint32_t Nbit = (insn >> 7) & 1u;
+
+    uint32_t raw_op = (opc1 << 1) | opc3;
+    uint32_t op_id;
+    if (raw_op <= 8u) {
+        op_id = raw_op;
+    } else if (raw_op == 15u && opc2 == 0u && Nbit == 0u) {
+        op_id = 9u;
+    } else if (raw_op == 15u && opc2 == 0u && Nbit == 1u) {
+        op_id = 10u;
+    } else if (raw_op == 15u && opc2 == 1u && Nbit == 0u) {
+        op_id = 11u;
+    } else if (raw_op == 15u && opc2 == 1u && Nbit == 1u) {
+        op_id = 12u;
+    } else {
+        return FALSE;
+    }
+
+    vfp_context_save(&thread->machine.vfp_regs);
+    n31_vfp_set_fpscr(fpscr & ~0x00370000u);
+
+    if (!sz) {
+        uint32_t vd = (((insn >> 12) & 0xfu) << 1) | ((insn >> 22) & 1u);
+        uint32_t vn = (((insn >> 16) & 0xfu) << 1) | ((insn >> 7) & 1u);
+        uint32_t vm = ((insn & 0xfu) << 1) | ((insn >> 5) & 1u);
+        uint32_t count = (vd < 8u) ? 1u : vlen;
+        uint32_t vd_bank = vd & ~7u, vn_bank = vn & ~7u, vm_bank = vm & ~7u;
+        uint32_t d = vd, n = vn, m = vm;
+
+        for (uint32_t k = 0; k < count; ++k) {
+            thread->machine.vfp_regs.r[d] = n31_vfp_scalar_f32_op(
+                op_id,
+                thread->machine.vfp_regs.r[d],
+                thread->machine.vfp_regs.r[n],
+                thread->machine.vfp_regs.r[m]);
+            d = vd_bank | ((d + vstride) & 7u);
+            n = vn_bank | ((n + vstride) & 7u);
+            if (vm >= 8u) m = vm_bank | ((m + vstride) & 7u);
+        }
+    } else {
+        uint32_t vd = (((insn >> 22) & 1u) << 4) | ((insn >> 12) & 0xfu);
+        uint32_t vn = (((insn >> 7) & 1u) << 4) | ((insn >> 16) & 0xfu);
+        uint32_t vm = (((insn >> 5) & 1u) << 4) | (insn & 0xfu);
+        if (vd < 16u && vn < 16u && vm < 16u) {
+            uint32_t count = (vd < 4u) ? 1u : vlen;
+            uint32_t vd_bank = vd & ~3u, vn_bank = vn & ~3u, vm_bank = vm & ~3u;
+            uint32_t d = vd, n = vn, m = vm;
+            for (uint32_t k = 0; k < count; ++k) {
+                n31_vfp_scalar_f64_op(
+                    op_id,
+                    &thread->machine.vfp_regs.r[2u * d],
+                    &thread->machine.vfp_regs.r[2u * n],
+                    &thread->machine.vfp_regs.r[2u * m]);
+                d = vd_bank | ((d + vstride) & 3u);
+                n = vn_bank | ((n + vstride) & 3u);
+                if (vm >= 4u) m = vm_bank | ((m + vstride) & 3u);
+            }
+        }
+    }
+
+    thread->machine.vfp_regs.fpscr = fpscr;
+    vfp_context_load(&thread->machine.vfp_regs);
+    arm_ctx->pc += 4u;
+    return TRUE;
+}
+#endif
+
 /**
  * sleh_undef
  *
  * Handle undefined instructions and VFP usage.
  */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static inline boolean_t
+n31_arm_cond_passed(uint32_t cpsr, uint32_t cond)
+{
+    uint32_t n = (cpsr >> 31) & 1U;
+    uint32_t z = (cpsr >> 30) & 1U;
+    uint32_t c = (cpsr >> 29) & 1U;
+    uint32_t v = (cpsr >> 28) & 1U;
+    boolean_t pass;
+    switch (cond >> 1) {
+    case 0: pass = (z == 1U); break;               /* EQ / NE */
+    case 1: pass = (c == 1U); break;               /* CS / CC */
+    case 2: pass = (n == 1U); break;               /* MI / PL */
+    case 3: pass = (v == 1U); break;               /* VS / VC */
+    case 4: pass = (c == 1U && z == 0U); break;    /* HI / LS */
+    case 5: pass = (n == v); break;                /* GE / LT */
+    case 6: pass = (z == 0U && n == v); break;     /* GT / LE */
+    default: return TRUE;                          /* AL */
+    }
+    return (cond & 1U) ? !pass : pass;
+}
+
+static inline uint32_t
+n31_get_reg(const arm_saved_state_t *ctx, uint32_t reg)
+{
+    if (reg <= 12U) return ctx->r[reg];
+    if (reg == 13U) return ctx->sp;
+    if (reg == 14U) return ctx->lr;
+    return ctx->pc;
+}
+
+static inline void
+n31_set_reg(arm_saved_state_t *ctx, uint32_t reg, uint32_t val)
+{
+    if (reg <= 12U) ctx->r[reg] = val;
+    else if (reg == 13U) ctx->sp = val;
+    else if (reg == 14U) ctx->lr = val;
+}
+
+static boolean_t
+n31_emulate_idiv(arm_saved_state_t *arm_ctx, boolean_t is_thumb, uint32_t raw_insn, uint16_t raw16_hi)
+{
+    boolean_t is_signed = FALSE;
+    uint32_t rd = 0, rn = 0, rm = 0;
+    boolean_t exec = TRUE;
+
+    if (is_thumb) {
+        uint16_t hw1 = (uint16_t)raw_insn;
+        uint16_t hw2 = raw16_hi;
+        if ((hw1 & 0xfff0U) == 0xfb90U && (hw2 & 0xf0f0U) == 0xf0f0U) {
+            is_signed = TRUE;
+        } else if ((hw1 & 0xfff0U) == 0xfbb0U && (hw2 & 0xf0f0U) == 0xf0f0U) {
+            is_signed = FALSE;
+        } else {
+            return FALSE;
+        }
+        rn = hw1 & 0xfU;
+        rd = (hw2 >> 8) & 0xfU;
+        rm = hw2 & 0xfU;
+        uint32_t cpsr = arm_ctx->cpsr;
+        uint32_t it = ((cpsr >> 8) & 0xfcU) | ((cpsr >> 25) & 0x03U);
+        if ((it & 0x1fU) != 0U) {
+            exec = n31_arm_cond_passed(cpsr, it >> 4);
+            /* ARMv7 ITAdvance(): if IT[2:0] == 0 (last insn in IT block), clear IT to 0;
+             * otherwise shift IT[4:0] left by 1, preserving IT[7:5]. */
+            uint32_t new_it = ((it & 0x07U) == 0U) ? 0U : ((it & 0xe0U) | ((it << 1) & 0x1fU));
+            cpsr &= ~((0x3fU << 10) | (0x03U << 25));
+            cpsr |= ((new_it & 0xfcU) << 8) | ((new_it & 0x03U) << 25);
+            arm_ctx->cpsr = cpsr;
+        }
+    } else {
+        if ((raw_insn & 0x0ff0f0f0U) == 0x0710f010U) {
+            is_signed = TRUE;
+        } else if ((raw_insn & 0x0ff0f0f0U) == 0x0730f010U) {
+            is_signed = FALSE;
+        } else {
+            return FALSE;
+        }
+        exec = n31_arm_cond_passed(arm_ctx->cpsr, raw_insn >> 28);
+        rd = (raw_insn >> 16) & 0xfU;
+        rm = (raw_insn >> 8) & 0xfU;
+        rn = raw_insn & 0xfU;
+    }
+
+    if (exec) {
+        uint32_t vn = n31_get_reg(arm_ctx, rn);
+        uint32_t vm = n31_get_reg(arm_ctx, rm);
+        uint32_t res = 0U;
+        if (vm != 0U) {
+            if (is_signed) {
+                int32_t sn = (int32_t)vn;
+                int32_t sm = (int32_t)vm;
+                if (sn == (int32_t)0x80000000U && sm == -1)
+                    res = 0x80000000U;
+                else
+                    res = (uint32_t)(sn / sm);
+            } else {
+                res = vn / vm;
+            }
+        }
+        n31_set_reg(arm_ctx, rd, res);
+    }
+    arm_ctx->pc += 4U;
+    return TRUE;
+}
+#endif
+
 void sleh_undef(arm_saved_state_t * state)
 {
 /* IOS7LEO_DYLD_BEGIN */
@@ -852,6 +1367,76 @@ void sleh_undef(arm_saved_state_t * state)
          * Get the current instruction. Do not let the pmaps change.
          */
         spl_t spl = splhigh();
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        boolean_t is_thumb = (arm_ctx->cpsr & (1 << 5)) ? TRUE : FALSE;
+        uint32_t raw_insn = 0;
+        uint16_t raw16_hi = 0;
+        if (is_thumb) {
+            uint16_t raw16 = 0;
+            copyin((uint8_t *) (arm_ctx->pc & ~1U), &raw16, sizeof(raw16));
+            if ((raw16 & 0xf800U) >= 0xe800U)
+                copyin((uint8_t *) ((arm_ctx->pc & ~1U) + 2U), &raw16_hi, sizeof(raw16_hi));
+            raw_insn = raw16;
+            instruction = raw16;
+        } else {
+            copyin((uint8_t *) arm_ctx->pc, &raw_insn, sizeof(uint32_t));
+            instruction = OSSwapInt32(raw_insn);
+        }
+        splx(spl);
+
+        /* Emulate ARMv7s SDIV/UDIV before lazy VFP enable (Cortex-A5 lacks IDIV). */
+        if (n31_emulate_idiv(arm_ctx, is_thumb, raw_insn, raw16_hi))
+            return;
+
+        boolean_t is_trap_insn = FALSE;
+        if (is_thumb) {
+            /* Thumb-16 UDF (0xde00..0xdeff, notably 0xdefe __builtin_trap) */
+            if ((raw_insn & 0xff00U) == 0xde00U)
+                is_trap_insn = TRUE;
+        } else {
+            /* ARM UDF / __builtin_trap (0xe7ffdefe -> swapped 0xfedeffe7) */
+            if (instruction == 0xfedeffe7U || (raw_insn & 0x0ff000f0U) == 0x07f000f0U)
+                is_trap_insn = TRUE;
+        }
+
+        if (!is_trap_insn)
+        {
+            boolean_t vfp_intr = ml_set_interrupts_enabled(FALSE);
+            uint32_t cur_fpexc = n31_vfp_get_fpexc();
+            if (!thread->machine.vfp_enable || !(cur_fpexc & (1U << 30)))
+            {
+                /*
+                 * Lazy VFP/NEON enable on first FP/NEON instruction after context switch
+                 * (or recover if hardware FPEXC.EN drifted out of sync with vfp_enable).
+                 */
+                if (thread->machine.vfp_enable && !(cur_fpexc & (1U << 30))) {
+                    printf("N31 VFP desync recovered: vfp_en=1 fpexc=0x%08x pc=0x%08x\n",
+                           cur_fpexc, arm_ctx->pc);
+                }
+                thread->machine.vfp_dirty = 0;
+                vfp_enable_exception(TRUE);
+                vfp_context_load(&thread->machine.vfp_regs);
+                thread->machine.vfp_enable = TRUE;
+                ml_set_interrupts_enabled(vfp_intr);
+                return;
+            }
+            ml_set_interrupts_enabled(vfp_intr);
+        }
+        if (!is_trap_insn && !is_thumb && thread->machine.vfp_enable)
+        {
+            if (n31_emulate_vfp_short_vector(thread, arm_ctx, raw_insn))
+                return;
+        }
+        {
+            uint32_t dbg_fpexc = n31_vfp_get_fpexc();
+            uint32_t dbg_fpscr = (dbg_fpexc & (1U << 30)) ? n31_vfp_get_fpscr() : 0U;
+            uint32_t dbg_cpacr = 0;
+            __asm__ volatile("mrc p15, 0, %0, c1, c0, 2" : "=r"(dbg_cpacr));
+            printf("N31 undef: thumb=%d raw=0x%04x:%04x vfp_en=%d fpexc=0x%08x fpscr=0x%08x cpacr=0x%08x\n",
+                   is_thumb ? 1 : 0, raw_insn, raw16_hi, thread->machine.vfp_enable,
+                   dbg_fpexc, dbg_fpscr, dbg_cpacr);
+        }
+#else
         thumb_offset = (arm_ctx->cpsr & (1 << 5)) ? 1 : 0;
 
 /* IOS7LEO_DYLD_BEGIN */
@@ -893,6 +1478,7 @@ void sleh_undef(arm_saved_state_t * state)
             }
             return;
         }
+#endif
 
 
 /* IOS7LEO_DYLD_BEGIN */
@@ -918,6 +1504,44 @@ void sleh_undef(arm_saved_state_t * state)
                arm_ctx->pc, arm_ctx->cpsr);
         printf("dyld_all_image_info_addr: 0x%08x   dyld_all_image_info_size: 0x%08x\n",
             thread->task->all_image_info_addr, thread->task->all_image_info_size);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+        if ((instruction == 0xfedeffe7 || (is_thumb && (raw_insn & 0xff00U) == 0xde00U))) {
+            char trap_msg[192];
+            uint32_t stk[4] = {0, 0, 0, 0};
+            if (arm_ctx->sp >= 0x1000 && arm_ctx->sp < 0x80000000)
+                (void)copyin((user_addr_t)arm_ctx->sp, stk, sizeof(stk));
+            uint32_t ptrs[6] = { arm_ctx->r[0], arm_ctx->r[4], stk[0], stk[1], stk[2], stk[3] };
+            const char *names[6] = { "r0", "r4", "sp0", "sp1", "sp2", "sp3" };
+            for (int ti = 0; ti < 6; ti++) {
+                if (ptrs[ti] >= 0x1000 && ptrs[ti] < 0x80000000) {
+                    bzero(trap_msg, sizeof(trap_msg));
+                    if (copyin((user_addr_t)ptrs[ti], trap_msg, sizeof(trap_msg) - 1) == 0 &&
+                        trap_msg[0] >= 0x20 && trap_msg[0] < 0x7f) {
+                        printf("N31 trap_msg[%s]: %s\n", names[ti], trap_msg);
+                    }
+                }
+            }
+            uint32_t fp = arm_ctx->r[7];
+            printf("N31 bt:");
+            for (int fi = 0; fi < 6 && fp >= 0x1000 && fp < 0x80000000 && (fp & 3) == 0; fi++) {
+                uint32_t frame[2] = {0, 0};
+                if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0)
+                    break;
+                printf(" 0x%08x", frame[1]);
+                if (frame[0] <= fp)
+                    break;
+                fp = frame[0];
+            }
+            printf("\n");
+            if (arm_ctx->r[4] >= 0x1000 && arm_ctx->r[4] < 0x80000000 && (arm_ctx->r[4] & 0xfffU) == 0) {
+                uint32_t pg[8] = {0};
+                if (copyin((user_addr_t)arm_ctx->r[4], pg, sizeof(pg)) == 0) {
+                    printf("N31 page[0x%08x]: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                           arm_ctx->r[4], pg[0], pg[1], pg[2], pg[3], pg[4], pg[5], pg[6], pg[7]);
+                }
+            }
+        }
+#endif
 /* IOS7LEO_DYLD_BEGIN */
 #if defined(BOARD_CONFIG_QSD8250_LEO)
         }

@@ -443,6 +443,13 @@ cs_entitlements_blob_get(proc_t p, void **out_start, size_t *out_length)
 		error = EBADEXEC;
 		goto out;
 	}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (hash_size != SHA1_RESULTLEN) {
+		/* iOS 9/10 binaries use SHA-256 (hash_size == 32); return embedded blob. */
+		error = 0;
+		goto out;
+	}
+#endif
 	if (NULL == (computed_hash = kalloc(hash_size))) {
 		error = ENOMEM;
 		goto out;
@@ -464,6 +471,35 @@ out:
 	}
 	return error;
 }
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+const char *
+n31_cs_identity_get(proc_t p)
+{
+	struct cs_blob *blob_list_entry;
+	const CS_CodeDirectory *cd;
+	const char *base, *limit, *ident;
+	uint32_t ident_off;
+
+	if (NULL == p || NULL == p->p_textvp)
+		return NULL;
+	blob_list_entry = ubc_cs_blob_get(p->p_textvp, -1, p->p_textoff);
+	if (NULL == blob_list_entry || 0 == blob_list_entry->csb_mem_kaddr)
+		return NULL;
+	base = (const char *)blob_list_entry->csb_mem_kaddr;
+	limit = base + blob_list_entry->csb_mem_size;
+	cd = findCodeDirectory((const CS_SuperBlob *)base, base, limit);
+	if (NULL == cd)
+		return NULL;
+	ident_off = ntohl(cd->identOffset);
+	if (ident_off == 0)
+		return NULL;
+	ident = (const char *)cd + ident_off;
+	if (ident < (const char *)cd || ident >= limit)
+		return NULL;
+	return ident;
+}
+#endif
 
 /*
  * ENTITLEMENTS

@@ -42,6 +42,11 @@
 #define __ARM_PROCESSOR_CLASS_CORTEX_A8__ 1
 #endif
 
+/* ARMv7 Cortex-A5 (single-core ARMv7-A) for Apple iPod nano 7G (N31 / S5L8740). */
+#ifdef BOARD_CONFIG_S5L8740_N31
+#define __ARM_PROCESSOR_CLASS_CORTEX_A8__ 1
+#endif
+
 /* ARMv7 Cortex-A8 platforms. */
 
 #ifdef BOARD_CONFIG_S5L8920X

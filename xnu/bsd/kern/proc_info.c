@@ -1015,6 +1015,14 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 		case PROC_PIDTHREADID64INFO:
 			size = PROC_PIDTHREADID64INFO_SIZE;
 			break;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		case PROC_PIDUNIQIDENTIFIERINFO:
+			size = PROC_PIDUNIQIDENTIFIERINFO_SIZE;
+			break;
+		case PROC_PIDT_BSDINFOWITHUNIQID:
+			size = PROC_PIDT_BSDINFOWITHUNIQID_SIZE;
+			break;
+#endif
 		default:
 			return(EINVAL);
 	}
@@ -1026,7 +1034,11 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 		return(EOVERFLOW);
 	}
 
-	if ((flavor != PROC_PIDTBSDINFO) && (flavor != PROC_PIDPATHINFO) && (flavor != PROC_PIDT_SHORTBSDINFO)) {
+	if ((flavor != PROC_PIDTBSDINFO) && (flavor != PROC_PIDPATHINFO) && (flavor != PROC_PIDT_SHORTBSDINFO)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	    && (flavor != PROC_PIDT_BSDINFOWITHUNIQID) && (flavor != PROC_PIDUNIQIDENTIFIERINFO)
+#endif
+	) {
 		if ((p = proc_find(pid)) == PROC_NULL) {
 				error = ESRCH;
 				goto out;
@@ -1047,9 +1059,17 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 
 		case PROC_PIDT_SHORTBSDINFO:
 			shortversion = 1;
-		case PROC_PIDTBSDINFO: {
+		case PROC_PIDTBSDINFO:
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		case PROC_PIDUNIQIDENTIFIERINFO:
+		case PROC_PIDT_BSDINFOWITHUNIQID:
+#endif
+		{
 			struct proc_bsdinfo pbsd;
 			struct proc_bsdshortinfo pbsd_short;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			struct proc_bsdinfowithuniqid pbsd_uniqid;
+#endif
 
 			zombie = 0;
 			if (arg)
@@ -1077,6 +1097,16 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 			}
 			if (shortversion != 0) {
 				error = proc_pidshortbsdinfo(p, &pbsd_short, zombie);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			} else if (flavor == PROC_PIDT_BSDINFOWITHUNIQID || flavor == PROC_PIDUNIQIDENTIFIERINFO) {
+				bzero(&pbsd_uniqid, sizeof(pbsd_uniqid));
+				error = (flavor == PROC_PIDT_BSDINFOWITHUNIQID) ? proc_pidbsdinfo(p, &pbsd_uniqid.pbsd, zombie) : 0;
+				if (error == 0) {
+					bcopy(p->p_uuid, pbsd_uniqid.p_uniqidentifier.p_uuid, sizeof(pbsd_uniqid.p_uniqidentifier.p_uuid));
+					pbsd_uniqid.p_uniqidentifier.p_uniqueid = p->p_uniqueid;
+					pbsd_uniqid.p_uniqidentifier.p_puniqueid = (p->p_pptr != PROC_NULL) ? p->p_pptr->p_uniqueid : 0;
+				}
+#endif
 			} else {
 				error = proc_pidbsdinfo(p, &pbsd, zombie);
 			}
@@ -1091,6 +1121,16 @@ proc_pidinfo(int pid, int flavor, uint64_t arg, user_addr_t buffer, uint32_t  bu
 					error = copyout(&pbsd_short, buffer, sizeof(struct proc_bsdshortinfo));
 					if (error == 0)
 						*retval = sizeof(struct proc_bsdshortinfo);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				} else if (flavor == PROC_PIDT_BSDINFOWITHUNIQID) {
+					error = copyout(&pbsd_uniqid, buffer, sizeof(pbsd_uniqid));
+					if (error == 0)
+						*retval = sizeof(pbsd_uniqid);
+				} else if (flavor == PROC_PIDUNIQIDENTIFIERINFO) {
+					error = copyout(&pbsd_uniqid.p_uniqidentifier, buffer, sizeof(pbsd_uniqid.p_uniqidentifier));
+					if (error == 0)
+						*retval = sizeof(pbsd_uniqid.p_uniqidentifier);
+#endif
 				 } else {
 					error = copyout(&pbsd, buffer, sizeof(struct proc_bsdinfo));
 					if (error == 0)

@@ -149,8 +149,8 @@ EnterARM(invalidate_branch_target_cache)
     mov     r0, #0
     mcr     p15, 0, r0, c7, c5, 6
 #ifdef _ARM_ARCH_7
-    isb     sy
     dsb     sy
+    isb     sy
 #else
     mcr     p15, 0, r0, c7, c5, 4
     mcr     p15, 0, r0, c7, c10, 4
@@ -166,7 +166,11 @@ EnterARM(flush_mmu_tlb)
     mov     r0, #0
     mcr     p15, 0, r0, c8, c7, 0
     mcr     p15, 0, r0, c7, c5, 0
-#ifdef _ARM_ARCH_7
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    mcr     p15, 0, r0, c7, c5, 6
+    dsb     sy
+    isb     sy
+#elif defined(_ARM_ARCH_7)
     isb     sy
     dsb     sy
 #else
@@ -186,8 +190,8 @@ EnterARM(cache_initialize)
     mcr     p15, 0, r0, c7, c10, 4
 #endif
 
-    /* Enable L2 cache */
-#if defined(_ARM_ARCH_7) && !defined(BOARD_CONFIG_QSD8250_LEO)
+    /* Enable L2 cache (Cortex-A5 has no integrated L2; do not touch ACTLR bit 1) */
+#if defined(_ARM_ARCH_7) && !defined(BOARD_CONFIG_QSD8250_LEO) && !defined(BOARD_CONFIG_S5L8740_N31)
     mrc     p15, 0, r0, c1, c0, 1
     orr     r0, r0, #(1 << 1)
 
@@ -206,6 +210,10 @@ EnterARM(cache_initialize)
 
     /* Enable caching. */
     mrc     p15, 0, r0, c1, c0, 0
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    bic     r0, r0, #(1 << 1)   /* Clear SCTLR.A: allow ARMv7 unaligned accesses */
+    orr     r0, r0, #(1 << 10)  /* Set SCTLR.SW: enable ARMv6 SWP/SWPB for iOS 1.1.5 OSSpinLock */
+#endif
     orr     r0, r0, #(1 << 11)
     orr     r0, r0, #(1 << 12)
     orr     r0, r0, #(1 << 2)
@@ -214,11 +222,14 @@ EnterARM(cache_initialize)
     /* Clear caches */
     mov     r0, #0
     mcr     p15, 0, r0, c7, c5, 0
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    mcr     p15, 0, r0, c7, c5, 6
+#endif
 
     /* Clear prefetch buffer */
 #ifdef _ARM_ARCH_7
-    isb     sy
     dsb     sy
+    isb     sy
 #else
     mov     r0, #0
     mcr     p15, 0, r0, c7, c5, 4

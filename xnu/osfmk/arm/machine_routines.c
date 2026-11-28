@@ -377,7 +377,7 @@ void ml_static_mfree(vm_offset_t vaddr, vm_size_t size)
          vaddr_cur += PAGE_SIZE) {
         ppn = pmap_find_phys(kernel_pmap, vaddr_cur);
         if (ppn != (vm_offset_t)NULL) {
-#if !BOARD_CONFIG_QSD8250_LEO
+#if !BOARD_CONFIG_QSD8250_LEO && !BOARD_CONFIG_S5L8740_N31
                 kernel_pmap->pm_stats.resident_count++;
             if (kernel_pmap->pm_stats.resident_count >
                 kernel_pmap->pm_stats.resident_max) {

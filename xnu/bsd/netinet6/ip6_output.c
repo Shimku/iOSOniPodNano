@@ -717,9 +717,9 @@ ip6_output(
 			rh->ip6r_segleft = segleft_org;
 		}
 	  }
-	}
 skip_ipsec2:
 #endif
+	}
 
 	/*
 	 * If there is a routing header, replace the destination address field

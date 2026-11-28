@@ -662,30 +662,52 @@ filt_timervalidate(struct knote *kn)
 {
 	uint64_t multiplier;
 	uint64_t raw;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	const uint32_t kNoteMachContinuous = 0x00000080U;
+	const uint32_t kNoteMachTime       = 0x00000100U;
 
-	switch (kn->kn_sfflags & (NOTE_SECONDS|NOTE_USECONDS|NOTE_NSECONDS)) {
-	case NOTE_SECONDS:
-		multiplier = NSEC_PER_SEC;
-		break;
-	case NOTE_USECONDS:
-		multiplier = NSEC_PER_USEC;
-		break;
-	case NOTE_NSECONDS:
-		multiplier = 1;
-		break;
-	case 0: /* milliseconds (default) */
-		multiplier = NSEC_PER_SEC / 1000;
-		break;
-	default:
-		return EINVAL;
+	if (kn->kn_sfflags & kNoteMachTime) {
+		raw = (uint64_t)kn->kn_sdata;
+	} else
+#endif
+	{
+		switch (kn->kn_sfflags & (NOTE_SECONDS|NOTE_USECONDS|NOTE_NSECONDS)) {
+		case NOTE_SECONDS:
+			multiplier = NSEC_PER_SEC;
+			break;
+		case NOTE_USECONDS:
+			multiplier = NSEC_PER_USEC;
+			break;
+		case NOTE_NSECONDS:
+			multiplier = 1;
+			break;
+		case 0: /* milliseconds (default) */
+			multiplier = NSEC_PER_SEC / 1000;
+			break;
+		default:
+			return EINVAL;
+		}
+
+		nanoseconds_to_absolutetime((uint64_t)kn->kn_sdata * multiplier, &raw);
 	}
-
-	nanoseconds_to_absolutetime((uint64_t)kn->kn_sdata * multiplier, &raw);
 
 	kn->kn_ext[0] = 0;
 	kn->kn_sdata = 0;
 
 	if (kn->kn_sfflags & NOTE_ABSOLUTE) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		uint64_t ten_years_abs = 0;
+		nanoseconds_to_absolutetime(315360000ULL * NSEC_PER_SEC, &ten_years_abs);
+		if ((kn->kn_sfflags & kNoteMachTime) || (raw < ten_years_abs)) {
+			uint64_t now = mach_absolute_time();
+			if (raw <= now) {
+				kn->kn_ext[0] = 0;
+			} else {
+				kn->kn_ext[0] = raw;
+			}
+			return 0;
+		}
+#endif
 		clock_sec_t seconds;
 		clock_nsec_t nanoseconds;
 		uint64_t now;
@@ -1192,12 +1214,86 @@ kqueue(struct proc *p, __unused struct kqueue_args *uap, int32_t *retval)
 	return (error);
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+struct n31_kevent_qos_s {
+	uint64_t	ident;
+	int16_t		filter;
+	uint16_t	flags;
+	int32_t		qos;
+	uint64_t	udata;
+	uint32_t	fflags;
+	uint32_t	xflags;
+	int64_t		data;
+	uint64_t	ext[4];
+};
+#define N31_KEVENT_FLAG_IMMEDIATE    0x000001U
+#define N31_KEVENT_FLAG_ERROR_EVENTS 0x000002U
+#define N31_KEVENT_FLAG_STACK_EVENTS 0x000004U
+#define N31_KEVENT_FLAG_STACK_DATA   0x000008U
+#define N31_KEVENT_FLAG_WORKQ        0x000020U
+#define N31_PTHREAD_PRI_EV_MGR_FLAG  0x02000000U
+
+extern void n31_workqueue_ensure_kevent_thread(struct proc *p);
+
+int n31_kevent_qos_peek_data(uint64_t *out_addr, uint64_t *out_avail, int *out_stack);
+void n31_kevent_qos_consume_data(uint32_t bytes);
+
+int
+n31_kevent_qos_peek_data(uint64_t *out_addr, uint64_t *out_avail, int *out_stack)
+{
+	uthread_t ut = (uthread_t)get_bsdthread_info(current_thread());
+	if (!ut || ut->uu_kevent.ss_kevent.eventsize != 2)
+		return 0;
+	if (!ut->uu_kevent.ss_kevent.qos_data_out || !ut->uu_kevent.ss_kevent.qos_data_avail)
+		return 0;
+	*out_addr = (uint64_t)ut->uu_kevent.ss_kevent.qos_data_out;
+	*out_avail = (uint64_t)ut->uu_kevent.ss_kevent.qos_data_avail;
+	*out_stack = (ut->uu_kevent.ss_kevent.qos_flags & N31_KEVENT_FLAG_STACK_DATA) ? 1 : 0;
+	return 1;
+}
+
+void
+n31_kevent_qos_consume_data(uint32_t bytes)
+{
+	uthread_t ut = (uthread_t)get_bsdthread_info(current_thread());
+	if (!ut || ut->uu_kevent.ss_kevent.eventsize != 2)
+		return;
+	uint32_t aligned = (bytes + 7U) & ~7U;
+	if (aligned > ut->uu_kevent.ss_kevent.qos_data_avail)
+		aligned = (uint32_t)ut->uu_kevent.ss_kevent.qos_data_avail;
+	if (!(ut->uu_kevent.ss_kevent.qos_flags & N31_KEVENT_FLAG_STACK_DATA))
+		ut->uu_kevent.ss_kevent.qos_data_out += aligned;
+	ut->uu_kevent.ss_kevent.qos_data_avail -= aligned;
+}
+#endif
+
 static int
 kevent_copyin(user_addr_t *addrp, struct kevent64_s *kevp, struct proc *p, int iskev64)
 {
 	int advance;
 	int error;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (iskev64 == 2) {
+		struct n31_kevent_qos_s q;
+		uthread_t ut_in = (uthread_t)get_bsdthread_info(current_thread());
+		advance = sizeof(q);
+		error = copyin(*addrp, (caddr_t)&q, advance);
+		if (error)
+			return error;
+		bzero(kevp, sizeof(struct kevent64_s));
+		kevp->ident = q.ident;
+		kevp->filter = q.filter;
+		kevp->flags = q.flags;
+		kevp->fflags = q.fflags;
+		kevp->data = q.data;
+		kevp->udata = q.udata;
+		kevp->ext[0] = q.ext[0];
+		kevp->ext[1] = q.ext[1];
+		if (ut_in)
+			ut_in->uu_kevent.ss_kevent.qos_cur_qos = q.qos;
+	} else
+#endif
 	if (iskev64) {
 		advance = sizeof(struct kevent64_s);
 		error = copyin(*addrp, (caddr_t)kevp, advance);
@@ -1241,6 +1337,24 @@ kevent_copyout(struct kevent64_s *kevp, user_addr_t *addrp, struct proc *p, int 
 	int advance;
 	int error;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (iskev64 == 2) {
+		struct n31_kevent_qos_s q;
+		uthread_t ut_out = (uthread_t)get_bsdthread_info(current_thread());
+		bzero(&q, sizeof(q));
+		q.ident = kevp->ident;
+		q.filter = kevp->filter;
+		q.flags = kevp->flags;
+		q.qos = ut_out ? ut_out->uu_kevent.ss_kevent.qos_cur_qos : 0;
+		q.udata = kevp->udata;
+		q.fflags = kevp->fflags;
+		q.data = kevp->data;
+		q.ext[0] = kevp->ext[0];
+		q.ext[1] = kevp->ext[1];
+		advance = sizeof(q);
+		error = copyout((caddr_t)&q, *addrp, advance);
+	} else
+#endif
 	if (iskev64) {
 		advance = sizeof(struct kevent64_s);
 		error = copyout((caddr_t)kevp, *addrp, advance);
@@ -1302,6 +1416,14 @@ kevent_continue(__unused struct kqueue *kq, void *data, int error)
 
 	fp_drop(p, fd, fp, 0);
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (cont_args->eventsize == 2 && cont_args->qos_data_avail_uptr != USER_ADDR_NULL) {
+		uint32_t rem = (uint32_t)cont_args->qos_data_avail;
+		(void)copyout(&rem, cont_args->qos_data_avail_uptr, sizeof(rem));
+		cont_args->qos_data_avail_uptr = USER_ADDR_NULL;
+	}
+#endif
+
 	/* don't restart after signals... */
 	if (error == ERESTART)
 		error = EINTR;
@@ -1346,10 +1468,221 @@ kevent64(struct proc *p, struct kevent64_args *uap, int32_t *retval)
 			retval);
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static struct kqueue *
+n31_proc_get_wq_kq(struct proc *p, int create)
+{
+	struct kqueue *kq;
+
+	proc_lock(p);
+	kq = (struct kqueue *)p->p_wq_kq;
+	proc_unlock(p);
+	if (kq != NULL || !create)
+		return kq;
+
+	struct kqueue *nkq = kqueue_alloc(p);
+	if (nkq == NULL)
+		return NULL;
+	nkq->kq_state |= (KQ_KEV64 | KQ_WORKQ);
+
+	proc_lock(p);
+	if (p->p_wq_kq == NULL) {
+		p->p_wq_kq = (void *)nkq;
+		kq = nkq;
+		nkq = NULL;
+	} else {
+		kq = (struct kqueue *)p->p_wq_kq;
+	}
+	proc_unlock(p);
+	if (nkq != NULL)
+		kqueue_dealloc(nkq);
+	return kq;
+}
+
+void
+n31_proc_wake_wq_kq(struct proc *p)
+{
+	struct kqueue *kq;
+	proc_lock(p);
+	kq = (struct kqueue *)p->p_wq_kq;
+	proc_unlock(p);
+	if (kq != NULL) {
+		kqlock(kq);
+		kqueue_wakeup(kq, 1);
+		kqunlock(kq);
+	}
+}
+
+void
+n31_proc_free_wq_kq(struct proc *p)
+{
+	struct kqueue *kq;
+	proc_lock(p);
+	kq = (struct kqueue *)p->p_wq_kq;
+	p->p_wq_kq = NULL;
+	proc_unlock(p);
+	if (kq != NULL)
+		kqueue_dealloc(kq);
+}
+
+int
+n31_wq_kq_apply_changes(struct proc *p, user_addr_t changelist, int nchanges)
+{
+	struct kqueue *kq = n31_proc_get_wq_kq(p, 0);
+	struct kevent64_s kev;
+	int error = 0;
+
+	if (kq == NULL || nchanges <= 0 || changelist == USER_ADDR_NULL)
+		return 0;
+
+	while (nchanges > 0) {
+		error = kevent_copyin(&changelist, &kev, p, 2);
+		if (error)
+			break;
+		kev.flags &= ~EV_SYSFLAGS;
+		(void)kevent_register(kq, &kev, p);
+		nchanges--;
+	}
+	return error;
+}
+
+struct n31_wq_scan_ctx {
+	user_addr_t uev;
+	int count;
+	int is_mgr;
+};
+
+static int
+n31_wq_kevent_callback(__unused struct kqueue *kq, struct kevent64_s *kevp, void *data)
+{
+	struct n31_wq_scan_ctx *ctx = (struct n31_wq_scan_ctx *)data;
+	uthread_t ut = (uthread_t)get_bsdthread_info(current_thread());
+	int32_t qos = ut ? ut->uu_kevent.ss_kevent.qos_cur_qos : 0;
+	int error;
+
+	error = kevent_copyout(kevp, &ctx->uev, current_proc(), 2);
+	if (error == 0) {
+		ctx->count++;
+		if ((uint32_t)qos & N31_PTHREAD_PRI_EV_MGR_FLAG)
+			ctx->is_mgr = 1;
+		return EWOULDBLOCK; /* deliver 1 event per scan so is_mgr is exact */
+	}
+	return error;
+}
+
+int
+n31_wq_kq_wait_one(struct proc *p, user_addr_t uev, user_addr_t data_out,
+		   user_size_t data_avail, int *out_is_mgr)
+{
+	struct kqueue *kq = n31_proc_get_wq_kq(p, 0);
+	uthread_t ut = (uthread_t)get_bsdthread_info(current_thread());
+	struct n31_wq_scan_ctx ctx;
+	struct timeval tv;
+	int error;
+
+	if (out_is_mgr)
+		*out_is_mgr = 0;
+	if (kq == NULL || ut == NULL)
+		return -1;
+
+	ctx.uev = uev;
+	ctx.count = 0;
+	ctx.is_mgr = 0;
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+
+	ut->uu_kevent.ss_kevent.eventsize = 2;
+	ut->uu_kevent.ss_kevent.qos_data_out = data_out;
+	ut->uu_kevent.ss_kevent.qos_data_avail_uptr = USER_ADDR_NULL;
+	ut->uu_kevent.ss_kevent.qos_data_avail = data_avail;
+	ut->uu_kevent.ss_kevent.qos_flags = 0;
+
+	error = kqueue_scan(kq, n31_wq_kevent_callback, NULL, &ctx, &tv, p);
+
+	ut->uu_kevent.ss_kevent.qos_data_out = USER_ADDR_NULL;
+	ut->uu_kevent.ss_kevent.qos_data_avail = 0;
+	ut->uu_kevent.ss_kevent.eventsize = 0;
+
+	if (ctx.count > 0) {
+		if (out_is_mgr)
+			*out_is_mgr = ctx.is_mgr;
+		return ctx.count;
+	}
+	if (error == EINTR || error == ERESTART)
+		return -1;
+	return 0;
+}
+
+int
+n31_kevent_qos(struct proc *p, int fd, user_addr_t changelist, int nchanges,
+	       user_addr_t ueventlist, int nevents, user_addr_t data_out,
+	       user_addr_t data_available, unsigned int flags, int32_t *retval)
+{
+	uthread_t ut = (uthread_t)get_bsdthread_info(current_thread());
+	uint32_t avail32 = 0;
+	static unsigned int qos_logs = 0;
+	if (data_available != USER_ADDR_NULL) {
+		int cerr = copyin(data_available, &avail32, sizeof(avail32));
+		if (cerr)
+			return cerr;
+	}
+	if (qos_logs < 12) {
+		extern int n31_debug_enabled(void);
+		if (n31_debug_enabled()) {
+			qos_logs++;
+			printf("N31 kevent_qos: %s(%d) fd=%d nch=%d nev=%d dout=0x%x avail=%u fl=0x%x\n",
+			       p->p_comm, p->p_pid, fd, nchanges, nevents,
+			       (unsigned)data_out, (unsigned)avail32, flags);
+		}
+	}
+	if (flags & N31_KEVENT_FLAG_WORKQ) {
+		struct kqueue *kq = n31_proc_get_wq_kq(p, 1);
+		struct kevent64_s kev;
+		int error = 0, noutputs = 0;
+
+		if (kq == NULL)
+			return ENOMEM;
+
+		while (nchanges > 0 && error == 0) {
+			error = kevent_copyin(&changelist, &kev, p, 2);
+			if (error)
+				break;
+			kev.flags &= ~EV_SYSFLAGS;
+			error = kevent_register(kq, &kev, p);
+			if ((error || (kev.flags & EV_RECEIPT)) && nevents > 0 && ueventlist != USER_ADDR_NULL) {
+				kev.flags = EV_ERROR;
+				kev.data = error;
+				ut->uu_kevent.ss_kevent.qos_cur_qos = 0;
+				error = kevent_copyout(&kev, &ueventlist, p, 2);
+				if (error == 0) {
+					nevents--;
+					noutputs++;
+				}
+			} else if (error != 0) {
+				/* Non-fatal single-change error when caller gave no eventlist? Propagate! */
+				break;
+			}
+			nchanges--;
+		}
+		if (error == 0) {
+			n31_workqueue_ensure_kevent_thread(p);
+			*retval = noutputs;
+		}
+		return error;
+	}
+	ut->uu_kevent.ss_kevent.qos_data_out = data_out;
+	ut->uu_kevent.ss_kevent.qos_data_avail_uptr = data_available;
+	ut->uu_kevent.ss_kevent.qos_data_avail = (user_size_t)avail32;
+	ut->uu_kevent.ss_kevent.qos_flags = flags;
+	return kevent_internal(p, 2, changelist, nchanges, ueventlist, nevents,
+			       fd, USER_ADDR_NULL, flags, retval);
+}
+#endif
+
 static int
 kevent_internal(struct proc *p, int iskev64, user_addr_t changelist, 
 		int nchanges, user_addr_t ueventlist, int nevents, int fd, 
-		user_addr_t utimeout, __unused unsigned int flags, 
+		user_addr_t utimeout, unsigned int flags, 
 		int32_t *retval)
 {
 	struct _kevent *cont_args;
@@ -1381,6 +1714,10 @@ kevent_internal(struct proc *p, int iskev64, user_addr_t changelist,
 			return EINVAL;
 		getmicrouptime(&atv);
 		timevaladd(&atv, &rtv);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	} else if (iskev64 == 2 && (flags & N31_KEVENT_FLAG_IMMEDIATE)) {
+		getmicrouptime(&atv);
+#endif
 	} else {
 		atv.tv_sec = 0;
 		atv.tv_usec = 0;
@@ -1435,11 +1772,24 @@ kevent_internal(struct proc *p, int iskev64, user_addr_t changelist,
 	cont_args->eventcount = nevents;
 	cont_args->eventout = noutputs;
 	cont_args->eventsize = iskev64;
-
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (iskev64 != 2) {
+		cont_args->qos_data_out = USER_ADDR_NULL;
+		cont_args->qos_data_avail_uptr = USER_ADDR_NULL;
+		cont_args->qos_data_avail = 0;
+		cont_args->qos_flags = 0;
+	}
+	if (nevents > 0 && noutputs == 0 && error == 0 &&
+	    !(iskev64 == 2 && (flags & N31_KEVENT_FLAG_ERROR_EVENTS)))
+		error = kqueue_scan(kq, kevent_callback,
+				    kevent_continue, cont_args,
+				    &atv, p);
+#else
 	if (nevents > 0 && noutputs == 0 && error == 0)
 		error = kqueue_scan(kq, kevent_callback,
 				    kevent_continue, cont_args,
 				    &atv, p);
+#endif
 	kevent_continue(kq, cont_args, error);
 
 errorout:
@@ -1556,7 +1906,12 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 		if (kev->ident < (u_int)fdp->fd_knlistsize) {
 			SLIST_FOREACH(kn, &fdp->fd_knlist[kev->ident], kn_link)
 				if (kq == kn->kn_kq &&
-				    kev->filter == kn->kn_filter)
+				    kev->filter == kn->kn_filter
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				    && (!((kev->flags | kn->kn_flags) & 0x0100U) ||
+					kev->udata == kn->kn_udata)
+#endif
+				    )
 					break;
 		}
 	} else {
@@ -1569,7 +1924,12 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 			SLIST_FOREACH(kn, list, kn_link)
 				if (kev->ident == kn->kn_id &&
 				    kq == kn->kn_kq &&
-				    kev->filter == kn->kn_filter)
+				    kev->filter == kn->kn_filter
+#if defined(BOARD_CONFIG_S5L8740_N31)
+				    && (!((kev->flags | kn->kn_flags) & 0x0100U) ||
+					kev->udata == kn->kn_udata)
+#endif
+				    )
 					break;
 		}
 	}
@@ -1591,6 +1951,12 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 			kn->kn_fop = fops;
 			kn->kn_sfflags = kev->fflags;
 			kn->kn_sdata = kev->data;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			{
+				uthread_t ut_reg = (uthread_t)get_bsdthread_info(current_thread());
+				kn->kn_qos = ut_reg ? ut_reg->uu_kevent.ss_kevent.qos_cur_qos : 0;
+			}
+#endif
 			kev->fflags = 0;
 			kev->data = 0;
 			kn->kn_kevent = *kev;
@@ -1641,6 +2007,10 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 				goto done;
 			}
 			kn->kn_status &= ~KN_ATTACHING;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			if ((kq->kq_state & KQ_WORKQ) && (kn->kn_status & KN_STAYQUEUED))
+				kqueue_wakeup(kq, 0);
+#endif
 			kqunlock(kq);
 		} else {
 			proc_fdunlock(p);
@@ -1670,6 +2040,10 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 			kn->kn_status &= ~KN_DISABLED;
 			if (kn->kn_status & KN_ACTIVE)
 				knote_enqueue(kn);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			else if (kn->kn_status & KN_STAYQUEUED)
+				kqueue_wakeup(kq, 0);
+#endif
 		}
 
 		/*
@@ -1678,6 +2052,13 @@ kevent_register(struct kqueue *kq, struct kevent64_s *kev, __unused struct proc 
 		 * filter which have already been triggered.
 		 */
 		kn->kn_kevent.udata = kev->udata;
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		{
+			uthread_t ut_reg = (uthread_t)get_bsdthread_info(current_thread());
+			if (ut_reg && ut_reg->uu_kevent.ss_kevent.qos_cur_qos != 0)
+				kn->kn_qos = ut_reg->uu_kevent.ss_kevent.qos_cur_qos;
+		}
+#endif
 		if (fops->f_isfd || fops->f_touch == NULL) {
 	        	kn->kn_sfflags = kev->fflags;
         		kn->kn_sdata = kev->data;
@@ -1835,7 +2216,11 @@ knote_process(struct knote 	*kn,
 
 	if (result == 0) {
 		return EJUSTRETURN;
-	} else if ((kn->kn_flags & EV_ONESHOT) != 0) {
+	}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	int32_t saved_qos = kn->kn_qos;
+#endif
+	if ((kn->kn_flags & EV_ONESHOT) != 0) {
 		knote_deactivate(kn);
 		if (kqlock2knotedrop(kq, kn)) {
 			kn->kn_fop->f_detach(kn);
@@ -1867,6 +2252,13 @@ knote_process(struct knote 	*kn,
 	}
 
 	/* callback to handle each event as we find it */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		uthread_t ut_cb = (uthread_t)get_bsdthread_info(current_thread());
+		if (ut_cb)
+			ut_cb->uu_kevent.ss_kevent.qos_cur_qos = saved_qos;
+	}
+#endif
 	error = (callback)(kq, &kev, data);
 	
 	kqlock(kq);
@@ -2018,6 +2410,7 @@ kqueue_scan_continue(void *data, wait_result_t wait_result)
 		kqunlock(kq);
 		break;
 	case THREAD_TIMED_OUT:
+	case THREAD_RESTART:
 		error = EWOULDBLOCK; 
 		break;
 	case THREAD_INTERRUPTED:
@@ -2122,6 +2515,7 @@ kqueue_scan(struct kqueue *kq,
 		case THREAD_AWAKENED:
 			continue;
 		case THREAD_TIMED_OUT:
+		case THREAD_RESTART:
 			return EWOULDBLOCK; 
 		case THREAD_INTERRUPTED:
 			return EINTR;
@@ -3013,5 +3407,9 @@ knote_markstayqueued(struct knote *kn)
 	kqlock(kn->kn_kq);
 	kn->kn_status |= KN_STAYQUEUED;
 	knote_enqueue(kn);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (kn->kn_kq->kq_state & KQ_WORKQ)
+		kqueue_wakeup(kn->kn_kq, 0);
+#endif
 	kqunlock(kn->kn_kq);
 }

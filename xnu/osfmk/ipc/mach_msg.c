@@ -455,7 +455,8 @@ mach_msg_receive_results(void)
 	       * msize save area instead of the message (which was left on
 	       * the queue).
 	       */
-	      if (copyout((char *) &self->ith_msize,
+	      if (msg_addr != 0 &&
+		  copyout((char *) &self->ith_msize,
 			  msg_addr + offsetof(mach_msg_header_t, msgh_size),
 			  sizeof(mach_msg_size_t)))
 		mr = MACH_RCV_INVALID_DATA;

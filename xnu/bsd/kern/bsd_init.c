@@ -964,6 +964,18 @@ bsd_init(void)
 
 	    bsd_init_kprintf("calling devfs_kernel_mount\n");
 	    devfs_kernel_mount(mounthere);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	    {
+	        extern void n31_bt_bsd_init(void);
+	        extern void n31_usbmux_bsd_ready(void);
+	        extern void n31_user_ethernet_init(void);
+	        extern void n31_idle_reclaim_init(void);
+	        n31_bt_bsd_init();
+	        n31_usbmux_bsd_ready();
+	        n31_user_ethernet_init();
+	        n31_idle_reclaim_init();
+	    }
+#endif
 	}
 #endif /* DEVFS */
 	
@@ -993,12 +1005,114 @@ bsd_init(void)
 	if (mountroot_post_hook != NULL)
 		mountroot_post_hook();
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		extern void n31_zpager_init(void);
+		n31_zpager_init();
+	}
+#endif
+
 #if 0 /* not yet */
 	consider_zone_gc(FALSE);
 #endif
 
 	bsd_init_kprintf("done\n");
 }
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern unsigned int vm_page_active_count;
+extern unsigned int vm_page_inactive_count;
+extern unsigned int vm_page_free_count;
+
+struct n31_reclaim_slot {
+	const char *comm;
+	int last_pid;
+	uint64_t last_cpu_us;
+	int idle_ticks;
+};
+
+static struct n31_reclaim_slot n31_reclaim_targets[] = {
+	{ "installd",         0, 0, 0 },
+	{ "MobileGestaltHel", 0, 0, 0 },
+};
+
+static void
+n31_idle_reclaim_thread(__unused void *param, __unused wait_result_t wr)
+{
+	int ios_ver = 0;
+	PE_parse_boot_argn("ios_ver", &ios_ver, sizeof(ios_ver));
+	while (1) {
+		IOSleep(4000);
+		if (ios_ver < 7)
+			continue;
+		unsigned int clean = vm_page_active_count + vm_page_inactive_count;
+		if (clean >= 2200U)
+			continue;
+
+		int has_sb = 0;
+		int found_pids[2] = { 0, 0 };
+		proc_list_lock();
+		proc_t p;
+		LIST_FOREACH(p, &allproc, p_list) {
+			if (p->p_stat == SZOMB)
+				continue;
+			if (strcmp(p->p_comm, "SpringBoard") == 0)
+				has_sb = 1;
+			for (int i = 0; i < 2; i++) {
+				if (strcmp(p->p_comm, n31_reclaim_targets[i].comm) == 0)
+					found_pids[i] = p->p_pid;
+			}
+		}
+		proc_list_unlock();
+		if (!has_sb)
+			continue;
+
+		for (int i = 0; i < 2; i++) {
+			if (i == 1 && clean >= 1100U)
+				continue;
+			struct n31_reclaim_slot *s = &n31_reclaim_targets[i];
+			int pid = found_pids[i];
+			if (pid <= 1) {
+				s->last_pid = 0;
+				s->idle_ticks = 0;
+				continue;
+			}
+			proc_t tp = proc_find(pid);
+			if (!tp)
+				continue;
+			struct timeval ut = {0, 0}, st = {0, 0};
+			calcru(tp, &ut, &st, NULL);
+			uint64_t cpu_us = ((uint64_t)ut.tv_sec + (uint64_t)st.tv_sec) * 1000000ULL +
+			                  (uint64_t)ut.tv_usec + (uint64_t)st.tv_usec;
+			if (pid == s->last_pid && cpu_us == s->last_cpu_us) {
+				s->idle_ticks++;
+			} else {
+				s->last_pid = pid;
+				s->last_cpu_us = cpu_us;
+				s->idle_ticks = 0;
+			}
+			if (s->idle_ticks >= 2) {
+				printf("N31-JETSAM: reclaiming idle %s(%d) (clean=%u free=%u)\n",
+				       s->comm, pid, clean, vm_page_free_count);
+				psignal(tp, SIGKILL);
+				s->last_pid = 0;
+				s->idle_ticks = 0;
+				proc_rele(tp);
+				break; /* reclaim one per 4s cycle */
+			}
+			proc_rele(tp);
+		}
+	}
+}
+
+void
+n31_idle_reclaim_init(void)
+{
+	thread_t th = THREAD_NULL;
+	if (kernel_thread_start(n31_idle_reclaim_thread, NULL, &th) == KERN_SUCCESS)
+		thread_deallocate(th);
+}
+#endif
 
 /* Called with kernel funnel held */
 void
@@ -1042,6 +1156,30 @@ lightning_bolt(__unused void *dummy)
 	thread_wakeup(&lbolt);
 	timeout(lightning_bolt,0,hz);
 	klogwakeup();
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		static uint32_t lbolt_sec = 0;
+		lbolt_sec++;
+		if (lbolt_sec == 30u || lbolt_sec == 90u || lbolt_sec == 180u || lbolt_sec == 300u) {
+			extern void n31_dump_top_zones(void);
+			n31_dump_top_zones();
+			kprintf("N31-PROCS(t=%us):", lbolt_sec);
+			proc_list_lock();
+			proc_t pp;
+			LIST_FOREACH(pp, &allproc, p_list) {
+				if (pp->task) {
+					uint32_t rkb = (uint32_t)(get_task_resident_size(pp->task) >> 10);
+					if (rkb >= 256u) {
+						kprintf(" %s(%d)=%uK", pp->p_comm, pp->p_pid, rkb);
+					}
+				}
+			}
+			proc_list_unlock();
+			kprintf("\n");
+		}
+	}
+#endif
 
 	(void) thread_funnel_set(kernel_flock, FALSE);
 }

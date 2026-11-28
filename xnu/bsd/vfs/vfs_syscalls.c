@@ -116,6 +116,9 @@
 
 #include <libkern/OSAtomic.h>
 #include <pexpert/pexpert.h>
+#if BOARD_CONFIG_S5L8740_N31
+#include <arm/ios7_compat.h>
+#endif
 
 #if CONFIG_MACF
 #include <security/mac.h>
@@ -5164,6 +5167,23 @@ chmod2(vfs_context_t ctx, vnode_t vp, struct vnode_attr *vap)
 		return(error);
 	}
 	
+#if BOARD_CONFIG_S5L8740_N31
+	/* iOS 9+ containermanagerd creates System/SystemGroup containers with mode 0000
+	 * and relies on HFS+ extended-security ACLs ("systemusers"). Grant 0777 so
+	 * non-root daemons (e.g. lsd running as mobile) can write to their containers
+	 * without requiring memberd/systemusers ACL resolution. */
+	{
+		proc_t _cp = vfs_context_proc(ctx);
+		if (ios7_compat_ios_ver() >= 9 && _cp != NULL &&
+		    strncmp(_cp->p_comm, "containermanager", 16) == 0) {
+			if (VATTR_IS_ACTIVE(vap, va_mode) && (vap->va_mode & 0777) == 0)
+				vap->va_mode = (vap->va_mode & ~0777) | 0777;
+			if (VATTR_IS_ACTIVE(vap, va_acl) && vap->va_acl != NULL)
+				VATTR_SET(vap, va_mode, 0777);
+		}
+	}
+#endif
+
 	error = vnode_setattr(vp, vap, ctx);
 
 	return (error);
@@ -6497,6 +6517,25 @@ continue_lookup:
 	batched = vnode_compound_mkdir_available(dvp);
 
 	VATTR_SET(vap, va_type, VDIR);
+#if BOARD_CONFIG_S5L8740_N31
+	/* iOS 9+ containermanagerd creates System/SystemGroup container dirs with mode 0000
+	 * (and top-level 0755 root:wheel + ACL). Upgrade those directories to 0777 so
+	 * mobile/daemon clients (lsd, etc.) can write to them without memberd ACLs. */
+	{
+		proc_t _cp = vfs_context_proc(ctx);
+		if (ios7_compat_ios_ver() >= 9 && _cp != NULL &&
+		    strncmp(_cp->p_comm, "containermanager", 16) == 0 &&
+		    VATTR_IS_ACTIVE(vap, va_mode)) {
+			if ((vap->va_mode & 0777) == 0 ||
+			    (dvp->v_name != NULL &&
+			     (strcmp(dvp->v_name, "System") == 0 ||
+			      strcmp(dvp->v_name, "SystemGroup") == 0 ||
+			      strcmp(dvp->v_name, "Temp") == 0))) {
+				vap->va_mode = (vap->va_mode & ~0777) | 0777;
+			}
+		}
+	}
+#endif
  
 	/*
 	 * XXX
@@ -9557,3 +9596,355 @@ void munge_user32_stat64(struct stat64 *sbp, struct user32_stat64 *usbp)
 	usbp->st_qspare[0] = sbp->st_qspare[0];
 	usbp->st_qspare[1] = sbp->st_qspare[1];
 }
+
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#define N31_AT_FDCWD            (-2)
+#define N31_AT_SYMLINK_NOFOLLOW 0x0020
+#define N31_AT_REMOVEDIR        0x0080
+
+static int
+n31_at_resolve_path(__unused proc_t p, int fd, user_addr_t upath, char *out, size_t outsz)
+{
+	char *rel = NULL;
+	size_t rlen = 0;
+	int error;
+
+	MALLOC_ZONE(rel, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!rel)
+		return ENOMEM;
+	error = copyinstr(upath, rel, MAXPATHLEN, &rlen);
+	if (error) {
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	if (rel[0] == '/' || fd == N31_AT_FDCWD) {
+		strlcpy(out, rel, outsz);
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return 0;
+	}
+
+	vnode_t dvp = NULLVP;
+	error = file_vnode(fd, &dvp);
+	if (error) {
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	error = vnode_getwithref(dvp);
+	if (error) {
+		file_drop(fd);
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	if (dvp->v_type != VDIR) {
+		vnode_put(dvp);
+		file_drop(fd);
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return ENOTDIR;
+	}
+	int dirlen = (int)outsz;
+	error = vn_getpath(dvp, out, &dirlen);
+	vnode_put(dvp);
+	file_drop(fd);
+	if (error) {
+		FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	if (rel[0] != '\0' && !(rel[0] == '.' && rel[1] == '\0')) {
+		size_t cur = strlen(out);
+		if (cur == 0 || out[cur - 1] != '/')
+			strlcat(out, "/", outsz);
+		strlcat(out, rel, outsz);
+	}
+	FREE_ZONE(rel, MAXPATHLEN, M_NAMEI);
+	return 0;
+}
+
+int
+n31_openat(proc_t p, int fd, user_addr_t upath, int flags, int mode, int32_t *retval)
+{
+	char *buf;
+	int error;
+	struct vnode_attr va;
+	struct nameidata nd;
+	int cmode;
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	VATTR_INIT(&va);
+	cmode = ((mode & ~p->p_fd->fd_cmask) & ALLPERMS) & ~S_ISTXT;
+	VATTR_SET(&va, va_mode, cmode & ACCESSPERMS);
+	NDINIT(&nd, LOOKUP, OP_OPEN, FOLLOW | AUDITVNPATH1, UIO_SYSSPACE,
+	       CAST_USER_ADDR_T(buf), vfs_context_current());
+	error = open1(vfs_context_current(), &nd, flags, &va, retval);
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_fstatat64(proc_t p, int fd, user_addr_t upath, user_addr_t ub, int flag)
+{
+	char *buf;
+	int error;
+	struct nameidata nd;
+	vfs_context_t ctx = vfs_context_current();
+	int follow = (flag & N31_AT_SYMLINK_NOFOLLOW) ? NOFOLLOW : FOLLOW;
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	NDINIT(&nd, LOOKUP, OP_GETATTR, NOTRIGGER | follow | AUDITVNPATH1,
+	       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+	error = stat2(ctx, &nd, ub, 0, 0, 1);
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_unlinkat(proc_t p, int fd, user_addr_t upath, int flag)
+{
+	char *buf;
+	int error;
+	struct nameidata nd;
+	vfs_context_t ctx = vfs_context_current();
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	if (flag & N31_AT_REMOVEDIR) {
+		NDINIT(&nd, DELETE, OP_RMDIR, LOCKPARENT | AUDITVNPATH1,
+		       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+		error = namei(&nd);
+		if (!error) {
+			vnode_t dvp = nd.ni_dvp;
+			vnode_t vp = nd.ni_vp;
+			if (vp->v_type != VDIR) {
+				error = ENOTDIR;
+			} else if (dvp == vp) {
+				error = EINVAL;
+			} else if (vp->v_flag & VROOT) {
+				error = EBUSY;
+			} else {
+				error = VNOP_RMDIR(dvp, vp, &nd.ni_cnd, ctx);
+			}
+			vnode_put(dvp);
+			vnode_put(vp);
+			nameidone(&nd);
+		}
+	} else {
+		NDINIT(&nd, DELETE, OP_UNLINK, LOCKPARENT | AUDITVNPATH1,
+		       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+		error = unlink1(ctx, &nd, 0);
+	}
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_mkdirat(proc_t p, int fd, user_addr_t upath, int mode)
+{
+	char *buf;
+	int error;
+	struct vnode_attr va;
+	struct nameidata nd;
+	vfs_context_t ctx = vfs_context_current();
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_type, VDIR);
+	VATTR_SET(&va, va_mode, (mode & ACCESSPERMS) & ~p->p_fd->fd_cmask);
+	NDINIT(&nd, CREATE, OP_MKDIR, LOCKPARENT | AUDITVNPATH1,
+	       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+	error = namei(&nd);
+	if (!error) {
+		vnode_t dvp = nd.ni_dvp;
+		vnode_t vp = nd.ni_vp;
+		if (vp != NULLVP) {
+			vnode_put(vp);
+			error = EEXIST;
+		} else {
+			error = vn_create(dvp, &vp, &nd, &va, 0, 0, NULL, ctx);
+			if (!error && vp != NULLVP)
+				vnode_put(vp);
+		}
+		vnode_put(dvp);
+		nameidone(&nd);
+	}
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_faccessat(proc_t p, int fd, user_addr_t upath, int amode, int flag)
+{
+	char *buf;
+	int error;
+	struct nameidata nd;
+	vfs_context_t ctx = vfs_context_current();
+	int follow = (flag & N31_AT_SYMLINK_NOFOLLOW) ? NOFOLLOW : FOLLOW;
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	NDINIT(&nd, LOOKUP, OP_ACCESS, follow | AUDITVNPATH1,
+	       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+	error = namei(&nd);
+	if (!error) {
+		vnode_t vp = nd.ni_vp;
+		kauth_action_t action = 0;
+		if (amode & R_OK) action |= KAUTH_VNODE_READ_DATA;
+		if (amode & W_OK) action |= KAUTH_VNODE_WRITE_DATA;
+		if (amode & X_OK) action |= (vp->v_type == VDIR ? KAUTH_VNODE_SEARCH : KAUTH_VNODE_EXECUTE);
+		if (action)
+			error = vnode_authorize(vp, NULLVP, action, ctx);
+		vnode_put(vp);
+		nameidone(&nd);
+	}
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_renameat(proc_t p, int fromfd, user_addr_t from, int tofd, user_addr_t to)
+{
+	char *fbuf = NULL, *tbuf = NULL;
+	int error;
+	struct nameidata fromnd, tond;
+	vfs_context_t ctx = vfs_context_current();
+
+	MALLOC_ZONE(fbuf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	MALLOC_ZONE(tbuf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!fbuf || !tbuf) {
+		if (fbuf) FREE_ZONE(fbuf, MAXPATHLEN, M_NAMEI);
+		if (tbuf) FREE_ZONE(tbuf, MAXPATHLEN, M_NAMEI);
+		return ENOMEM;
+	}
+	error = n31_at_resolve_path(p, fromfd, from, fbuf, MAXPATHLEN);
+	if (!error)
+		error = n31_at_resolve_path(p, tofd, to, tbuf, MAXPATHLEN);
+	if (!error) {
+		NDINIT(&fromnd, DELETE, OP_RENAME, WANTPARENT | AUDITVNPATH1,
+		       UIO_SYSSPACE, CAST_USER_ADDR_T(fbuf), ctx);
+		error = namei(&fromnd);
+		if (!error) {
+			NDINIT(&tond, RENAME, OP_RENAME, LOCKPARENT | NOCACHE | AUDITVNPATH2,
+			       UIO_SYSSPACE, CAST_USER_ADDR_T(tbuf), ctx);
+			error = namei(&tond);
+			if (!error) {
+				error = VNOP_RENAME(fromnd.ni_dvp, fromnd.ni_vp, &fromnd.ni_cnd,
+				                    tond.ni_dvp, tond.ni_vp, &tond.ni_cnd, ctx);
+				if (tond.ni_vp != NULLVP) vnode_put(tond.ni_vp);
+				vnode_put(tond.ni_dvp);
+				nameidone(&tond);
+			}
+			vnode_put(fromnd.ni_vp);
+			vnode_put(fromnd.ni_dvp);
+			nameidone(&fromnd);
+		}
+	}
+	FREE_ZONE(fbuf, MAXPATHLEN, M_NAMEI);
+	FREE_ZONE(tbuf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_fchmodat(proc_t p, int fd, user_addr_t upath, int mode, int flag)
+{
+	char *buf;
+	int error;
+	struct nameidata nd;
+	struct vnode_attr va;
+	vfs_context_t ctx = vfs_context_current();
+	int follow = (flag & N31_AT_SYMLINK_NOFOLLOW) ? NOFOLLOW : FOLLOW;
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_mode, mode & ALLPERMS);
+	NDINIT(&nd, LOOKUP, OP_SETATTR, follow | AUDITVNPATH1,
+	       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+	error = namei(&nd);
+	if (!error) {
+		error = chmod2(ctx, nd.ni_vp, &va);
+		vnode_put(nd.ni_vp);
+		nameidone(&nd);
+	}
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+
+int
+n31_fchownat(proc_t p, int fd, user_addr_t upath, uid_t uid, gid_t gid, int flag)
+{
+	char *buf;
+	int error;
+	struct nameidata nd;
+	struct vnode_attr va;
+	kauth_action_t action = 0;
+	vfs_context_t ctx = vfs_context_current();
+	int follow = (flag & N31_AT_SYMLINK_NOFOLLOW) ? NOFOLLOW : FOLLOW;
+
+	MALLOC_ZONE(buf, caddr_t, MAXPATHLEN, M_NAMEI, M_WAITOK);
+	if (!buf)
+		return ENOMEM;
+	error = n31_at_resolve_path(p, fd, upath, buf, MAXPATHLEN);
+	if (error) {
+		FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+		return error;
+	}
+	NDINIT(&nd, LOOKUP, OP_SETATTR, follow | AUDITVNPATH1,
+	       UIO_SYSSPACE, CAST_USER_ADDR_T(buf), ctx);
+	error = namei(&nd);
+	if (!error) {
+		vnode_t vp = nd.ni_vp;
+		nameidone(&nd);
+		VATTR_INIT(&va);
+		if (uid != (uid_t)VNOVAL)
+			VATTR_SET(&va, va_uid, uid);
+		if (gid != (gid_t)VNOVAL)
+			VATTR_SET(&va, va_gid, gid);
+		if ((error = vnode_authattr(vp, &va, &action, ctx)) == 0) {
+			if (!action || (error = vnode_authorize(vp, NULL, action, ctx)) == 0)
+				error = vnode_setattr(vp, &va, ctx);
+		}
+		if (error == EACCES)
+			error = EPERM;
+		vnode_put(vp);
+	}
+	FREE_ZONE(buf, MAXPATHLEN, M_NAMEI);
+	return error;
+}
+#endif /* BOARD_CONFIG_S5L8740_N31 */

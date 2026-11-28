@@ -125,10 +125,21 @@ boot(int paniced, int howto, char *command)
 	 * Temporary hack to notify the power management root domain
 	 * that the system will shut down.
 	 */
+#if !defined(BOARD_CONFIG_S5L8740_N31)
 	IOSystemShutdownNotification();
+#endif
 
 	md_prepare_for_shutdown(paniced, howto, command);
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	/* Sync all filesystems cleanly without stalling in IOSystemShutdownNotification,
+	 * proc_shutdown, vfs_unmountall, or if_down_all; n31_wdt_reboot / n31_clean_poweroff
+	 * flushes sFTL NAND directly. */
+	if ((howto & RB_NOSYNC) == 0) {
+		sync(p, (void *)NULL, (int *)NULL);
+	}
+	goto force_reboot;
+#endif
 	if ((howto&RB_QUICK)==RB_QUICK) {
 		printf("Quick reboot...\n");
 		if ((howto&RB_NOSYNC)==0) {

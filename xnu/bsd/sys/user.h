@@ -115,7 +115,12 @@ struct uthread {
 #ifndef __arm__
 	u_int64_t uu_arg[8]; /* arguments to current system call */
 #else
-    u_int32_t uu_arg[8]; /* ARM uses a 32-bit syscall ABI */
+    /* ARM uses a 32-bit syscall ABI; psynch_cvwait/cvsignal/cvbroad pass 11
+     * 32-bit argument words (44 bytes). Sizing uu_arg to 16 uint32_t (64 bytes,
+     * matching non-ARM u_int64_t uu_arg[8]) prevents stack-tail copies from
+     * overflowing into uu_ap and uu_rval[0..1] (which unix_syscall immediately
+     * zeroes, wiping psynch_cvwait's sec_hi & nsec timeout!). */
+    u_int32_t uu_arg[16];
 #endif
 	int	*uu_ap;			/* pointer to arglist */
     int uu_rval[2];
@@ -150,9 +155,16 @@ struct uthread {
 			int fd;			 /* filedescriptor for kq */
 			int32_t *retval;	 /* place to store return val */
 			user_addr_t eventlist;	 /* user-level event list address */
-			size_t eventsize;	/* kevent or kevent64_s */
+			size_t eventsize;	/* kevent, kevent64_s, or kevent_qos_s */
 			int eventcount;	 	/* user-level event count */
 			int eventout;		 /* number of events output */
+#if defined(BOARD_CONFIG_S5L8740_N31)
+			user_addr_t qos_data_out;
+			user_addr_t qos_data_avail_uptr;
+			user_size_t qos_data_avail;
+			unsigned int qos_flags;
+			int32_t qos_cur_qos;
+#endif
 		} ss_kevent;			 /* saved state for kevent() */
 	} uu_kevent;
 	struct _kauth {

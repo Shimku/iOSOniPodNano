@@ -280,6 +280,19 @@ mk_timer_arm_trap(
 	return (result);
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+kern_return_t
+mk_timer_arm_leeway_trap(void *raw_args)
+{
+	/* ARM32: r0=name, r1..r2=mk_timer_flags, r3..r4=expire_time, r5..r6=mk_leeway */
+	uint32_t *regs = (uint32_t *)raw_args;
+	struct mk_timer_arm_trap_args arm_args;
+	arm_args.name = (mach_port_name_t)regs[0];
+	arm_args.expire_time = ((uint64_t)regs[4] << 32) | (uint64_t)regs[3];
+	return mk_timer_arm_trap(&arm_args);
+}
+#endif
+
 /*
  * mk_timer_cancel_trap: Cancel a timer
  *

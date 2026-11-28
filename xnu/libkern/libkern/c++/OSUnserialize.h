@@ -31,6 +31,7 @@
 #ifndef _OS_OSUNSERIALIZE_H
 #define _OS_OSUNSERIALIZE_H
 
+#include <sys/types.h>
 #include <sys/appleapiopts.h>
 
 class OSObject;
@@ -66,6 +67,11 @@ class OSString;
  */
 extern OSObject * OSUnserializeXML(
     const char  * buffer,
+    OSString   ** errorString = 0);
+
+extern OSObject * OSUnserializeXMLWithSize(
+    const char  * buffer,
+    size_t        bufferSize,
     OSString   ** errorString = 0);
 
 #ifdef __APPLE_API_OBSOLETE

@@ -626,8 +626,20 @@ vm_shared_region_create(
 #if IOS7_COMPAT_PLATFORM
             {
                 /* Runtime ABI selector is shared. */
-                if (ios7_compat_vmabi_enabled()) {
-                    /* Original iOS7 cache starts at 0x2c000000. Keep the
+                if (ios7_compat_ios_ver() >= 10) {
+                    /* iOS 10 ARM32 (armv7s) dyld_shared_cache starts at 0x1a000000 (608 MiB). */
+                    base_address = 0x1A000000U;
+                    size = 0x26000000U;
+                    printf("IOS10+ shared region 0x1a000000..0x40000000; stack below 0x19c00000\n");
+                } else if (ios7_compat_ios_ver() >= 8) {
+                    /* iOS 8/9 ARM32 dyld_shared_cache starts at 0x20000000 (512 MiB).
+                     * Keep pmap_nesting_start at 0x30000000; vm_shared_region_enter
+                     * maps the 0x20000000..0x30000000 prefix cleanly without nesting. */
+                    base_address = 0x20000000U;
+                    size = 0x20000000U;
+                    printf("IOS8+ shared region 0x20000000..0x40000000; stack below 0x1fc00000\n");
+                } else if (ios7_compat_low_shared_region()) {
+                    /* Original iOS 6/7 cache starts at 0x2c000000. Keep the
                      * existing aligned nesting range at 0x30000000;
                      * vm_shared_region_enter handles the 64 MiB prefix. */
                     base_address = 0x2C000000U;
@@ -1389,7 +1401,7 @@ done:
 	return kr;
 }
 
-#define SANE_SLIDE_INFO_SIZE		(1024*1024) /*Can be changed if needed*/
+#define SANE_SLIDE_INFO_SIZE		(4*1024*1024) /*Can be changed if needed*/
 struct vm_shared_region_slide_info	slide_info;
 
 kern_return_t
@@ -1397,7 +1409,7 @@ vm_shared_region_sliding_valid(uint32_t slide) {
 
 	kern_return_t kr = KERN_SUCCESS;
 
-	if ((shared_region_completed_slide == TRUE) && slide) {
+	if (shared_region_completed_slide == TRUE) {
 	        if (slide != slide_info.slide) {
 			printf("Only one shared region can be slid\n");
 			kr = KERN_FAILURE;	
@@ -1544,6 +1556,53 @@ vm_shared_region_get_slide_info_entry(void) {
 }
 
 
+/* Standard APSL Darwin/dyld shared-cache slide v2 format (xnu-3789+ / dyld) */
+struct vm_shared_region_slide_info_entry_v2 {
+	uint32_t	version;
+	uint32_t	page_size;
+	uint32_t	page_starts_offset;
+	uint32_t	page_starts_count;
+	uint32_t	page_extras_offset;
+	uint32_t	page_extras_count;
+	uint64_t	delta_mask;
+	uint64_t	value_add;
+};
+#define DYLD_CACHE_SLIDE_PAGE_ATTR_EXTRA	0x8000U
+#define DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE	0x4000U
+#define DYLD_CACHE_SLIDE_PAGE_ATTR_END		0x8000U
+#define DYLD_CACHE_SLIDE_PAGE_VALUE		0x3FFFU
+
+static kern_return_t
+vm_shared_region_slide_v2_rebase_chain(
+	uint8_t *page_content,
+	uint32_t start_offset,
+	uint32_t slide,
+	const struct vm_shared_region_slide_info_entry_v2 *s_info2)
+{
+	uint32_t delta_mask = (uint32_t)s_info2->delta_mask;
+	uint32_t value_mask = ~delta_mask;
+	uint32_t value_add  = (uint32_t)s_info2->value_add;
+	uint32_t delta_shift = delta_mask ? (uint32_t)__builtin_ctz(delta_mask) : 0U;
+	uint32_t page_offset = start_offset;
+	uint32_t guard = 0;
+
+	while (page_offset + sizeof(uint32_t) <= PAGE_SIZE && guard++ < (PAGE_SIZE / 4U)) {
+		uint32_t *loc = (uint32_t *)(page_content + page_offset);
+		uint32_t raw = *loc;
+		uint32_t delta = delta_mask ? ((raw & delta_mask) >> delta_shift) : 0U;
+		uint32_t val = raw & value_mask;
+		if (val != 0U) {
+			val += value_add + slide;
+		}
+		*loc = val;
+		if (delta == 0U) {
+			break;
+		}
+		page_offset += delta * 4U;
+	}
+	return KERN_SUCCESS;
+}
+
 kern_return_t
 vm_shared_region_slide_sanity_check(void)
 {
@@ -1554,7 +1613,6 @@ vm_shared_region_slide_sanity_check(void)
 	kern_return_t kr;
 
 	s_info = vm_shared_region_get_slide_info_entry();
-	toc = (uint16_t*)((uintptr_t)s_info + s_info->toc_offset);
 
 	kr = mach_vm_protect(kernel_map,
 			     (mach_vm_offset_t)(vm_offset_t) slide_info.slide_info_entry,
@@ -1563,6 +1621,27 @@ vm_shared_region_slide_sanity_check(void)
 	if (kr != KERN_SUCCESS) {
 		panic("vm_shared_region_slide_sanity_check: vm_protect() error 0x%x\n", kr);
 	}
+
+	if (s_info->version == 2U) {
+		const struct vm_shared_region_slide_info_entry_v2 *s2 =
+			(const struct vm_shared_region_slide_info_entry_v2 *)s_info;
+		if (slide_info.slide_info_size < sizeof(*s2) || s2->page_size != PAGE_SIZE) {
+			printf("slide_info v2 bad header: sz=%llu page_size=%u\n",
+			       (unsigned long long)slide_info.slide_info_size, s2->page_size);
+			goto fail;
+		}
+		if ((uint64_t)s2->page_starts_offset + (uint64_t)s2->page_starts_count * sizeof(uint16_t) > slide_info.slide_info_size ||
+		    (uint64_t)s2->page_extras_offset + (uint64_t)s2->page_extras_count * sizeof(uint16_t) > slide_info.slide_info_size) {
+			printf("slide_info v2 tables out of bounds\n");
+			goto fail;
+		}
+		printf("N31 slide_info v2 OK: pages=%u extras=%u delta_mask=0x%x value_add=0x%x slide=0x%x\n",
+		       s2->page_starts_count, s2->page_extras_count,
+		       (uint32_t)s2->delta_mask, (uint32_t)s2->value_add, slide_info.slide);
+		return KERN_SUCCESS;
+	}
+
+	toc = (uint16_t*)((uintptr_t)s_info + s_info->toc_offset);
 
 	for (;pageIndex < s_info->toc_count; pageIndex++) {
 
@@ -1603,6 +1682,37 @@ vm_shared_region_slide(vm_offset_t vaddr, uint32_t pageIndex)
 	int is_64 = task_has_64BitAddr(current_task());
 
 	vm_shared_region_slide_info_entry_t s_info = vm_shared_region_get_slide_info_entry();
+	if (s_info->version == 2U) {
+		const struct vm_shared_region_slide_info_entry_v2 *s2 =
+			(const struct vm_shared_region_slide_info_entry_v2 *)s_info;
+		if (pageIndex >= s2->page_starts_count) {
+			printf("slide_info v2: pageIndex %u >= %u\n", pageIndex, s2->page_starts_count);
+			return KERN_FAILURE;
+		}
+		const uint16_t *page_starts = (const uint16_t *)((uintptr_t)s2 + s2->page_starts_offset);
+		const uint16_t *page_extras = (const uint16_t *)((uintptr_t)s2 + s2->page_extras_offset);
+		uint16_t page_entry = page_starts[pageIndex];
+		if (page_entry == DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE) {
+			return KERN_SUCCESS;
+		}
+		if (page_entry & DYLD_CACHE_SLIDE_PAGE_ATTR_EXTRA) {
+			uint32_t chain_idx = (uint32_t)(page_entry & DYLD_CACHE_SLIDE_PAGE_VALUE);
+			uint16_t info = 0;
+			do {
+				if (chain_idx >= s2->page_extras_count) {
+					printf("slide_info v2: chain_idx %u >= %u\n", chain_idx, s2->page_extras_count);
+					return KERN_FAILURE;
+				}
+				info = page_extras[chain_idx++];
+				uint32_t start_off = (uint32_t)(info & DYLD_CACHE_SLIDE_PAGE_VALUE) * 4U;
+				vm_shared_region_slide_v2_rebase_chain((uint8_t *)vaddr, start_off, slide, s2);
+			} while (!(info & DYLD_CACHE_SLIDE_PAGE_ATTR_END));
+		} else {
+			uint32_t start_off = (uint32_t)(page_entry & DYLD_CACHE_SLIDE_PAGE_VALUE) * 4U;
+			vm_shared_region_slide_v2_rebase_chain((uint8_t *)vaddr, start_off, slide, s2);
+		}
+		return KERN_SUCCESS;
+	}
 	toc = (uint16_t*)((uintptr_t)s_info + s_info->toc_offset);
 	
 	if (pageIndex >= s_info->toc_count) {

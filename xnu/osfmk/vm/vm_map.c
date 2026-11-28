@@ -1412,11 +1412,6 @@ vm_map_pmap_enter(
 			return;
 		}
 
-		{
-			kprintf("vm_map_pmap_enter:");
-			kprintf("map: %p, addr: %llx, object: %p, offset: %llx\n",
-			       map, (unsigned long long)addr, object, (unsigned long long)offset);
-		}
 		type_of_fault = DBG_CACHE_HIT_FAULT;
 		kr = vm_fault_enter(m, map->pmap, addr, protection, protection,
 				    VM_PAGE_WIRED(m), FALSE, FALSE, FALSE, NULL,
@@ -8639,7 +8634,14 @@ vm_map_exec(
 		("shared_region: task %p: vm_map_exec(%p,%p,%p,0x%x): ->\n",
 		 current_task(), new_map, task, fsroot, cpu));
 	(void) vm_commpage_enter(new_map, task);
-	(void) vm_shared_region_enter(new_map, task, fsroot, cpu);
+	{
+		/* iPhone OS 1.x has no dyld_shared_cache; dyld maps split-segment dylibs directly
+		 * into 0x30000000..0x3FFFFFFF. Skip the modern shared-region submap so that range is free. */
+		extern volatile uint32_t gN31DetectedIOSMajor;
+		if (gN31DetectedIOSMajor != 1U) {
+			(void) vm_shared_region_enter(new_map, task, fsroot, cpu);
+		}
+	}
 	SHARED_REGION_TRACE_DEBUG(
 		("shared_region: task %p: vm_map_exec(%p,%p,%p,0x%x): <-\n",
 		 current_task(), new_map, task, fsroot, cpu));
@@ -9028,11 +9030,16 @@ submap_recurse:
 
 	prot = entry->protection;
 
-	if (override_nx(old_map, entry->alias) && prot) {
-	        /*
-		 * HACK -- if not a stack, then allow execution
-		 */
-	        prot |= VM_PROT_EXECUTE;
+	{
+		extern volatile uint32_t gN31DetectedIOSMajor;
+		if ((override_nx(old_map, entry->alias) ||
+		     (gN31DetectedIOSMajor == 1U && map != kernel_map)) && prot) {
+		        /*
+			 * HACK -- if not a stack (or iPhone OS 1.x LayerKit dynamic thunks),
+			 * allow execution of readable pages
+			 */
+		        prot |= VM_PROT_EXECUTE;
+		}
 	}
 
 	if (mask_protections) {
@@ -11948,10 +11955,13 @@ vm_map_purgable_control(
 		return KERN_SUCCESS;
 	}
 
-	if (control == VM_PURGABLE_SET_STATE &&
-	    (((*state & ~(VM_PURGABLE_ALL_MASKS)) != 0) ||
-	     ((*state & VM_PURGABLE_STATE_MASK) > VM_PURGABLE_STATE_MASK)))
-		return(KERN_INVALID_ARGUMENT);
+	if (control == VM_PURGABLE_SET_STATE) {
+		/* Accept iOS 8+ VM_PURGABLE_NO_AGING (bits 16..17) without failing EINVAL */
+		*state &= ~(0x3 << 16);
+		if (((*state & ~(VM_PURGABLE_ALL_MASKS)) != 0) ||
+		    ((*state & VM_PURGABLE_STATE_MASK) > VM_PURGABLE_STATE_MASK))
+			return(KERN_INVALID_ARGUMENT);
+	}
 
 	vm_map_lock_read(map);
 

@@ -912,6 +912,24 @@ sendto_nocancel(struct proc *p, struct sendto_nocancel_args *uap, int32_t *retva
 
 	KERNEL_DEBUG(DBG_FNC_SENDTO | DBG_FUNC_START, 0, 0, 0, 0, 0);
 	AUDIT_ARG(fd, uap->s);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if (uap->len > 0 && p && (p->p_comm[0] == 'b' || p->p_comm[0] == 'S')) {
+		static int n31_usend = -1;
+		if (n31_usend < 0) {
+			int v = 0;
+			n31_usend = (PE_parse_boot_argn("n31_ulog", &v, sizeof(v)) && v != 0) ? 1 : 0;
+		}
+		if (n31_usend) {
+			char kbuf[256];
+			size_t n = uap->len < sizeof(kbuf) - 1 ? (size_t)uap->len : sizeof(kbuf) - 1;
+			if (copyin(uap->buf, kbuf, n) == 0 && kbuf[0] >= 0x20 && kbuf[0] < 0x7f) {
+				kbuf[n] = '\0';
+				printf("[USEND %s(%d)] %s%s", p->p_comm, p->p_pid, kbuf,
+				       kbuf[n - 1] == '\n' ? "" : "\n");
+			}
+		}
+	}
+#endif
 
 	auio = uio_create(1, 0,
 	    (IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32),

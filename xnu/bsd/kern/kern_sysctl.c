@@ -2276,6 +2276,31 @@ SYSCTL_PROC(_kern, OID_AUTO, bootargs,
 	NULL, 0,
 	sysctl_sysctl_bootargs, "A", "bootargs");
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern int n31_ctl_format(char *out, int cap);
+extern void n31_ctl_log_user(const char *msg);
+STATIC int
+sysctl_n31_ctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	char buf[280];
+	if (req->newptr != USER_ADDR_NULL) {
+		size_t n = req->newlen;
+		if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+		int err = SYSCTL_IN(req, buf, n);
+		if (err) return err;
+		buf[n] = '\0';
+		n31_ctl_log_user(buf);
+		return 0;
+	}
+	n31_ctl_format(buf, sizeof(buf));
+	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
+}
+SYSCTL_PROC(_kern, OID_AUTO, n31_ctl,
+	CTLFLAG_LOCKED | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLTYPE_STRING,
+	NULL, 0,
+	sysctl_n31_ctl, "A", "n31_ctl");
+#endif
+
 SYSCTL_INT(_kern, KERN_MAXFILES, maxfiles, 
 		CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED,
 		&maxfiles, 0, "");

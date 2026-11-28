@@ -893,6 +893,16 @@ bool IOPMrootDomain::start( IOService * nub )
                         (thread_call_param_t) this);
     
     setProperty(kIOSleepSupportedKey, true);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    /* Embedded iOS 4.3+ IOKit _IOPMCopyUnabridgedActivePMPreferences crashes with
+     * CFBasicHash BKPT (#0xcf) on the immutable fallback path unless IOPMrootDomain
+     * publishes SystemPowerProfileOverrideDict (required by embedded iOS power preferences). */
+    OSDictionary *pmOverride = OSDictionary::withCapacity(1);
+    if (pmOverride) {
+        setProperty("SystemPowerProfileOverrideDict", pmOverride);
+        pmOverride->release();
+    }
+#endif
 
     bzero(&gPMStats, sizeof(gPMStats));
 

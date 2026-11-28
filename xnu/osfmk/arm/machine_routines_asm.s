@@ -199,7 +199,7 @@ EnterARM(enable_preemption)
     strne   r2, [r12, MACHINE_THREAD_PREEMPT_COUNT]
     bxne    lr
 
-#if defined(BOARD_CONFIG_QSD8250_LEO)
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
     /* Capture the caller's I/F state before masking either interrupt class. */
     mrs     r3, cpsr
     cpsid   if
@@ -229,7 +229,7 @@ EnterARM(enable_preemption)
     bx      lr
 
 __preempt:
-#if defined(BOARD_CONFIG_QSD8250_LEO)
+#if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_S5L8740_N31)
     /* Keep the entry control state across the normal C AST return. Four
      * words preserve stack alignment and callee-saved r4/r7 as well as LR. */
     stmfd   sp!,{r3,r4,r7,lr}
@@ -274,15 +274,41 @@ EnterARM(current_thread)
  * Set the current TTB control register for a split.
  */
 EnterARM(set_mmu_ttb)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    dsb     sy
+    mrc     p15, 0, r2, c0, c0, 5
+    cmp     r2, #0
+    orrlt   r0, r0, #0x5b
+    orrge   r0, r0, #0x1b
+    mcr     p15, 0, r0, c2, c0, 0
+    dsb     sy
+    isb     sy
+#else
     orr     r0, r0, #0x18
     mcr     p15, 0, r0, c2, c0, 0
+#endif
     bx      lr
 EnterARM(set_mmu_ttb_alt)
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    dsb     sy
+    mrc     p15, 0, r2, c0, c0, 5
+    cmp     r2, #0
+    orrlt   r0, r0, #0x5b
+    orrge   r0, r0, #0x1b
+    mcr     p15, 0, r0, c2, c0, 1
+    dsb     sy
+    isb     sy
+#else
     orr     r0, r0, #0x18
     mcr     p15, 0, r0, c2, c0, 1
+#endif
     bx      lr
 EnterARM(set_mmu_ttbcr)
     mcr     p15, 0, r0, c2, c0, 2
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    dsb     sy
+    isb     sy
+#endif
     bx      lr
 
 /**
@@ -295,7 +321,11 @@ EnterARM(set_mmu_ttbcr)
     mov     r0, #0
     mcr     p15, 0, r0, c8, c7, 0
     mcr     p15, 0, r0, c7, c5, 0
-#if __ARM_ARCH == 7
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    mcr     p15, 0, r0, c7, c5, 6
+    dsb     sy
+    isb     sy
+#elif __ARM_ARCH == 7
     isb     sy
     dsb     sy
 #else
@@ -332,6 +362,9 @@ EnterThumb(ml_cause_interrupt)
 EnterARM(Halt_system)
     /* Disable interruptions. */
     cpsid    if
+#if defined(BOARD_CONFIG_S5L8740_N31)
+    blx      _n31_panic_halt
+#endif
 
 .L_deadloop:
     /* Drain write buffer. */

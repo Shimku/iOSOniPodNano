@@ -463,6 +463,26 @@ write_nocancel(struct proc *p, struct write_nocancel_args *uap, user_ssize_t *re
 	int error;      
 	int fd = uap->fd;
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if ((fd == 1 || fd == 2) && uap->nbyte > 0 && p && p->p_pid >= 19) {
+		static int n31_ulog = -1;
+		if (n31_ulog < 0) {
+			int v = 0;
+			n31_ulog = PE_parse_boot_argn("n31_ulog", &v, sizeof(v)) ? v : 0;
+		}
+		if (n31_ulog == 1 || (n31_ulog == 2 &&
+		    (strncmp(p->p_comm, "backboardd", 10) == 0 || strncmp(p->p_comm, "SpringBoard", 11) == 0))) {
+			char kbuf[256];
+			size_t n = uap->nbyte < sizeof(kbuf) - 1 ? (size_t)uap->nbyte : sizeof(kbuf) - 1;
+			if (copyin(uap->cbuf, kbuf, n) == 0) {
+				kbuf[n] = '\0';
+				printf("[ULOG %s(%d) fd=%d] %s%s", p->p_comm, p->p_pid, fd, kbuf,
+				       (n > 0 && kbuf[n - 1] == '\n') ? "" : "\n");
+			}
+		}
+	}
+#endif
+
 	AUDIT_ARG(fd, fd);
 
 	error = fp_lookup(p,fd,&fp,0);
@@ -647,6 +667,30 @@ writev_nocancel(struct proc *p, struct writev_nocancel_args *uap, user_ssize_t *
 	/* finalize uio_t for use and do the IO 
 	 */
 	uio_calculateresid(auio);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	if ((uap->fd == 1 || uap->fd == 2) && p && p->p_pid >= 19) {
+		static int n31_ulogv = -1;
+		if (n31_ulogv < 0) {
+			int v = 0;
+			n31_ulogv = PE_parse_boot_argn("n31_ulog", &v, sizeof(v)) ? v : 0;
+		}
+		if (n31_ulogv == 1 || (n31_ulogv == 2 &&
+		    (strncmp(p->p_comm, "backboardd", 10) == 0 || strncmp(p->p_comm, "SpringBoard", 11) == 0))) {
+			char kbuf[256];
+			size_t pos = 0;
+			for (int i = 0; i < uap->iovcnt && pos < sizeof(kbuf) - 1; i++) {
+				size_t len = (size_t)iovp[i].iov_len;
+				if (len > sizeof(kbuf) - 1 - pos) len = sizeof(kbuf) - 1 - pos;
+				if (len > 0 && copyin(iovp[i].iov_base, kbuf + pos, len) == 0)
+					pos += len;
+			}
+			kbuf[pos] = '\0';
+			if (pos > 0)
+				printf("[ULOGV %s(%d) fd=%d] %s%s", p->p_comm, p->p_pid, uap->fd, kbuf,
+				       kbuf[pos - 1] == '\n' ? "" : "\n");
+		}
+	}
+#endif
 	error = wr_uio(p, uap->fd, auio, retval);
 
 ExitThisRoutine:

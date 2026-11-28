@@ -160,6 +160,20 @@ leo_identity_smi:
     str r2, [r5]
 #endif
 
+#ifdef BOARD_CONFIG_S5L8740_N31
+    /* Entry-only device identity maps: S5L8740 UART3 (0x3dd00000) and
+     * top-of-DRAM NLOG ring (0x0bf00000). Strongly-ordered AP=RW section. */
+    LoadConstantToReg(0x402, r8)
+    LoadConstantToReg(0x3dd00000, r7)
+    add r5, r4, r7, lsr#18
+    orr r2, r7, r8
+    str r2, [r5]
+    LoadConstantToReg(0x0bf00000, r7)
+    add r5, r4, r7, lsr#18
+    orr r2, r7, r8
+    str r2, [r5]
+#endif
+
     /* Start MMU. */
     mrc     p15, 0, r3, c1, c0, 0
     orr     r3, r3, #1

@@ -485,6 +485,15 @@ proc_exit(proc_t p)
 #endif
 
 	uth = (struct uthread *)get_bsdthread_info(current_thread());
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	{
+		extern int n31_debug_enabled(void);
+		extern unsigned int vm_page_free_count;
+		if (n31_debug_enabled())
+			printf("N31 exit: pid=%d %s xstat=0x%x (sig=%d code=%d) free=%u\n",
+			       p->p_pid, p->p_comm, p->p_xstat, p->p_xstat & 0x7f, (p->p_xstat >> 8) & 0xff, vm_page_free_count);
+	}
+#endif
 
 	proc_lock(p);
 	proc_transstart(p, 1);

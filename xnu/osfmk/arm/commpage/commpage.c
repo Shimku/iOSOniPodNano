@@ -40,7 +40,7 @@
 #include <vm/vm_map.h>
 #include <vm/vm_kern.h>
 #include <machine/cpu_capabilities.h>
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
 #include <machine/machine_routines.h>
 #endif
 
@@ -54,7 +54,7 @@ void commpage_update_active_cpus(void)
 
     /* Lock the lock and update the global page value */
     simple_lock(&commpage_active_cpus_lock);
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     /* Original iOS7 libdispatch sizes its heap from LOGICAL_CPUS at +0x36.
      * This reference machine runs exactly one present/active physical CPU. */
     assert(processor_avail_count == 1);
@@ -62,6 +62,11 @@ void commpage_update_active_cpus(void)
     *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x34) = (uint8_t)processor_avail_count;
     *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x35) = (uint8_t)processor_avail_count;
     *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x36) = (uint8_t)processor_avail_count;
+    /* iOS 8/9/10 dyld/libsystem read _COMM_PAGE_USER_PAGE_SHIFT_32 (+0x24),
+     * _COMM_PAGE_USER_PAGE_SHIFT_64 (+0x25), and _COMM_PAGE_KERNEL_PAGE_SHIFT (+0x37). */
+    *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x24) = 12;
+    *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x25) = 12;
+    *(uint8_t*)(_COMM_PAGE_BASE_ADDRESS + 0x37) = 12;
 #else
     *(uint32_t*)_COMM_PAGE_NCPUS = processor_avail_count;
 #endif
@@ -96,8 +101,8 @@ void commpage_populate(void)
     /* Update CPU count */
     simple_lock_init(&commpage_active_cpus_lock, 0);
     commpage_update_active_cpus();
-#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO
-#if BOARD_CONFIG_QSD8250_LEO
+#if BOARD_CONFIG_ARMPBA8 || BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
+#if BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_S5L8740_N31
     ml_cpu_info_t cpu_info;
     ml_cpu_get_info(&cpu_info);
     assert(cpu_info.cache_line_size > 0 && cpu_info.cache_line_size <= UINT16_MAX);

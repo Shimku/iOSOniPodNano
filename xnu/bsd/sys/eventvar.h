@@ -80,10 +80,19 @@ struct kqueue {
 #define KQ_PROCWAIT	0x04
 #define KQ_KEV32	0x08
 #define KQ_KEV64	0x10
+#if defined(BOARD_CONFIG_S5L8740_N31)
+#define KQ_WORKQ	0x20
+#endif
 };
 
 extern struct kqueue *kqueue_alloc(struct proc *);
 extern void kqueue_dealloc(struct kqueue *);
+#if defined(BOARD_CONFIG_S5L8740_N31)
+extern void n31_proc_wake_wq_kq(struct proc *);
+extern void n31_proc_free_wq_kq(struct proc *);
+extern int n31_wq_kq_apply_changes(struct proc *, user_addr_t, int);
+extern int n31_wq_kq_wait_one(struct proc *, user_addr_t, user_addr_t, user_size_t, int *);
+#endif
 
 typedef int (*kevent_callback_t)(struct kqueue *, struct kevent64_s *, void *);
 typedef void (*kqueue_continue_t)(struct kqueue *, void *, int);

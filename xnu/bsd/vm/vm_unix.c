@@ -101,7 +101,8 @@
 #if IOS7_COMPAT_PLATFORM
 static int ios7lab_cache_abi(void)
 {
-    /* Runtime ABI selector is shared. */
+    /* Runtime ABI selector is shared (iOS 7 uses 32-byte mapping wire structs;
+     * iOS 4.x uses native 20-byte 32-bit shared_file_mapping_np structs). */
     return ios7_compat_vmabi_enabled();
 }
 #endif
@@ -1124,10 +1125,17 @@ shared_region_check_np(
 		kr = vm_shared_region_start_address(shared_region,
 						    &start_address);
 		if (kr != KERN_SUCCESS) {
+		printf("N31 vm_shared_region_map_file failed: kr=0x%x\n", kr);
 			error = ENOMEM;
 		} else {
 			/* ... and give it to the caller */
-#if IOS7_COMPAT_PLATFORM
+#if defined(BOARD_CONFIG_S5L8740_N31)
+            {
+                /* Both iOS 4.x and iOS 7.x dyld pass uint64_t * to shared_region_check_np */
+                uint64_t address64 = start_address;
+                error = copyout(&address64, (user_addr_t)uap->start_address, sizeof(address64));
+            }
+#elif IOS7_COMPAT_PLATFORM
             if (ios7lab_cache_abi()) {
                 uint64_t address64 = start_address;
                 error = copyout(&address64, (user_addr_t)uap->start_address, sizeof(address64));
@@ -1351,11 +1359,7 @@ _shared_region_map(
 		goto done;
 	}
 	if (va.va_uid != 0) {
-		SHARED_REGION_TRACE_ERROR(
-			("shared_region: %p [%d(%s)] map(%p:'%s'): "
-			 "owned by uid=%d instead of 0\n",
-			 current_thread(), p->p_pid, p->p_comm,
-			 vp, vp->v_name, va.va_uid));
+		printf("N31 shared_region: uid=%d != 0\n", (int)va.va_uid);
 		error = EPERM;
 		goto done;
 	}
@@ -1410,6 +1414,7 @@ _shared_region_map(
 				       (void *) p->p_fd->fd_rdir,
 				       mapping_to_slide);
 	if (kr != KERN_SUCCESS) {
+		printf("N31 vm_shared_region_map_file failed: kr=0x%x\n", kr);
 		SHARED_REGION_TRACE_ERROR(
 			("shared_region: %p [%d(%s)] map(%p:'%s'): "
 			 "vm_shared_region_map_file() failed kr=0x%x\n",
@@ -1524,6 +1529,47 @@ done:
 	return error;
 }
 
+#if defined(BOARD_CONFIG_S5L8740_N31)
+static memory_object_control_t gN31SrFileControl = MEMORY_OBJECT_CONTROL_NULL;
+static struct shared_file_mapping_np gN31SrDataMapping;
+int gN31Darwin11Wire = 0; /* Set when iOS 4.3+ / 5.x+ (Darwin 11+) ASLR shared cache slide runs */
+
+int
+n31_shared_region_slide_np(
+	uint32_t	slide,
+	uint32_t	entry_va,
+	uint32_t	entry_size,
+	user_addr_t	slide_start,
+	uint32_t	slide_size)
+{
+	kern_return_t kr;
+	(void)entry_va;
+	gN31Darwin11Wire = 1;
+	if (!slide || !gN31SrFileControl || !gN31SrDataMapping.sfm_size)
+		return 0;
+	if ((kr = vm_shared_region_sliding_valid(slide)) != KERN_SUCCESS) {
+		if (kr == KERN_INVALID_ARGUMENT)
+			return 0;
+		return EINVAL;
+	}
+	kr = _shared_region_slide(slide,
+			gN31SrDataMapping.sfm_file_offset,
+			entry_size ? entry_size : gN31SrDataMapping.sfm_size,
+			slide_start,
+			slide_size,
+			gN31SrFileControl);
+	if (kr != KERN_SUCCESS) {
+		printf("N31 shared_region_slide_np(437) failed: kr=%d slide=0x%x start=0x%x size=0x%x\n",
+		       kr, slide, (unsigned)slide_start, slide_size);
+		return EINVAL;
+	}
+	printf("N31 shared_region_slide_np(437) OK! slide=0x%x off=0x%x sz=0x%x\n",
+	       slide, (unsigned)gN31SrDataMapping.sfm_file_offset,
+	       (unsigned)(entry_size ? entry_size : gN31SrDataMapping.sfm_size));
+	return 0;
+}
+#endif
+
 int
 shared_region_map_and_slide_np(
 	struct proc				*p,
@@ -1533,6 +1579,8 @@ shared_region_map_and_slide_np(
 	struct shared_file_mapping_np	mapping_to_slide;
 	struct shared_file_mapping_np	*mappings;
 	unsigned int mappings_count = uap->count;
+
+	bzero(&mapping_to_slide, sizeof(mapping_to_slide));
 
 	memory_object_control_t		sr_file_control;
 	kern_return_t			kr = KERN_SUCCESS;
@@ -1585,10 +1633,31 @@ shared_region_map_and_slide_np(
 
 	kr = _shared_region_map(p, uap->fd, mappings_count, mappings, &sr_file_control, &mapping_to_slide);
 	if (kr != KERN_SUCCESS) {
+		printf("N31 vm_shared_region_map_file failed: kr=0x%x\n", kr);
+		printf("N31 shared_region_map failed: kr=%d\n", kr);
 		return kr;
 	}
+#if defined(BOARD_CONFIG_S5L8740_N31)
+	gN31SrFileControl = sr_file_control;
+	if (mapping_to_slide.sfm_size) {
+		gN31SrDataMapping = mapping_to_slide;
+	} else {
+		for (unsigned int mi = 0; mi < mappings_count; mi++) {
+			if (mappings[mi].sfm_init_prot & VM_PROT_WRITE) {
+				gN31SrDataMapping = mappings[mi];
+				break;
+			}
+		}
+	}
+#endif
 
-	if (slide) {
+	if (slide || uap->slide_size) {
+#if defined(BOARD_CONFIG_S5L8740_N31)
+		gN31Darwin11Wire = 1;
+		if (!mapping_to_slide.sfm_size) {
+			mapping_to_slide = gN31SrDataMapping;
+		}
+#endif
 		kr = _shared_region_slide(slide, 
 				mapping_to_slide.sfm_file_offset, 
 				mapping_to_slide.sfm_size, 
@@ -1596,10 +1665,13 @@ shared_region_map_and_slide_np(
 				uap->slide_size, 
 				sr_file_control);
 		if (kr  != KERN_SUCCESS) {
+			printf("N31 shared_region_slide failed: kr=%d slide=0x%x start=0x%llx size=0x%llx\n",
+			       kr, slide, (unsigned long long)uap->slide_start, (unsigned long long)uap->slide_size);
 			vm_shared_region_undo_mappings(NULL, 0, mappings, mappings_count);
 			return kr;
 		}
 	}
+	printf("N31 shared_region_map_and_slide_np OK! slide=0x%x\n", slide);
 done:
 	return kr;
 }

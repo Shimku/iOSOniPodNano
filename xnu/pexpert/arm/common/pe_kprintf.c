@@ -82,6 +82,9 @@ void PE_init_kprintf(boolean_t vm_initialized)
 #ifdef BOARD_CONFIG_QSD8250_LEO
         extern void ios7leo_debug_putc(char);
         PE_kputc=ios7leo_debug_putc;
+#elif defined(BOARD_CONFIG_S5L8740_N31)
+        extern void n31_early_putc(char);
+        PE_kputc = n31_early_putc;
 #else
         if (!new_disable_serial_output && (!disable_serial_output || pal_serial_init()))
             PE_kputc = PE_semihost_write_char;

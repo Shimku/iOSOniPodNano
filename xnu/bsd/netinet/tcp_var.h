@@ -1070,6 +1070,8 @@ extern void tcp_clear_recv_bg(struct socket *);
 #if TRAFFIC_MGT
 #define CLEAR_IAJ_STATE(_tp_) (_tp_)->iaj_rcv_ts = 0
 void	 reset_acc_iaj(struct tcpcb *tp);
+#else
+#define CLEAR_IAJ_STATE(_tp_) do {} while (0)
 #endif /* TRAFFIC_MGT */
 
 int	 tcp_lock (struct socket *, int, void *);
