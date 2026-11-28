@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * iPod nano 7G (N31, S5L8740) started by the xboot handoff.
+ * Memory: 64 MB at 0x08000000; the top 2 MB are left out: the framebuffer
+ * at 0x0be00000 and the handoff's log area at 0x0bf00000.
+ * The initramfs is built into the kernel.
+ */
+/dts-v1/;
+
+/ {
+	model = "Apple iPod nano 7G";
+	compatible = "apple,ipod-nano7", "apple,s5l8740";
+	#address-cells = <1>;
+	#size-cells = <1>;
+	interrupt-parent = <&vic0>;
+
+	aliases {
+		serial0 = &uart3;
+	};
+
+	chosen {
+		bootargs = "earlycon console=tty0 console=hvc0 rdinit=/init user_debug=31";
+		stdout-path = "serial0";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		framebuffer0: framebuffer@be00000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0be00000 0x65400>;
+			width = <240>;
+			height = <432>;
+			stride = <960>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a5";
+			reg = <0>;
+		};
+	};
+
+	memory@8000000 {
+		device_type = "memory";
+		reg = <0x08000000 0x03e00000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		vic0: interrupt-controller@38e00000 {
+			compatible = "arm,pl192-vic";
+			reg = <0x38e00000 0x1000>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+		};
+
+		vic1: interrupt-controller@38e01000 {
+			compatible = "arm,pl192-vic";
+			reg = <0x38e01000 0x1000>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+		};
+
+		timer@3c700000 {
+			compatible = "apple,s5l8740-timer";
+			reg = <0x3c700000 0x1000>;
+			interrupts = <8>;
+		};
+
+		uart3: serial@3dd00000 {
+			compatible = "apple,s5l8740-uart";
+			reg = <0x3dd00000 0x1000>;
+		};
+
+		watchdog@3c800000 {
+			compatible = "apple,s5l8740-wdt";
+			reg = <0x3c800000 0x1000>;
+		};
+
+		lcd@38900000 {
+			compatible = "apple,s5l8740-lcd-refresh";
+			reg = <0x38900000 0x1000>, <0x38300000 0x1000>, <0x3d800000 0x1000>;
+			apple,fb-address = <0x0be00000>;
+		};
+	};
+};

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig ARCH_NANO7
+	bool "Apple iPod nano 7G (S5L8740), started by the xboot handoff"
+	depends on ARCH_MULTI_V7
+	select ARM_VIC
+	select TIMER_OF
+	select CLKSRC_MMIO
+	select HVC_DRIVER
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	select SERIAL_EARLYCON
+	help
+	  Minimal support for the iPod nano 7th generation: the dual PL192
+	  interrupt controller, the timer block (1 MHz counter and a 3 MHz
+	  channel), UART3 as a polled console (hvc0, plus earlycon), a panel
+	  refresher for a framebuffer at a fixed address (used with
+	  simple-framebuffer), and restart through the watchdog. No storage,
+	  USB or power management.

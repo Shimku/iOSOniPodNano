@@ -1,0 +1,21 @@
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -415,6 +415,8 @@
+ 
+ source "arch/arm/mach-mvebu/Kconfig"
+ 
++source "arch/arm/mach-nano7/Kconfig"
++
+ source "arch/arm/mach-mxs/Kconfig"
+ 
+ source "arch/arm/mach-nomadik/Kconfig"
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -197,6 +197,7 @@
+ machine-$(CONFIG_ARCH_MMP)		+= mmp
+ machine-$(CONFIG_ARCH_MV78XX0)		+= mv78xx0
+ machine-$(CONFIG_ARCH_MVEBU)		+= mvebu
++machine-$(CONFIG_ARCH_NANO7)		+= nano7
+ machine-$(CONFIG_ARCH_MXC)		+= imx
+ machine-$(CONFIG_ARCH_MEDIATEK)		+= mediatek
+ machine-$(CONFIG_ARCH_MILBEAUT)		+= milbeaut

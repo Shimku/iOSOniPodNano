@@ -1,0 +1,25 @@
+#!/bin/sh
+# First process of the iPod nano Linux initramfs (busybox).
+/bin/busybox --install -s
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+hostname ipod-nano
+banner() {
+    echo
+    echo "Linux on the iPod nano 7G"
+    uname -sr
+    echo "$(grep -c ^processor /proc/cpuinfo) CPU, $(grep MemTotal /proc/meminfo | tr -s ' ')"
+    echo "Type commands on the serial console."
+    echo
+}
+banner > /dev/tty1
+banner
+# One shell on the serial console (hvc0); everything it prints is also
+# shown on the screen (tty1). "reboot" restarts the iPod.
+while true; do
+    setsid sh -c 'exec sh -i </dev/hvc0 2>&1 | tee /dev/tty1'
+    sleep 1
+done

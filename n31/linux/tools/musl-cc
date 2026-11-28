@@ -1,0 +1,27 @@
+#!/bin/sh
+# C compiler for the Linux userland (busybox): the bare-metal arm-none-eabi
+# GCC plus musl, built from source into $SYSROOT (static, ARMv7-A, soft float).
+CROSS=${CROSS:-arm-none-eabi-}
+ARCHF="-march=armv7-a -marm -mfloat-abi=soft -D__linux__ -D__linux -D__unix__ -D__unix"
+GCCINC=$(${CROSS}gcc $ARCHF -print-file-name=include)
+LIBGCC=$(${CROSS}gcc $ARCHF -print-libgcc-file-name)
+link=1
+for a in "$@"; do
+    case "$a" in -c|-S|-E|-M|-MM|-r|-nostdlib) link=0 ;; esac
+done
+if [ $link = 1 ]; then
+    # The bare-metal linker's default script starts the program at 0x8000
+    # with the ELF headers outside any loaded segment; Linux then passes no
+    # usable AT_PHDR and musl's start-up code faults. Same script, but the
+    # headers are loaded (program starts at 0x10000 + headers, as on Linux).
+    LDS="$SYSROOT/lib/static-exe.ld"
+    if [ ! -f "$LDS" ]; then
+        ${CROSS}ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' |
+            sed 's/SEGMENT_START("text-segment", 0x8000)/0x10000 + SIZEOF_HEADERS/g' > "$LDS.tmp" &&
+            mv "$LDS.tmp" "$LDS"
+    fi
+    exec ${CROSS}gcc $ARCHF -nostdinc -isystem "$SYSROOT/include" -isystem "$GCCINC" \
+        -nostdlib -static -Wl,-z,noexecstack -Wl,-T,"$LDS" "$SYSROOT/lib/crt1.o" "$SYSROOT/lib/crti.o" "$@" \
+        -L"$SYSROOT/lib" -Wl,--start-group -lc "$LIBGCC" -Wl,--end-group "$SYSROOT/lib/crtn.o"
+fi
+exec ${CROSS}gcc $ARCHF -nostdinc -isystem "$SYSROOT/include" -isystem "$GCCINC" "$@"
