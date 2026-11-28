@@ -81,8 +81,15 @@ $(BBSRC)/busybox: $(SYSROOT)/lib/libc.a $(OUT)/.src-busybox busybox.config
 $(OUT)/paint: initramfs/paint.c $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -o $@ $<
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint
-	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#" initramfs/files.list > $@
+# the kernel's 8x8 font (GPL-2.0), for term
+$(OUT)/font8x8.h: $(OUT)/.src-linux
+	python3 tools/font2h.py $(KSRC)/lib/fonts/font_8x8.c > $@
+
+$(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
+
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term
+	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list

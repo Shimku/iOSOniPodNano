@@ -8,18 +8,32 @@ mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 hostname ipod-nano
 banner() {
-    echo
     echo "Linux on the iPod nano 7G"
-    uname -sr
-    echo "$(grep -c ^processor /proc/cpuinfo) CPU, $(grep MemTotal /proc/meminfo | tr -s ' ')"
-    echo "Type commands on the serial console."
-    echo "paint: draw with a finger. Hold Home 2 s: back to the iPod."
-    echo
+    echo "$(uname -sr), $(grep MemTotal /proc/meminfo | tr -s ' ')"
+    echo "Hold the iPod sideways, Home on the right."
+    echo "Vol +/-: history, Play: enter, Power: keyboard"
+    echo "on/off. paint: draw (Power ends it)."
+    echo "Hold Home 2 s: back to the iPod."
 }
-banner > /dev/tty1
-banner
+banner > /etc/banner
+echo 'cat /etc/banner' > /etc/profile
+cat /etc/banner > /dev/tty1
+cat /etc/banner
+# The shell on the screen: term (on-screen keyboard). It is started again
+# when it ends; after three quick failures the screen keeps the text
+# console, which shows the serial shell below.
+(
+    n=0
+    while [ $n -lt 3 ]; do
+        t0=$(cut -d. -f1 /proc/uptime)
+        term
+        [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -lt 5 ] && n=$((n + 1)) || n=0
+        sleep 1
+    done
+) </dev/null >/dev/hvc0 2>&1 &
 # One shell on the serial console (hvc0); everything it prints is also
-# shown on the screen (tty1). "reboot" restarts the iPod.
+# shown on the text console (tty1) when term is not running.
+# "reboot" restarts the iPod.
 while true; do
     setsid sh -c 'exec sh -i </dev/hvc0 2>&1 | tee /dev/tty1'
     sleep 1

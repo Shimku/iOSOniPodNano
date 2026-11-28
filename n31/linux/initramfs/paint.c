@@ -1,11 +1,14 @@
 /* paint: draw on the iPod nano screen with a finger (Linux input + fbdev).
  * Finds the touch screen by name among /dev/input/event*, maps /dev/fb0 and
  * draws a dot trail; buttons (Home, Play, Volume) are shown at the bottom.
- * Ctrl-C (serial console) ends it. Built with musl into the initramfs. */
+ * Play clears, Power (or Ctrl-C) ends it. While it runs, term (the
+ * on-screen shell) is paused. Built with musl into the initramfs. */
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <signal.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -21,6 +24,20 @@ static void box(int x, int y, int w, int h, unsigned c)
         for (int i = x; i < x + w; i++)
             if (i >= 0 && j >= 0 && i < W && j < H)
                 fb[j * S + i] = c;
+}
+
+static int term_pid;
+
+static void term_signal(int sig)
+{
+    if (term_pid > 0) kill(term_pid, sig);
+}
+
+static void on_int(int s)
+{
+    (void)s;
+    term_signal(SIGUSR2);
+    _exit(0);
 }
 
 static int open_by_name(const char *want)
@@ -51,6 +68,12 @@ int main(void)
     fb = mmap(0, f.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (fb == MAP_FAILED) { perror("mmap"); return 1; }
     setvbuf(stdout, 0, _IOLBF, 0);
+    FILE *pf = fopen("/tmp/term.pid", "r");
+    if (pf) { if (fscanf(pf, "%d", &term_pid) != 1) term_pid = 0; fclose(pf); }
+    term_signal(SIGUSR1);           /* term stops drawing */
+    signal(SIGINT, on_int);
+    signal(SIGTERM, on_int);
+    usleep(100000);
     int ts = open_by_name("touch"), bt = open_by_name("buttons");
     printf("paint: touch %s, buttons %s\n", ts >= 0 ? "found" : "missing", bt >= 0 ? "found" : "missing");
     box(0, 0, W, H, 0xff101820);
@@ -76,6 +99,7 @@ int main(void)
             box(4 + (nb % 8) * 29, H - 20, 25, 16, col[nb % 4]);
             nb++;
             if (e.code == KEY_PLAYPAUSE) box(0, 0, W, H - 24, 0xff101820);   /* Play clears */
+            if (e.code == KEY_POWER) on_int(0);                               /* Power ends */
         }
     }
 }
