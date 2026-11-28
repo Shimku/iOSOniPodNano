@@ -28,6 +28,8 @@ cd iOSOniPodNano
 ./start
 ```
 
+On Linux, you can run the published iOS releases in the NanoEmu emulator. Install the build packages (on Debian or Ubuntu: `sudo apt install build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev zlib1g-dev libsdl2-dev`), then run `./start emu 3` (or any other version). It downloads the release image once and opens it in a window. Building iOS from source and installing to an iPod still need a Mac.
+
 ## Contributing to iOS on iPod nano
 
 All contributions are welcome! A physical iPod nano is recommended for hardware qualification, performance tuning and driver bringup, but is not required to contribute! Run `./start` and start iOS in the NanoEmu emulator, and press `h` for home, or `p` for power.
