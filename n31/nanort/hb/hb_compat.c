@@ -46,8 +46,14 @@ void hb_surface_touch_read(hb_spoint_t *out)
     while (nr_touch_poll(&t)) { s_touch.x = (int16_t)t.x; s_touch.y = (int16_t)t.y; s_touch.down = t.down; }
     *out = s_touch;
 }
-/* Buttons are not wired up in nanort yet: apps get no presses and use touch. */
-bool hb_button_pressed(hb_button_t btn) { (void)btn; return false; }
+/* Buttons map one to one. Home and Power are also used by nanort itself
+ * (hold Home: back to the iPod; Power: screen off), as in NanoApps. */
+bool hb_button_pressed(hb_button_t btn)
+{
+    static const uint32_t map[5] = { NR_BTN_VOLUP, NR_BTN_VOLDOWN, NR_BTN_HOME, NR_BTN_POWER, NR_BTN_PLAY };
+    if ((unsigned)btn >= 5u) return false;
+    return (nr_buttons() & map[btn]) != 0;
+}
 
 /* ---- misc ---- */
 const uint8_t *hb_font8x8_glyph(int c) { return nr_glyph(c); }
@@ -85,6 +91,7 @@ void app_main(void)
     uint32_t frames = 0;
     uint64_t t0 = nr_time_us();
     for (;;) {
+        if (nr_system_poll()) continue;          /* screen off */
         hb_spoint_t t;
         hb_surface_touch_read(&t);
         hb_raw_frame(&t);

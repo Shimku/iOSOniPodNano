@@ -50,18 +50,79 @@ int strncmp(const char *a, const char *b, size_t n)
     return 0;
 }
 
-/* ---------- file table (filled in by pack.py) ---------- */
+/* ---------- file table (filled in by pack.py) ----------
+ * The table is copied to 0x0bd00000 by the xboot stub. File offsets are
+ * relative to the bundle start, which the loader writes into the table:
+ * pack.py for the emulator, the iOS NanoApp on an iPod (it picks a free
+ * place in memory when it loads the bundle). */
 #define NRFS_ADDR 0x0bd00000u
 #define NRFS_MAGIC 0x5346524eu /* "NRFS" */
-typedef struct { char path[56]; uint32_t addr, size; } nrfs_entry;
-typedef struct { uint32_t magic, count, bundle_start, bundle_end, bootargs, pad[3]; nrfs_entry e[]; } nrfs_dir;
+#define XBOT_MAGIC 0x544f4258u /* "XBOT" */
+typedef struct { char path[56]; uint32_t off, size; } nrfs_entry;
+typedef struct {
+    uint32_t magic, count, bundle_start, bundle_end, bootargs;
+    uint32_t crc;               /* CRC-32 of the bundle without the table */
+    uint32_t dir_off, dir_size; /* where the table sits in the bundle */
+    nrfs_entry e[];
+} nrfs_dir;
+
+static int s_checked_ok;
+
+static uint32_t crc32(const uint8_t *p, uint32_t n, uint32_t c)
+{
+    static uint32_t t[256];
+    if (!t[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) v = (v & 1) ? 0xedb88320u ^ (v >> 1) : v >> 1;
+            t[i] = v;
+        }
+    c = ~c;
+    while (n--) c = t[(c ^ *p++) & 0xff] ^ (c >> 8);
+    return ~c;
+}
+
+extern char __heap_start[];
+
+int nr_bundle_check(void)
+{
+    const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
+    s_checked_ok = 0;
+    if (d->magic != NRFS_MAGIC || d->dir_size < 32 || d->dir_size > 0x10000u ||
+        d->count > (d->dir_size - 32) / sizeof(nrfs_entry))
+        return NR_BUNDLE_NO_TABLE;
+    uint32_t bs = d->bundle_start, be = d->bundle_end;
+    if ((bs & 0xfffu) || be <= bs || bs < (uint32_t)(uintptr_t)__heap_start || be > NR_RESERVED ||
+        d->dir_off + d->dir_size > be - bs || be - bs < 0x1000u)
+        return NR_BUNDLE_BAD_PLACE;
+    if (*(const uint32_t *)(uintptr_t)(bs + 0x400u) != XBOT_MAGIC ||
+        *(const uint32_t *)(uintptr_t)(bs + d->dir_off) != NRFS_MAGIC)
+        return NR_BUNDLE_BAD_PLACE;
+    for (uint32_t i = 0; i < d->count; i++) {
+        const nrfs_entry *f = &d->e[i];
+        if (f->path[55] || f->off > be - bs || f->size > be - bs - f->off)
+            return NR_BUNDLE_DAMAGED;
+    }
+    uint32_t c = crc32((const uint8_t *)(uintptr_t)bs, d->dir_off, 0);
+    uint32_t tail = d->dir_off + d->dir_size;
+    c = crc32((const uint8_t *)(uintptr_t)(bs + tail), (be - bs) - tail, c);
+    if (c != d->crc) {
+        nr_printf("[nanort] bundle CRC %08x, expected %08x\n", c, d->crc);
+        return NR_BUNDLE_DAMAGED;
+    }
+    s_checked_ok = 1;
+    return NR_BUNDLE_OK;
+}
 
 const void *nr_file(const char *path, uint32_t *size)
 {
     const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
-    if (d->magic != NRFS_MAGIC) return 0;
+    if (!s_checked_ok) return 0;        /* nothing is handed out from a bad bundle */
     for (uint32_t i = 0; i < d->count; i++)
-        if (!strcmp(d->e[i].path, path)) { if (size) *size = d->e[i].size; return (const void *)d->e[i].addr; }
+        if (!strcmp(d->e[i].path, path)) {
+            if (size) *size = d->e[i].size;
+            return (const void *)(uintptr_t)(d->bundle_start + d->e[i].off);
+        }
     return 0;
 }
 
@@ -69,13 +130,12 @@ const char *nr_cmdline(void)
 {
     const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
     if (d->magic != NRFS_MAGIC || !d->bootargs) return "";
-    return (const char *)(d->bootargs + 56);  /* boot_args.CommandLine */
+    return (const char *)(uintptr_t)(d->bootargs + 56);  /* boot_args.CommandLine */
 }
 
 /* ---------- heap ---------- */
 typedef struct blk { uint32_t size; uint32_t free; struct blk *next; uint32_t pad; } blk;
 static blk *s_heap;
-extern char __heap_start[];
 
 static void add_arena(uintptr_t lo, uintptr_t hi, blk **tail)
 {
@@ -89,10 +149,12 @@ static void add_arena(uintptr_t lo, uintptr_t hi, blk **tail)
 
 static void heap_init(void)
 {
+    /* If the bundle did not check out, its place is unknown: keep the heap
+     * below the lowest place a loader may use, so nothing is overwritten. */
     const nrfs_dir *d = (const nrfs_dir *)NRFS_ADDR;
-    int ok = d->magic == NRFS_MAGIC && d->bundle_end;
-    uintptr_t bstart = ok ? d->bundle_start : NR_BUNDLE_BASE;
-    uintptr_t bend = ok ? d->bundle_end : NR_BUNDLE_BASE;
+    int ok = s_checked_ok;
+    uintptr_t bstart = ok ? d->bundle_start : (uintptr_t)__heap_start + 0x100000u;
+    uintptr_t bend = ok ? d->bundle_end : NR_RESERVED;
     blk *tail = 0;
     add_arena((uintptr_t)__heap_start, bstart, &tail);
     add_arena((bend + 4095) & ~4095u, NR_RESERVED, &tail);

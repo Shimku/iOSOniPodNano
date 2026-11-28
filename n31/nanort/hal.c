@@ -117,6 +117,8 @@ static void dsi_finish(void)
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+void nr_present_wait(void) { dsi_finish(); }
+
 void nr_present(void)
 {
     uint32_t show = s_back;

@@ -36,6 +36,15 @@ static void pattern(uint32_t frame, uint32_t fps, const nr_touch_t *t)
     } else {
         nr_text(64, 304, "-", 1, 0x7cfc9a);
     }
+    /* buttons, lit while held */
+    static const char *bn[5] = { "HOME", "SLEEP", "PLAY", "VOL+", "VOL-" };
+    uint32_t b = nr_buttons();
+    for (int i = 0; i < 5; i++) {
+        int x = 8 + i * 46;
+        nr_fill_rect(x, 320, 42, 18, (b & (1u << i)) ? 0x2ea043 : 0x243040);
+        nr_text(x + 4, 325, bn[i], 1, 0xffffff);
+    }
+    nr_text(8, 346, "hold HOME: back to the iPod", 1, 0x9fb3c8);
     for (int i = 0; i < s_ntrail; i++)
         nr_fill_rect((int)s_trail[i][0] - 3, (int)s_trail[i][1] - 3, 7, 7, 0xff4060);
     if (t->down) {
@@ -50,6 +59,7 @@ __attribute__((weak)) void app_main(void)
     uint32_t frame = 0, frames = 0, fps = 0;
     uint64_t t_fps = nr_time_us();
     for (;;) {
+        if (nr_system_poll()) continue;          /* screen off */
         nr_touch_t r;
         while (nr_touch_poll(&r)) {
             if (r.down && !t.down) nr_printf("[nanort] touch down %d,%d\n", r.x, r.y);
@@ -60,6 +70,9 @@ __attribute__((weak)) void app_main(void)
                 s_trail[s_ntrail][0] = (uint32_t)t.x; s_trail[s_ntrail][1] = (uint32_t)t.y; s_ntrail++;
             }
         }
+        static uint32_t pb;
+        uint32_t b = nr_buttons();
+        if (b != pb) { nr_printf("[nanort] buttons %x\n", b); pb = b; }
         pattern(frame++, fps, &t);
         nr_present();
         frames++;
