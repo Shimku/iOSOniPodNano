@@ -1576,6 +1576,7 @@ public:
 class IOAESAcceleratorUserClient : public IOUserClient {
     OSDeclareDefaultStructors(IOAESAcceleratorUserClient);
 public:
+    task_t fTask;                   /* the client's task: its buffers */
     virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
                                     IOExternalMethodDispatch *dispatch, OSObject *target, void *reference);
 };
@@ -1728,10 +1729,62 @@ IOReturn AppleKeyStore::newUserClient(task_t owningTask, void *securityID, UInt3
     return kIOReturnSuccess;
 }
 
+/* The request securityd sends (kIOAESAcceleratorPerformAES, selector 1):
+ * +0 input buffer, +4 output buffer, +8 length (user addresses), then IV,
+ * mode, key bits, key and key type (0x48 bytes on iOS 3). There is no AES
+ * engine behind this stub, so "encrypting" or "decrypting" leaves the data
+ * as it is; that is consistent in both directions. securityd encrypts in
+ * place but decrypts into a separate buffer, so the data has to be copied
+ * from the input to the output buffer (the request holds the output
+ * pointer at +0 and the input pointer at +4), or every keychain read returns
+ * whatever was in the output buffer (iOS 3 Bluetooth pairing fails with
+ * "Incorrect PIN" because BTServer cannot read back its link key). */
+#define N31_AES_REQ_MIN   12u
+#define N31_AES_COPY_MAX  (16u << 20)
+
+static IOReturn n31_aes_copy_user(task_t task, uint32_t in, uint32_t out, uint32_t len)
+{
+    IOMemoryDescriptor *src, *dst;
+    IOReturn kr = kIOReturnNoMemory;
+    uint8_t *buf;
+    uint32_t off = 0;
+
+    if (!task || !in || !out || !len || in == out) return kIOReturnSuccess;
+    if (len > N31_AES_COPY_MAX) return kIOReturnBadArgument;
+    src = IOMemoryDescriptor::withAddressRange(in, len, kIODirectionOut, task);
+    dst = IOMemoryDescriptor::withAddressRange(out, len, kIODirectionIn, task);
+    buf = (uint8_t *)IOMalloc(4096);
+    if (src && dst && buf &&
+        (kr = src->prepare()) == kIOReturnSuccess) {
+        if ((kr = dst->prepare()) == kIOReturnSuccess) {
+            while (off < len) {
+                uint32_t n = len - off > 4096u ? 4096u : len - off;
+                if (src->readBytes(off, buf, n) != n || dst->writeBytes(off, buf, n) != n) {
+                    kr = kIOReturnVMError;
+                    break;
+                }
+                off += n;
+            }
+            dst->complete();
+        }
+        src->complete();
+    }
+    if (buf) IOFree(buf, 4096);
+    if (dst) dst->release();
+    if (src) src->release();
+    return kr;
+}
+
 IOReturn IOAESAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
                                                     IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
 {
-    (void)selector; (void)dispatch; (void)target; (void)reference;
+    (void)dispatch; (void)target; (void)reference;
+    if (args && selector == 1 && args->structureInput &&
+        args->structureInputSize >= N31_AES_REQ_MIN) {
+        const uint32_t *req = (const uint32_t *)args->structureInput;
+        IOReturn kr = n31_aes_copy_user(fTask, req[1], req[0], req[2]);
+        if (kr != kIOReturnSuccess) return kr;
+    }
     if (args && args->structureInput && args->structureOutput && args->structureOutputSize > 0) {
         uint32_t n = args->structureInputSize;
         if (n > args->structureOutputSize) n = args->structureOutputSize;
@@ -1747,6 +1800,7 @@ IOReturn IOAESAccelerator::newUserClient(task_t owningTask, void *securityID, UI
     (void)securityID; (void)properties;
     IOAESAcceleratorUserClient *uc = new IOAESAcceleratorUserClient;
     if (!uc) return kIOReturnNoMemory;
+    uc->fTask = owningTask;
     if (!uc->initWithTask(owningTask, securityID, type) || !uc->attach(this) || !uc->start(this)) {
         uc->release();
         return kIOReturnError;
