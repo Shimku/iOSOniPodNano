@@ -128,6 +128,7 @@ $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
 	$(KMAKE) KCONFIG_ALLCONFIG=$(KOUT)/nano7.fragment allnoconfig >/dev/null
 
 $(KOUT)/arch/arm/boot/zImage: $(KOUT)/.config $(wildcard kernel/arch/arm/mach-nano7/* kernel/arch/arm/mach-nano7/*/*) $(OUT)/initramfs.list FORCE_KCHECK
+	python3 tools/check_nand_ro.py kernel/arch/arm/mach-nano7/nand.c
 	cp -r kernel/arch $(KSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	$(KMAKE) zImage
@@ -155,6 +156,11 @@ dirty: $(OUT)/linux-nano7.bin
 
 test: $(OUT)/linux-nano7.bin
 	sh tests/run.sh $<
+	sh tests/nand_ro_build.sh $(KSRC) $(KOUT) $(CROSS)
+
+# NanoEmu test of the read-only flash driver (needs mkfs.fat and mtools)
+nand-test: $(OUT)/linux-nano7.bin
+	sh tests/nand_emu.sh $< $(QEMU) $(OUT)/nand-test
 
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
@@ -164,5 +170,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean dirty test FORCE_KCHECK
+.PHONY: all run clean dirty test nand-test FORCE_KCHECK
 FORCE_KCHECK:

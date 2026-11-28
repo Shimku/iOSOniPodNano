@@ -56,6 +56,13 @@
 		#size-cells = <1>;
 		ranges;
 
+		/* Strictly read-only flash access (mach-nano7/nand.c): the FMC
+		 * and the map the iOS app leaves before the handoff. */
+		nand@38a00000 {
+			compatible = "apple,s5l8740-nand-ro";
+			reg = <0x38a00000 0x1000>, <0x0be80000 0x80000>;
+		};
+
 		vic0: interrupt-controller@38e00000 {
 			compatible = "arm,pl192-vic";
 			reg = <0x38e00000 0x1000>;

@@ -14,5 +14,6 @@ menuconfig ARCH_NANO7
 	  interrupt controller, the timer block (1 MHz counter and a 3 MHz
 	  channel), UART3 as a polled console (hvc0, plus earlycon), a panel
 	  refresher for a framebuffer at a fixed address (used with
-	  simple-framebuffer), and restart through the watchdog. No storage,
-	  USB or power management.
+	  simple-framebuffer), restart through the watchdog, and (with
+	  CONFIG_BLOCK) a strictly read-only driver for the iPod's flash.
+	  No USB or power management.
