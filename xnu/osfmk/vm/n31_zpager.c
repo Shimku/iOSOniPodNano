@@ -176,6 +176,51 @@ match_done:
     return op;
 }
 
+/* Match copy where source and destination overlap (off < mlen): the bytes
+ * repeat with period off. Kept out of line so the main decode loop stays small. */
+static __attribute__((noinline)) void n31_lz4_copy_overlap(uint8_t *dst, uint32_t op, uint32_t off, uint32_t mlen)
+{
+    if (mlen < 16u) {
+        /* Short match: a plain byte loop is cheapest */
+        for (uint32_t k = 0; k < mlen; k++, op++)
+            dst[op] = dst[op - off];
+    } else if (off == 1u) {
+        /* Run of one byte value (zero-filled or solid-colour data) */
+        memset(dst + op, dst[op - 1u], mlen);
+    } else {
+        /* The pattern repeats every off bytes. Copy the first bytes one at a time
+         * until at least 4 bytes of pattern sit behind op, then copy 4 bytes at a
+         * time from dist bytes back, where dist is a multiple of off and >= 4, so
+         * every word read is already written. */
+        uint32_t dist = off;
+        while (dist < 4u) dist += off;
+        uint32_t end = op + mlen;
+        uint32_t head = dist - off;
+        for (uint32_t k = 0; k < head; k++, op++)
+            dst[op] = dst[op - off];
+        if (dist == 4u) {
+            /* Period 2 or 4: the same word repeats */
+            uint32_t w;
+            __builtin_memcpy(&w, dst + op - 4u, 4);
+            while (op + 4u <= end) {
+                __builtin_memcpy(dst + op, &w, 4);
+                op += 4u;
+            }
+        } else {
+            while (op + 4u <= end) {
+                uint32_t w;
+                __builtin_memcpy(&w, dst + op - dist, 4);
+                __builtin_memcpy(dst + op, &w, 4);
+                op += 4u;
+            }
+        }
+        while (op < end) {
+            dst[op] = dst[op - off];
+            op++;
+        }
+    }
+}
+
 /* Decompress LZ4 block into 4096-byte dst. Returns 4096 on success, -1 on error. */
 static int n31_lz4_decompress_4k(const uint8_t *src, uint32_t src_len, uint8_t *dst)
 {
@@ -223,13 +268,12 @@ static int n31_lz4_decompress_4k(const uint8_t *src, uint32_t src_len, uint8_t *
             return -1;
 
         uint32_t mpos = op - off;
-        /* Overlap-safe byte copy (fast path when non-overlapping) */
         if (off >= mlen) {
             memcpy(dst + op, dst + mpos, mlen);
             op += mlen;
         } else {
-            for (uint32_t k = 0; k < mlen; k++)
-                dst[op++] = dst[mpos + k];
+            n31_lz4_copy_overlap(dst, op, off, mlen);
+            op += mlen;
         }
     }
     return (op == 4096u) ? 4096 : -1;
