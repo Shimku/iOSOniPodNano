@@ -35,7 +35,6 @@ extern char __heap_start[];
 void nr_printf(const char *f, ...) { (void)f; }
 
 struct xh { uint32_t magic, entry, bootargs, top, n; };
-struct xr { uint32_t dst, src, copy, zero; };
 typedef struct { char path[56]; uint32_t off, size; } ent;
 
 static uint8_t *g_file; static uint32_t g_size;
@@ -60,57 +59,94 @@ static int ov(uint32_t a, uint32_t al, uint32_t b, uint32_t bl) { return a < b +
 
 #define FAIL(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); fputc('\n', stderr); _exit(10); } while (0)
 
+struct xbot_region { uint32_t dst_pa, src_off, copy_len, zero_len; };
+#define NANORT_LO_PA LO_PA
+#define NANORT_HI_PA HI_PA
+#define ranges_overlap ov
+#include "nanoapp_place.c"
+
+static uint32_t g_head, g_rest_pa, g_st;  /* how the last load was placed */
+static int g_one_piece;                    /* the old rules: one block only */
+
+/* bundle offset -> where the loader put that byte */
+static uint8_t *at(uint32_t off)
+{
+    return (uint8_t *)(uintptr_t)(off < g_head ? g_st + off : g_rest_pa + (off - g_head));
+}
+
+static uint32_t crc_pieces(uint32_t c, uint32_t off, uint32_t n)
+{
+    while (n) {
+        uint32_t k = off < g_head ? g_head - off : n;
+        if (k > n) k = n;
+        c = crc32(c, at(off), k);
+        off += k; n -= k;
+    }
+    return c;
+}
+
 /* returns the stage address, or 0 where the NanoApp shows a colour and restarts */
 static uint32_t load(const uint8_t *data, uint32_t ksize)
 {
     if (ksize < 0x2000u || ksize > HI_PA - LO_PA) return 0;
     const struct xh *h = (const void *)(data + 0x400);
-    const struct xr *r = (const void *)(data + 0x400 + sizeof *h);
+    const struct xbot_region *r = (const void *)(data + 0x400 + sizeof *h);
     uint32_t nreg = h->n;
     if (h->magic != 0x544f4258u || nreg == 0 || nreg > 32) return 0;
+    uint32_t min_head = 0;
     for (uint32_t i = 0; i < nreg; i++) {
-        uint32_t end = r[i].dst + r[i].copy + r[i].zero;
-        if (((r[i].dst | r[i].src | r[i].copy | r[i].zero) & 3u) || r[i].dst < LO_PA || end > 0x0c000000u ||
-            end < r[i].dst || r[i].src > ksize || r[i].copy > ksize - r[i].src) return 0;
+        uint32_t end = r[i].dst_pa + r[i].copy_len + r[i].zero_len;
+        if (((r[i].dst_pa | r[i].src_off | r[i].copy_len | r[i].zero_len) & 3u) || r[i].dst_pa < LO_PA ||
+            end > 0x0c000000u || end < r[i].dst_pa || r[i].src_off > ksize || r[i].copy_len > ksize - r[i].src_off)
+            return 0;
+        if (r[i].src_off + r[i].copy_len > min_head) min_head = r[i].src_off + r[i].copy_len;
     }
+    min_head = (min_head + 0xfffu) & ~0xfffu;
     if (h->entry < LO_PA || h->entry >= HI_PA || (h->entry & 3u) || h->top < HI_PA ||
         h->top > 0x0c000000u - 0x4000u || (h->top & 0x3fffu)) return 0;
-    uint32_t lo = g_app_lo > 0x200000u ? g_app_lo - 0x200000u : 0, hi = g_app_hi + 0x200000u, st = 0;
-    uint32_t img_end = LO_PA, best = 0;
-    for (uint32_t i = 0; i < nreg; i++)
-        if (r[i].dst < HI_PA && r[i].dst + r[i].copy + r[i].zero > img_end) img_end = r[i].dst + r[i].copy + r[i].zero;
-    for (uint32_t c = LO_PA; c + ksize <= HI_PA && c >= LO_PA; c += 0x100000u) {
-        if (ov(c, ksize, lo, hi - lo) || ov(c, ksize, h->top, 0x4000u)) continue;
-        int bad = 0;
-        for (uint32_t i = 0; i < nreg && !bad; i++) bad = ov(c, ksize, r[i].dst, r[i].copy + r[i].zero);
-        if (bad) continue;
-        uint32_t below = c > img_end ? c - img_end : 0, above = HI_PA - (c + ksize);
-        uint32_t room = below > above ? below : above;
-        if (!st || room > best) { st = c; best = room; }
-    }
-    if (!st) return 0;
+    uint32_t lo = g_app_lo > 0x200000u ? g_app_lo - 0x200000u : 0, hi = g_app_hi + 0x200000u;
+    uint32_t st, head, rest_pa;
+    if (!nanort_place(ksize, g_one_piece ? ksize + 1u : min_head, r, nreg, h->top, lo, hi, &st, &head, &rest_pa))
+        return 0;
+    g_st = st; g_head = head; g_rest_pa = rest_pa;
+    memcpy((void *)(uintptr_t)st, data, head);
+    if (head < ksize) memcpy((void *)(uintptr_t)rest_pa, data + head, ksize - head);
+    /* the NanoApp itself (with margins) must not have been written over */
+    for (uint32_t a = lo; a < hi; a += 4096u)
+        if (a >= DRAM_LO && a < DRAM_LO + DRAM_SZ && *(uint8_t *)(uintptr_t)a != 0x5c) FAIL("loader wrote over the NanoApp at %08x", a);
     uint8_t *s = (uint8_t *)(uintptr_t)st;
-    memcpy(s, data, ksize);
     uint32_t *dir = 0;
     for (uint32_t i = 0; i < nreg; i++)
-        if (r[i].dst == NRFS_PA && r[i].copy >= 32 && r[i].src + r[i].copy <= ksize && !(r[i].src & 3) &&
-            *(uint32_t *)(s + r[i].src) == 0x5346524eu) dir = (uint32_t *)(s + r[i].src);
+        if (r[i].dst_pa == NRFS_PA && r[i].copy_len >= 32 && r[i].src_off + r[i].copy_len <= head && !(r[i].src_off & 3) &&
+            *(uint32_t *)(s + r[i].src_off) == 0x5346524eu) dir = (uint32_t *)(s + r[i].src_off);
     if (!dir) return 0;
     uint32_t doff = dir[6], dsz = dir[7];
-    if (doff > ksize || dsz > ksize - doff || dsz < 32) return 0;
-    uint32_t c = crc32(0, s, doff);
-    c = crc32(c, s + doff + dsz, ksize - doff - dsz);
+    if (doff > ksize || dsz > ksize - doff || dsz < 32 || doff + dsz > head) return 0;
+    uint32_t c = crc_pieces(0, 0, doff);
+    c = crc_pieces(c, doff + dsz, ksize - doff - dsz);
     if (c != dir[5]) return 0;
     dir[2] = st; dir[3] = st + ksize;
+    if (head < ksize) {
+        /* the last entry must be ".nanort-split" (older bundles cannot be split) */
+        uint32_t n = dir[1];
+        if (n == 0 || 32u + 64u * n > dsz) return 0;
+        ent *e = (ent *)(dir + 8) + (n - 1);
+        if (strcmp(e->path, ".nanort-split")) return 0;
+        e->off = head; e->size = rest_pa;
+    }
     /* the xboot stub (stub.S) */
     for (uint32_t i = 0; i < nreg; i++) {
-        if (ov(r[i].dst, r[i].copy + r[i].zero, st, ksize)) FAIL("stub would write over the bundle");
-        memmove((void *)(uintptr_t)r[i].dst, s + r[i].src, r[i].copy);
-        memset((void *)(uintptr_t)(r[i].dst + r[i].copy), 0, r[i].zero);
+        if (ov(r[i].dst_pa, r[i].copy_len + r[i].zero_len, st, head)) FAIL("stub would write over the bundle");
+        if (head < ksize && ov(r[i].dst_pa, r[i].copy_len + r[i].zero_len, rest_pa, ksize - head))
+            FAIL("stub would write over the rest of the bundle");
+        memmove((void *)(uintptr_t)r[i].dst_pa, s + r[i].src_off, r[i].copy_len);
+        memset((void *)(uintptr_t)(r[i].dst_pa + r[i].copy_len), 0, r[i].zero_len);
     }
     memset((void *)(uintptr_t)h->top, 0, 0x4000);
     return st;
 }
+
+int nr_bundle_gather(void);
 
 static void heap_walk(uint32_t bs, uint32_t be, int ok)
 {
@@ -126,6 +162,7 @@ static void heap_walk(uint32_t bs, uint32_t be, int ok)
     }
 }
 
+static uint32_t g_heap_free;  /* heap free right after the checks */
 static int g_after;  /* fuzz-nanort: damage memory after the NanoApp's checks */
 
 static int one(const uint8_t *data, uint32_t size, int verbose)
@@ -135,12 +172,12 @@ static int one(const uint8_t *data, uint32_t size, int verbose)
     if (!st) return 20;
     if (g_after) {
         int kind = rand() % 3;
-        uint8_t *b = (uint8_t *)(uintptr_t)st;
-        if (kind == 0) b[(uint32_t)rand() % size] ^= 1u << (rand() % 8);
+        if (kind == 0) *at((uint32_t)rand() % size) ^= 1u << (rand() % 8);
         else if (kind == 1) ((uint8_t *)(uintptr_t)NRFS_PA)[(uint32_t)rand() % 64u] ^= 1u << (rand() % 8);
         else ((uint8_t *)(uintptr_t)NRFS_PA)[(uint32_t)rand() % 0x1000u] = (uint8_t)rand();
     }
-    int rc = nr_bundle_check();
+    int rc = nr_bundle_gather();          /* as nanort's main.c */
+    if (rc == 0) rc = nr_bundle_check();
     const uint32_t *d = (const uint32_t *)(uintptr_t)NRFS_PA;
     uint32_t bs = d[2], be = d[3];
     if (rc == 0) {
@@ -156,12 +193,15 @@ static int one(const uint8_t *data, uint32_t size, int verbose)
         const char *cl = nr_cmdline();
         if (*cl && ((uint32_t)(uintptr_t)cl < HI_PA || (uint32_t)(uintptr_t)cl >= 0x0bf00000u))
             FAIL("command line read from %08x", (uint32_t)(uintptr_t)cl);
+        if (verbose && g_head < size) printf("  loaded in two pieces: %u KB at %08x, %u KB at %08x, joined by nanort\n",
+                                             g_head / 1024, g_st, (size - g_head) / 1024, g_rest_pa);
         if (verbose) printf("  bundle at %08x-%08x, heap free %u KB, largest block %u KB\n",
                             bs, be, nr_heap_free() / 1024, nr_heap_largest() / 1024);
     } else {
         if (nr_file("/Apps/Data/TinyLLM/model.bin", 0)) FAIL("file handed out from a bad bundle");
         if (verbose) printf("  nanort check said %d, heap free %u KB\n", rc, nr_heap_free() / 1024);
     }
+    g_heap_free = nr_heap_free();
     heap_walk(bs, be, rc == 0);
     if (rc == 0 && nr_bundle_check() != 0) FAIL("heap use damaged the bundle");
     return rc;
@@ -187,6 +227,42 @@ int main(int argc, char **argv)
         if (rc) { printf("FAIL: good bundle rejected (%d)\n", rc); return 1; }
         printf("PASS\n");
         return 0;
+    }
+    if (!strcmp(argv[4], "sweep")) {
+        /* the NanoApp (APP_HI - APP_LO bytes) at every STEP of memory, new and old rules */
+        uint32_t span = g_app_hi - g_app_lo, step = strtoul(argv[5], 0, 0);
+        unsigned pos = 0, fit[2] = {0, 0}, split = 0;
+        uint32_t worst_free = 0xffffffffu;
+        for (uint32_t a = DRAM_LO; a + span <= HI_PA; a += step, pos++) {
+            for (int old = 0; old < 2; old++) {
+                int fd[2]; if (pipe(fd)) return 2;
+                pid_t pid = fork();
+                if (pid == 0) {
+                    close(fd[0]);
+                    g_app_lo = a; g_app_hi = a + span; g_one_piece = old;
+                    int rc = one(g_file, g_size, 0);
+                    uint32_t info[2] = { g_head < g_size, g_heap_free };
+                    if (write(fd[1], info, sizeof info) != sizeof info) _exit(2);
+                    _exit(rc);
+                }
+                close(fd[1]);
+                uint32_t info[2] = {0, 0};
+                ssize_t got = read(fd[0], info, sizeof info); close(fd[0]);
+                int stt; waitpid(pid, &stt, 0);
+                if (WIFSIGNALED(stt)) { fprintf(stderr, "FAIL: crash with the NanoApp at %08x\n", a); return 1; }
+                int c = WEXITSTATUS(stt);
+                if (c == 10) { fprintf(stderr, "  (NanoApp at %08x, %s rules)\n", a, old ? "old" : "new"); return 1; }
+                if (c == 0) {
+                    fit[old]++;
+                    if (!old && got == sizeof info) { split += info[0]; if (info[1] < worst_free) worst_free = info[1]; }
+                } else if (!old) printf("  does not fit with the NanoApp at %08x-%08x (%d)\n", a, a + span, c);
+            }
+        }
+        printf("  NanoApp of %u KB at %u places: loads and checks out at %u (%u of them in two pieces); "
+               "the old one-block rule: %u\n", span / 1024, pos, fit[0], split, fit[1]);
+        if (fit[0]) printf("  smallest heap left after loading: %u KB\n", worst_free / 1024);
+        printf(fit[0] == pos ? "PASS\n" : "FAIL: not every place works\n");
+        return fit[0] == pos ? 0 : 1;
     }
     g_after = !strcmp(argv[4], "fuzz-nanort");
     unsigned seed = strtoul(argv[5], 0, 0), count = strtoul(argv[6], 0, 0);

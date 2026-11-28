@@ -67,6 +67,53 @@ typedef struct {
 } nrfs_dir;
 
 static int s_checked_ok;
+extern char __heap_start[];
+
+#define SPLIT_NAME ".nanort-split"
+
+static nrfs_entry *split_entry(const nrfs_dir *d)
+{
+    if (d->magic != NRFS_MAGIC || d->dir_size < 32 || d->dir_size > 0x10000u ||
+        d->count == 0 || d->count > (d->dir_size - 32) / sizeof(nrfs_entry))
+        return 0;
+    nrfs_entry *e = (nrfs_entry *)&d->e[d->count - 1];
+    return strcmp(e->path, SPLIT_NAME) ? 0 : e;
+}
+
+/* A loader that could not find one free block for the whole bundle (the iOS
+ * NanoApp sits in the middle of memory while it loads) puts the head where
+ * the bundle belongs and the rest elsewhere: entry ".nanort-split" holds the
+ * head length (off) and where the rest is (size). RetailOS and the NanoApp
+ * are gone now, so move the rest next to the head. Called before
+ * nr_bundle_check, which then checks the CRC of the joined bundle.
+ * Returns 0 if there was nothing to do or the move was done, else
+ * NR_BUNDLE_BAD_PLACE (nothing is moved). */
+int nr_bundle_gather(void)
+{
+    nrfs_dir *d = (nrfs_dir *)NRFS_ADDR;
+    nrfs_entry *e = split_entry(d);
+    if (!e || (e->off == 0 && e->size == 0))
+        return 0;
+    uint32_t bs = d->bundle_start, be = d->bundle_end, head = e->off, src = e->size;
+    uint32_t lo = (uint32_t)(uintptr_t)__heap_start;
+    if ((bs & 0xfffu) || (be & 0xfffu) || be <= bs || bs < lo || be > NR_RESERVED)
+        return NR_BUNDLE_BAD_PLACE;
+    uint32_t total = be - bs;
+    if ((head & 0xfffu) || head == 0 || head >= total || head < d->dir_off + d->dir_size ||
+        d->dir_off + d->dir_size > total)
+        return NR_BUNDLE_BAD_PLACE;
+    uint32_t rest = total - head;
+    if ((src & 0xfffu) || src < lo || src > NR_RESERVED || rest > NR_RESERVED - src)
+        return NR_BUNDLE_BAD_PLACE;
+    /* the rest may not have been loaded over the head */
+    if (src < bs + head && bs < src + rest)
+        return NR_BUNDLE_BAD_PLACE;
+    nr_printf("[nanort] joining the bundle: %u KiB from %08x to %08x\n", rest / 1024u, src, bs + head);
+    memmove((void *)(uintptr_t)(bs + head), (const void *)(uintptr_t)src, rest);
+    e->off = 0;
+    e->size = 0;
+    return 0;
+}
 
 static uint32_t crc32(const uint8_t *p, uint32_t n, uint32_t c)
 {
@@ -98,6 +145,9 @@ int nr_bundle_check(void)
     if (*(const uint32_t *)(uintptr_t)(bs + 0x400u) != XBOT_MAGIC ||
         *(const uint32_t *)(uintptr_t)(bs + d->dir_off) != NRFS_MAGIC)
         return NR_BUNDLE_BAD_PLACE;
+    const nrfs_entry *sp = split_entry(d);
+    if (sp && (sp->off || sp->size))
+        return NR_BUNDLE_BAD_PLACE;     /* loaded in two pieces and not joined */
     for (uint32_t i = 0; i < d->count; i++) {
         const nrfs_entry *f = &d->e[i];
         if (f->path[55] || f->off > be - bs || f->size > be - bs - f->off)

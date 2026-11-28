@@ -17,8 +17,14 @@ for span in "0x08400000 0x08530000" "0x09000000 0x09130000" "0x0a000000 0x0a1300
   echo "NanoApp loaded at $span:"
   $T/host_bundle "$B" $span ok || [ $? = 3 ]
 done
+echo "NanoApp of 1.2 MB and 3 MB at every 256 KB of memory:"
+$T/host_bundle "$B" 0x08000000 0x08130000 sweep 0x40000
+$T/host_bundle "$B" 0x08000000 0x08300000 sweep 0x40000
 echo "Fuzz (NanoApp near 0x09000000):"
 $T/host_bundle "$B" 0x09000000 0x09130000 fuzz ${SEED:-1} ${COUNT:-400}
 echo "Memory damaged after loading (nanort's own check):"
 $T/host_bundle "$B" 0x09000000 0x09130000 fuzz-nanort ${SEED:-1} ${COUNT:-400}
+echo "Fuzz and damage with the NanoApp in the middle (big bundles load in two pieces):"
+$T/host_bundle "$B" 0x09e00000 0x09f30000 fuzz $((${SEED:-1}+1)) ${COUNT:-400}
+$T/host_bundle "$B" 0x09e00000 0x09f30000 fuzz-nanort $((${SEED:-1}+1)) ${COUNT:-400}
 [ -n "$KEEP" ] && echo "kept $T" || rm -rf $T

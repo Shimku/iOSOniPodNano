@@ -68,6 +68,8 @@ const void *nr_file(const char *path, uint32_t *size);
 /* check the bundle: 0 = fine, else NR_BUNDLE_* */
 enum { NR_BUNDLE_OK = 0, NR_BUNDLE_NO_TABLE, NR_BUNDLE_BAD_PLACE, NR_BUNDLE_DAMAGED };
 int nr_bundle_check(void);
+/* join a bundle the loader put in two pieces; call before nr_bundle_check */
+int nr_bundle_gather(void);
 
 /* boot args command line from the bundle */
 const char *nr_cmdline(void);

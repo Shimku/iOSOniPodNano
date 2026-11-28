@@ -43,7 +43,9 @@ void nanort_main(uint32_t boot_args)
     nr_printf("[nanort] touch init %d\n", nr_touch_init());
     nr_printf("[nanort] buttons init %d\n", nr_buttons_init());
 
-    int bc = nr_bundle_check();
+    int bc = nr_bundle_gather();
+    if (bc == NR_BUNDLE_OK)
+        bc = nr_bundle_check();
     nr_printf("[nanort] bundle check %d\n", bc);
     if (bc == NR_BUNDLE_NO_TABLE)
         nr_fail("Not started", "nanort.bin is not a nanort bundle.",

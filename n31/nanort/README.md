@@ -82,9 +82,10 @@ and the heap is kept to 1 MiB right after the image.
 
 ## Starting it on an iPod
 
-The iOS NanoApp (NanoApps `apps/ios`, branch `cursor/nanort-boot`) shows a
-"nanort" row when `/iOS/nanort.bin` exists. It is only started from that
-row, never by Auto-Boot. It uses the same handoff as iOS, but:
+The iOS NanoApp (NanoApps `apps/ios`, branch `cursor/nanort-boot`; the
+two-piece load below is on `cursor/nanort-boot-split`) shows a "nanort" row
+when `/iOS/nanort.bin` exists. It is only started from that row, never by
+Auto-Boot. It uses the same handoff as iOS, but:
 - nothing is written to the iPod's storage: no rootfs manifest and no write
   pool are made, and nanort has no NAND or USB driver;
 - the header (regions word-aligned and inside DRAM) and the CRC-32 are
@@ -92,7 +93,20 @@ row, never by Auto-Boot. It uses the same handoff as iOS, but:
   restarts, as for iOS;
 - the bundle is put at the 1 MiB step that leaves the most free memory, away
   from the NanoApp itself (2 MiB margins) and from everything the stub
-  writes, and the place is written into the file table.
+  writes, and the place is written into the file table;
+- when no single free block is big enough (a 42 MB bundle with the NanoApp
+  near the middle of memory), it is loaded in two pieces: the start of the
+  bundle (at least everything the stub copies) goes where the whole bundle
+  will end up, below the NanoApp, and the rest goes to a free 1 MiB step
+  above it. The last file-table entry, `.nanort-split`, says how long the
+  first piece is and where the rest is. nanort moves the rest into place
+  before its checks (`nr_bundle_gather` in `mem.c`), so the CRC-32 covers
+  the joined bundle. For one-piece loads the entry stays zero.
+
+With the two-piece load the 42M Tiny LLM fits wherever the NanoApp is in
+memory: in the host tests a 1.2 MB and a 3 MB NanoApp were placed at every
+256 KB step and the bundle loaded at all 240 and 233 places (with the
+one-block rule: 134 and 120).
 
 ## Host tests
 
@@ -102,7 +116,12 @@ steps, then runs nanort's own `mem.c`: file checks, the whole heap (no block
 may touch the image, the bundle or the reserved area) and random damage to
 the file and to memory after loading. `tests/relocate.py` makes a copy of a
 bundle for another load address, to boot it in NanoEmu the way the NanoApp
-would place it.
+would place it; `tests/split.py` cuts one into the two pieces of a two-piece
+load. `tests/conditions.sh` makes the 42M bundles for the error cases (no
+model, a model cut short, a model of random bytes, a damaged bundle, a
+damaged second piece, too little memory) and prints the NanoEmu command for
+each. Each one shows its error screen in NanoEmu, and the two-piece load
+tells stories.
 
 Status: tested in NanoEmu and in the host tests only. It has not been run on
 an iPod. Not checked without hardware: the NanoApp handoff itself (NanoEmu

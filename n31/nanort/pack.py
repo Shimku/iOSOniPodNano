@@ -22,6 +22,13 @@ does this on an iPod; for NanoEmu pack.py fills in --base.
 A CRC-32 of the whole bundle except the table is stored in the table, and
 nanort checks it before it starts the app.
 
+The last table entry is always ".nanort-split" (off = 0, size = 0). A loader
+that cannot find one free block for the whole bundle may load it in two
+pieces: the head (stub, header, image, table, the start of the files) where
+the whole bundle is meant to end up, and the rest anywhere free. It writes
+the head's length into "off" and the rest's address into "size". nanort moves
+the rest next to the head before it checks anything (see nr_bundle_gather).
+
 Usage: pack.py nanort.raw OUT.bin --elf nanort.elf [--base ADDR] [--file /path/on/device=host_file ...]
 """
 import argparse
@@ -42,6 +49,7 @@ BOOTARGS_PA = 0x0BD10000
 TTB_PA = 0x0BDFC000          # the stub clears 16 KiB here; nanort's page table
 LIMIT_PA = 0x0BD00000        # bundle must end below the reserved area
 NRFS_MAGIC = 0x5346524E
+SPLIT_NAME = b".nanort-split"
 
 
 def align(v, a):
@@ -96,7 +104,7 @@ def main():
     base = args.base
     if base & 0xFFF or base < heap_start:
         raise SystemExit(f"--base must be 4 KiB aligned and at or above 0x{heap_start:08x} (end of .bss)")
-    dir_size = 32 + 64 * len(files)
+    dir_size = 32 + 64 * (len(files) + 1)   # + the ".nanort-split" entry
     dir_off = put(b"\x00" * dir_size)
     entries = []
     for dev, data in files:
@@ -116,9 +124,10 @@ def main():
     out[pack_bundle.STUB_AREA:pack_bundle.STUB_AREA + len(hdr)] = hdr
     crc = zlib.crc32(bytes(out[:dir_off]))
     crc = zlib.crc32(bytes(out[dir_off + dir_size:]), crc)
-    d = struct.pack("<8I", NRFS_MAGIC, len(entries), base, bundle_end, BOOTARGS_PA, crc, dir_off, dir_size)
+    d = struct.pack("<8I", NRFS_MAGIC, len(entries) + 1, base, bundle_end, BOOTARGS_PA, crc, dir_off, dir_size)
     for dev, off, size in entries:
         d += struct.pack("<56s2I", dev.encode(), off, size)
+    d += struct.pack("<56s2I", SPLIT_NAME, 0, 0)
     out[dir_off:dir_off + len(d)] = d
     open(args.out, "wb").write(out)
     print(f"{args.out}: load at 0x{base:08x}, {len(out)} bytes, image {len(image)} bytes, {len(entries)} file(s), "
