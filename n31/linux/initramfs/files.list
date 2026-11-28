@@ -1,4 +1,4 @@
-# gen_init_cpio list; @BUSYBOX@, @INIT@, @PAINT@ and @TERM@ are replaced by the Makefile
+# gen_init_cpio list; the @NAMES@ are replaced by the Makefile
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
 dir /proc 755 0 0
@@ -16,3 +16,7 @@ slink /bin/sh busybox 777 0 0
 file /init @INIT@ 755 0 0
 file /bin/paint @PAINT@ 755 0 0
 file /bin/term @TERM@ 755 0 0
+file /bin/story @STORY@ 755 0 0
+dir /usr/share 755 0 0
+dir /usr/share/tinyllm 755 0 0
+file /usr/share/tinyllm/model.bin @MODEL@ 644 0 0

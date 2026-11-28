@@ -22,6 +22,16 @@ MUSL_VER      := 1.2.5
 MUSL_SHA256   := a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
 MUSL_URL      := https://musl.libc.org/releases/musl-$(MUSL_VER).tar.gz
 
+# Tiny LLM (nano7kit, MIT) and the 260K TinyStories model (karpathy/tinyllamas, MIT)
+TLLM_URL      := https://raw.githubusercontent.com/Shimku/nano7kit/884abd29bc923047fe6e832db3f90ddca3244670/nanoapps/apps/tinyllm
+TLLM_SHA256   := tllm.c:fe93298b1708a884a1a95edc0c44d01ae069aa792bfe29f7d38ea87342bea0e3 \
+                 tllm.h:c0bdef94a1ea81b4fb99a02b4c82bd5aaadc23f2eb059f7f7757069429849a30 \
+                 mkmodel.py:85c29c32bf20602a8e1862d062377c6fe4e875c1e326555214f71df349090931
+TINY_URL      := https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K
+TINY_SHA256   := stories260K.bin:b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696 \
+                 tok512.bin:037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312
+TLLM_DIR      := $(OUT)/tinyllm
+
 KSRC    := $(OUT)/linux-$(LINUX_VER)
 TOUCH   := $(ROOT)/xnu/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform
 KOUT    := $(OUT)/kernel
@@ -81,6 +91,23 @@ $(BBSRC)/busybox: $(SYSROOT)/lib/libc.a $(OUT)/.src-busybox busybox.config
 $(OUT)/paint: initramfs/paint.c $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -o $@ $<
 
+# ---- Tiny LLM as a Linux program: story ----
+$(OUT)/.src-tinyllm:
+	mkdir -p $(TLLM_DIR) $(DL)/tinyllm
+	for e in $(TLLM_SHA256); do f=$${e%%:*}; \
+	  [ -f $(DL)/tinyllm/$$f ] || curl -fsSL $(TLLM_URL)/$$f -o $(DL)/tinyllm/$$f; \
+	  echo "$${e#*:}  $(DL)/tinyllm/$$f" | sha256sum -c - && cp $(DL)/tinyllm/$$f $(TLLM_DIR)/; done
+	for e in $(TINY_SHA256); do f=$${e%%:*}; \
+	  [ -f $(DL)/tinyllm/$$f ] || curl -fsSL $(TINY_URL)/$$f -o $(DL)/tinyllm/$$f; \
+	  echo "$${e#*:}  $(DL)/tinyllm/$$f" | sha256sum -c -; done
+	touch $@
+
+$(TLLM_DIR)/model-260K.bin: $(OUT)/.src-tinyllm
+	python3 $(TLLM_DIR)/mkmodel.py $(DL)/tinyllm/stories260K.bin $(DL)/tinyllm/tok512.bin $@ --seq 256
+
+$(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(TLLM_DIR) -o $@ $< $(TLLM_DIR)/tllm.c
+
 # the kernel's 8x8 font (GPL-2.0), for term
 $(OUT)/font8x8.h: $(OUT)/.src-linux
 	python3 tools/font2h.py $(KSRC)/lib/fonts/font_8x8.c > $@
@@ -88,8 +115,8 @@ $(OUT)/font8x8.h: $(OUT)/.src-linux
 $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term
-	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(TLLM_DIR)/model-260K.bin
+	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
