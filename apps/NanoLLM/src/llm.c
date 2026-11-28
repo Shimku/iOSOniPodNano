@@ -126,16 +126,35 @@ static inline int32_t dot_i8(const int8_t *a, const int8_t *b, int gs)
 #if defined(__arm__) && !defined(__thumb__)
     const uint32_t *pa = (const uint32_t *)(const void *)a;
     const uint32_t *pb = (const uint32_t *)(const void *)b;
-    int32_t acc = 0;
-    for (int i = 0; i < gs / 4; i++) {
+    int32_t acc = 0, acc2 = 0;
+    int n = gs >> 2, i = 0;
+    /* two words per pass: fewer loop branches and two independent accumulators */
+    for (; i + 1 < n; i += 2) {
+        uint32_t x = pa[i], y = pb[i], u = pa[i + 1], v = pb[i + 1];
+        uint32_t x0, x1, y0, y1, u0, u1, v0, v1;
+        __asm__("sxtb16 %0, %1" : "=r"(x0) : "r"(x));
+        __asm__("sxtb16 %0, %1, ror #8" : "=r"(x1) : "r"(x));
+        __asm__("sxtb16 %0, %1" : "=r"(y0) : "r"(y));
+        __asm__("sxtb16 %0, %1, ror #8" : "=r"(y1) : "r"(y));
+        __asm__("sxtb16 %0, %1" : "=r"(u0) : "r"(u));
+        __asm__("sxtb16 %0, %1, ror #8" : "=r"(u1) : "r"(u));
+        __asm__("sxtb16 %0, %1" : "=r"(v0) : "r"(v));
+        __asm__("sxtb16 %0, %1, ror #8" : "=r"(v1) : "r"(v));
+        __asm__("smlad %0, %1, %2, %0" : "+r"(acc) : "r"(x0), "r"(y0));
+        __asm__("smlad %0, %1, %2, %0" : "+r"(acc2) : "r"(x1), "r"(y1));
+        __asm__("smlad %0, %1, %2, %0" : "+r"(acc) : "r"(u0), "r"(v0));
+        __asm__("smlad %0, %1, %2, %0" : "+r"(acc2) : "r"(u1), "r"(v1));
+    }
+    for (; i < n; i++) {
         uint32_t x = pa[i], y = pb[i], x0, x1, y0, y1;
         __asm__("sxtb16 %0, %1" : "=r"(x0) : "r"(x));
         __asm__("sxtb16 %0, %1, ror #8" : "=r"(x1) : "r"(x));
         __asm__("sxtb16 %0, %1" : "=r"(y0) : "r"(y));
         __asm__("sxtb16 %0, %1, ror #8" : "=r"(y1) : "r"(y));
         __asm__("smlad %0, %1, %2, %0" : "+r"(acc) : "r"(x0), "r"(y0));
-        __asm__("smlad %0, %1, %2, %0" : "+r"(acc) : "r"(x1), "r"(y1));
+        __asm__("smlad %0, %1, %2, %0" : "+r"(acc2) : "r"(x1), "r"(y1));
     }
+    acc += acc2;
     return acc;
 #else
     int32_t acc = 0;

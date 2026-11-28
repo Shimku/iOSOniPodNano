@@ -25,6 +25,15 @@ most of its time paging weights back in. 15M is the default and the practical pi
 NanoEmu runs unthrottled, so speeds above depend on the host computer and are not
 a prediction for the real nano.
 
+Rough estimate for real hardware: the inner loop does 4 int8 multiply-adds in
+about 2.6 ARMv6 instructions per multiply-add (SXTB16 + SMLAD, unrolled), and
+stories15M needs about 15 million multiply-adds per token, so roughly 50 million
+instructions per token. At the nano's few-hundred-MHz clock that is about 2 to 4
+tokens per second for 15M if its weights stay in RAM, and much less if iOS has to
+page them back in from flash. 260K should feel instant. 42M will be very slow.
+
+The model picker is locked while a story is being written; tap Stop first.
+
 ## Building (Linux or macOS, no iPhone SDK)
 
 You need clang (tested with 19), Python 3 with numpy, and `ld64`, `nm`,
