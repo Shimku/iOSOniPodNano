@@ -33,7 +33,7 @@ rms_ffn = take(L * dim); w1 = take(L * hidden * dim); w2 = take(L * dim * hidden
 rms_fin = take(dim); take(seq * hs // 2); take(seq * hs // 2)
 wcls = None if shared else take(vocab * dim)
 gs = a.gs
-while dim % gs: gs //= 2
+while dim % gs or hidden % gs: gs //= 2
 oseq = min(seq, a.max_seq) if a.max_seq else seq
 out = open(a.dst, 'wb')
 hdr = struct.pack('Ii', 0x616b3432, 2) + struct.pack('7i', dim, hidden, L, nh, nkv, vocab, oseq) + struct.pack('B', int(shared)) + struct.pack('i', gs)

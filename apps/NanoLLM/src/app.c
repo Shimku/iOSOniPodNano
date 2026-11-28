@@ -55,9 +55,9 @@ static llm_t *g_llm; static int g_llm_sel = -1;
 
 typedef struct { const char *file, *label; int kv16, max_seq; } model_def_t;
 static const model_def_t g_models[] = {
+    { "stories260K", "260K", 0, 0 },     /* tiny, custom 512-token vocab */
     { "stories15M", "15M", 1, 256 },
     { "stories42M", "42M", 1, 256 },
-    { "stories260K", "260K", 0, 0 },
 };
 #define NMODELS (int)(sizeof g_models / sizeof g_models[0])
 static int g_have[NMODELS];
@@ -133,7 +133,7 @@ static void worker(id self, SEL _cmd, id arg)
     if (g_llm_sel != sel) {
         if (g_llm) { llm_close(g_llm); g_llm = 0; g_llm_sel = -1; }
         const char *mp = bundle_path(g_models[sel].file, "bin");
-        const char *tp = bundle_path(sel == 2 ? "tok512" : "tokenizer", "bin");
+        const char *tp = bundle_path(sel == 0 ? "tok512" : "tokenizer", "bin");
         if (!mp) snprintf(g_err, sizeof g_err, "The %s model is not installed in this app.", g_models[sel].label);
         else if (!tp) snprintf(g_err, sizeof g_err, "The tokenizer file is missing from this app.");
         else {
@@ -160,9 +160,15 @@ static void worker(id self, SEL _cmd, id arg)
 static void refresh(id self, SEL _cmd, id arg)
 {
     (void)self; (void)_cmd; (void)arg;
-    MSG1(g_text, "setText:", NSSTR(g_out));
-    if (g_out_len > 0) {
-        NSRange r = { (unsigned)g_out_len - 1u, 1u };
+    static char snap[OUT_MAX];
+    int n = g_out_len;                    /* worker publishes the length last */
+    __sync_synchronize();
+    if (n < 0 || n >= OUT_MAX) n = 0;
+    memcpy(snap, g_out, (size_t)n);
+    snap[n] = 0;
+    MSG1(g_text, "setText:", NSSTR(snap));
+    if (n > 0) {
+        NSRange r = { (unsigned)n - 1u, 1u };
         ((void (*)(id, SEL, NSRange))objc_msgSend)(g_text, SL("scrollRangeToVisible:"), r);
     }
     ((void (*)(id, SEL, id, int))objc_msgSend)(g_button, SL("setTitle:forState:"), NSSTR(g_running ? "Stop" : "Write"), 0);
@@ -260,9 +266,10 @@ static void did_finish(id self, SEL _cmd, id app)
     for (int i = 0; i < NMODELS; i++) {
         g_have[i] = bundle_path(g_models[i].file, "bin") != 0;
         ((void (*)(id, SEL, BOOL, int))objc_msgSend)(g_seg, SL("setEnabled:forSegmentAtIndex:"), g_have[i] ? YES : NO, i);
-        if (g_have[i] && first < 0) first = i;
     }
-    g_model_sel = first < 0 ? 0 : first;
+    if (g_have[1]) first = 1;                 /* prefer 15M */
+    for (int i = 0; i < NMODELS && first < 0; i++) if (g_have[i]) first = i;
+    g_model_sel = first < 0 ? 1 : first;
     MSGI(g_seg, "setSelectedSegmentIndex:", g_model_sel);
     ((void (*)(id, SEL, id, SEL, int))objc_msgSend)(g_seg, SL("addTarget:action:forControlEvents:"), self, SL("modelChanged:"), 1 << 12);
     MSG1(g_window, "addSubview:", g_seg);
