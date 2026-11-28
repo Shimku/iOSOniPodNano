@@ -100,10 +100,10 @@ $(KOUT)/arch/arm/boot/zImage: $(KOUT)/.config $(wildcard kernel/arch/arm/mach-na
 $(OUT)/nano7.dtb: nano7.dts $(KOUT)/arch/arm/boot/zImage
 	$(KOUT)/scripts/dtc/dtc -I dts -O dtb -o $@ nano7.dts
 
-$(OUT)/shim.bin: shim.S pack_linux.py
-	$(CROSS)gcc -mcpu=cortex-a5 -marm -nostdlib -DDTB_PA=0x09f00000 -DZIMAGE_PA=0x09001000 \
-	  -c -x assembler-with-cpp shim.S -o $(OUT)/shim.o
-	$(CROSS)ld -Ttext=0x09000000 -e _start $(OUT)/shim.o -o $(OUT)/shim.elf
+$(OUT)/shim.bin: shim.S shim.c shim.ld pack_linux.py
+	$(CROSS)gcc -mcpu=cortex-a5 -marm -mfloat-abi=soft -Os -ffreestanding -nostdlib -Wall \
+	  -DDTB_PA=0x09f00000 -DZIMAGE_PA=0x09001000 -DSHIM_STACK=0x0bdfc000 \
+	  -T shim.ld -o $(OUT)/shim.elf shim.S shim.c $$($(CROSS)gcc -mcpu=cortex-a5 -mfloat-abi=soft -print-libgcc-file-name)
 	$(CROSS)objcopy -O binary $(OUT)/shim.elf $@
 
 $(OUT)/linux-nano7.bin: $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb pack_linux.py
