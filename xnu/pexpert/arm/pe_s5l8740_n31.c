@@ -115,6 +115,14 @@ static volatile boolean_t clock_had_irq = FALSE;
 static uint64_t gN31TimebaseOffset = 0;
 volatile uint32_t gN31TickCount = 0;
 uint32_t gN31TickHz = 100u;
+/* Screen-off slow tick (real silicon only): while the display is off, Timer B
+ * fires at 100 Hz instead of 1 kHz, the rate NanoEmu always uses. Each slow IRQ
+ * adds gN31TickStep (10) to gN31TickCount, so every tick-based interval and
+ * "% n == 0" check keeps working in 1 ms units. Wall-clock time and kernel timers
+ * come from the 1 MHz counter, so only timer resolution changes (1 ms -> 10 ms).
+ * Boot-arg n31_slowtick=0 turns this off. */
+static volatile uint32_t gN31TickStep = 1u;
+static volatile int gN31TickSlow = 0;
 static uint32_t gN31CpuMhz = 342u;
 
 static void n31_uart_tx_raw(vm_offset_t base, char c)
@@ -406,7 +414,7 @@ void S5L8740_timer_enabled(int enable)
          * period=4000 -> EXACT 1000 Hz (1.000 ms tick) so 16.667 ms VSync fires with <=1ms
          * jitter instead of quantizing to 16.500 ms (< 16.667 ms -> QuartzCore 50% skips!). */
         int real_hw = (gN31LcdBase && REG32(gN31LcdBase + 0x00u) != 0u) ? 1 : 0;
-        uint32_t period = real_hw ? 4000u : 30000u;
+        uint32_t period = real_hw ? (gN31TickSlow ? 40000u : 4000u) : 30000u;
         uint32_t pre = real_hw ? 2u : 0u;
         gN31TickHz = real_hw ? 1000u : 100u;
         clock_decrementer = real_hw ? 1000ULL : 10000ULL;
@@ -1155,6 +1163,35 @@ void n31_activity_kick(void)
         n31_cpu_set_boost(1);
 }
 
+/* Switch Timer B between 1 kHz (display on) and 100 Hz (display off) on real
+ * silicon. gN31TickHz stays 1000: tick units do not change, only how many are
+ * added per IRQ. */
+static void n31_tick_set_slow(int slow)
+{
+    static int allowed = -1;
+    if (allowed < 0) {
+        uint32_t v = 1u;
+        (void)PE_parse_boot_argn("n31_slowtick", &v, sizeof(v));
+        allowed = v ? 1 : 0;
+    }
+    if (!allowed || !gN31TimerBase || !n31_is_real_hw())
+        return;
+    slow = slow ? 1 : 0;
+    if (gN31TickSlow == slow)
+        return;
+    boolean_t istate = ml_set_interrupts_enabled(FALSE);
+    if (slow) {
+        /* Align to a multiple of 10 so "% n == 0" checks still hit. */
+        gN31TickCount = (gN31TickCount + 9u) - ((gN31TickCount + 9u) % 10u);
+        gN31TickStep = 10u;
+    } else {
+        gN31TickStep = 1u;
+    }
+    gN31TickSlow = slow;
+    S5L8740_timer_enabled(1);
+    ml_set_interrupts_enabled(istate);
+}
+
 void n31_display_set_power(int on)
 {
     int want = on ? 1 : 0;
@@ -1178,13 +1215,16 @@ void n31_display_set_power(int on)
             n31_lcd_present((uint32_t)PE_state.video.v_baseAddr);
         }
         n31_cpu_set_boost(0);
+        n31_tick_set_slow(1);
     } else {
+        n31_tick_set_slow(0);
         n31_cpu_set_boost(1);
         gN31LastActivityTick = gN31TickCount;
         n31_pmu_set_accel_power(1);
         n31_pmu_set_backlight(1);
     }
-    kprintf(KPRINTF_PREFIX "display_power %s (cpu=%uMHz)\n", want ? "ON" : "OFF", gN31CpuMhz);
+    kprintf(KPRINTF_PREFIX "display_power %s (cpu=%uMHz, tick=%ums)\n", want ? "ON" : "OFF", gN31CpuMhz,
+            (unsigned)gN31TickStep);
 }
 
 static int n31_clk_wr(uint32_t off, uint32_t val)
@@ -1466,7 +1506,7 @@ void S5L8740_handle_interrupt(void *context)
         /* Ack Timer Channel B */
         REG32(gN31TimerBase + TMR_B_BASE + TMR_CON) |= 0x70000u;
 
-        gN31TickCount++;
+        gN31TickCount += gN31TickStep;
         clock_had_irq = TRUE;
         if (context) {
             arm_saved_state_t *st = (arm_saved_state_t *)context;
