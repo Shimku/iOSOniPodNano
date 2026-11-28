@@ -5,15 +5,26 @@
  * The panel is a MIPI DSI command-mode panel with its own frame memory: it
  * only shows a new picture when the LCD controller sends one with a DCS
  * "memory write". simple-framebuffer gives Linux the framebuffer; this
- * driver points LCD window 0 at it (32-bit, 240 x 432) and sends it to the
- * panel 20 times a second, with the same register sequence as nanort's
- * present (taken from the iOS kernel's pe_s5l8740_n31.c):
- *   LCD 0x38900000: window 0 at +0x20..+0x34, +0x04 bit 4 enables it;
- *   DSI bridge 0x38300000: +0x80 = 1 starts a frame, 0 ends it, +0x8c
- *   bits 0..1 busy; DSI host 0x3d800000: payload words at +0x38, packet
- *   header at +0x34, FIFO status at +0x44.
+ * driver sends it to the panel about 25 to 30 times a second with the sequence
+ * the iOS kernel uses on the iPod (xnu/pexpert/arm/pe_s5l8740_n31.c,
+ * n31_lcd_present_fmt(); nanort's nr_present() is the same):
+ *   1. wait until the DSI bridge is idle (+0x8c bits 0..1, at most 30 ms;
+ *      on a timeout release it, +0x80 = 0);
+ *   2. LCD 0x38900000: window 0 at +0x20..+0x34 (32-bit, 240 x 432, stride
+ *      in pixels), +0x04 bit 4 on, bit 5 off;
+ *   3. bridge +0x80 = 1; DSI host 0x3d800000: column and page address
+ *      (DCS 0x2a, 0x2b long writes, payload at +0x38, header at +0x34, each
+ *      followed by a wait for +0x44 bits 20 and 22, at most 20 ms), then
+ *      memory write start (0x2c05, wait for bit 22);
+ *   4. keep the bridge on while the panel reads the frame, then +0x80 = 0.
+ *      iOS releases it 18 ms later from its 1 kHz timer, or after 20 ms
+ *      when it has no timer yet ("proven on real S5L8740 hardware"); this
+ *      driver sleeps 20 ms, as in the second case.
+ * The framebuffer is mapped write-combined by simplefb, so there are no
+ * cache lines to clean; writel() orders the pixel writes before the start.
  */
 #include <linux/io.h>
+#include <linux/delay.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -22,12 +33,11 @@
 
 #define W		240
 #define H		432
-#define PERIOD_MS	50
+#define HOLD_US		20000
 
 struct nano7_lcd {
 	void __iomem *lcd, *bridge, *host;
 	u32 fb;
-	bool active;
 	struct delayed_work work;
 };
 
@@ -52,12 +62,9 @@ static void nano7_lcd_refresh(struct work_struct *w)
 	struct nano7_lcd *p = container_of(to_delayed_work(w), struct nano7_lcd, work);
 	u32 v;
 
-	if (p->active) {
-		/* the panel reads a frame in about 18 ms; PERIOD_MS is longer */
-		readl_poll_timeout(p->bridge + 0x8c, v, !(v & 3), 100, 30000);
+	if (readl_poll_timeout(p->bridge + 0x8c, v, !(v & 3), 100, 30000))
 		writel(0, p->bridge + 0x80);
-		p->active = false;
-	}
+
 	writel(0x002107ff, p->lcd + 0x20);		/* 32-bit, opaque */
 	writel(p->fb, p->lcd + 0x24);
 	writel(W, p->lcd + 0x28);			/* stride in pixels */
@@ -71,8 +78,9 @@ static void nano7_lcd_refresh(struct work_struct *w)
 	dsi_long(p, 0x0100002b, 0x000000af);		/* rows 0..431 */
 	writel(0x00002c05, p->host + 0x34);		/* memory write start */
 	dsi_wait(p, 0x400000);
-	p->active = true;
-	schedule_delayed_work(&p->work, msecs_to_jiffies(PERIOD_MS));
+	usleep_range(HOLD_US, HOLD_US + 1000);		/* the panel reads the frame */
+	writel(0, p->bridge + 0x80);
+	schedule_delayed_work(&p->work, 1);		/* next tick: a frame every 30-40 ms */
 }
 
 static int nano7_lcd_probe(struct platform_device *pdev)
@@ -92,7 +100,7 @@ static int nano7_lcd_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&p->work, nano7_lcd_refresh);
 	platform_set_drvdata(pdev, p);
 	schedule_delayed_work(&p->work, 0);
-	dev_info(&pdev->dev, "panel refresh from 0x%08x every %d ms\n", p->fb, PERIOD_MS);
+	dev_info(&pdev->dev, "panel refresh from 0x%08x\n", p->fb);
 	return 0;
 }
 

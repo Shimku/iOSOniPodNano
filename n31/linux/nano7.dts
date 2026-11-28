@@ -19,7 +19,7 @@
 	};
 
 	chosen {
-		bootargs = "earlycon console=tty0 console=hvc0 rdinit=/init user_debug=31";
+		bootargs = "earlycon console=tty0 console=hvc0 rdinit=/init panic=10 oops=panic";
 		stdout-path = "serial0";
 		#address-cells = <1>;
 		#size-cells = <1>;
@@ -72,7 +72,11 @@
 
 		timer@3c700000 {
 			compatible = "apple,s5l8740-timer";
-			reg = <0x3c700000 0x1000>;
+			/* timer; VIC0, VIC1 and their edge glue (set up as iOS
+			 * does); LCD controller (tells the iPod from NanoEmu) */
+			reg = <0x3c700000 0x1000>, <0x38e00000 0x1000>,
+			      <0x38e01000 0x1000>, <0x38e02000 0x1000>,
+			      <0x38900000 0x1000>;
 			interrupts = <8>;
 		};
 

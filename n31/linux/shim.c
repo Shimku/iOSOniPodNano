@@ -54,6 +54,10 @@ static void show(uint32_t rgb)
 {
     volatile uint32_t *fb = (volatile uint32_t *)FB_PA;
     for (int i = 0; i < W * H; i++) fb[i] = 0xff000000u | rgb;
+    /* same order as iOS's n31_lcd_present_fmt(): bridge idle first */
+    uint32_t t1 = now_us();
+    while ((REG32(DSI_BRIDGE + 0x8c) & 3u) && now_us() - t1 < 30000u) { }
+    if (REG32(DSI_BRIDGE + 0x8c) & 3u) REG32(DSI_BRIDGE + 0x80) = 0;
     REG32(LCD + 0x20) = 0x002107ffu;
     REG32(LCD + 0x24) = FB_PA;
     REG32(LCD + 0x28) = W;

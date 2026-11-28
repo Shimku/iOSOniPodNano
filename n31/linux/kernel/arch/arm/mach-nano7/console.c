@@ -112,9 +112,13 @@ static void __iomem *wbase;
 
 static int nano7_restart(struct sys_off_data *data)
 {
+	/* n31_wdt_reboot(): interrupts off, one write, wait */
 	local_irq_disable();
+	local_fiq_disable();
 	writel(0x00100000, wbase);
-	mdelay(1000);
+	dsb(sy);
+	for (;;)
+		wfi();
 	return NOTIFY_DONE;
 }
 
