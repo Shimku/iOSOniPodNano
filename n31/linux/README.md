@@ -27,6 +27,8 @@ in this repository:
 | busybox | 1.37.0 | shell and tools (static) |
 | Tiny LLM (`tllm.c`, `tllm.h`, `mkmodel.py`) | nano7kit, fixed commit, MIT | the `story` program |
 | stories260K model and tokenizer | karpathy/tinyllamas, fixed commit, MIT | the `story` program (about 1 MB) |
+| doomgeneric | ozkl/doomgeneric, fixed commit, GPL-2.0 | the `doom` program |
+| Freedoom | 0.13.0 release zip, BSD-3-Clause (sha256 as in the project's signed CHECKSUM file) | `make freedoom`: the WAD for the iPod and the tests; not in the bundle |
 
 The text font of the on-screen terminal is the kernel's own 8x8 font, turned
 into a header at build time (`tools/font2h.py`).
@@ -127,6 +129,34 @@ the serial console and one on the iPod's screen.
   there and fits in memory, otherwise the small 260K model built in.
   `story -m FILE` picks a model file.
 
+### Doom
+
+`doom` (`doom/doom_nano7.c`, GPL-2.0, with doomgeneric) plays Freedoom.
+The game data (28.8 MB) stays on the iPod: copy `freedoom1.wad` (or
+`freedoom2.wad`) from `make freedoom` (`$(OUT)/freedoom/`) into
+`Apps/Data/Doom/` on the iPod; Linux reads it through the read-only flash
+driver. No id Software WAD is used or looked for. Held sideways, Home on
+the right, the picture scaled to 384 x 240:
+
+| Control | In the game | In the menus |
+|---|---|---|
+| touch, left two thirds | a stick from where the finger lands: up/down forward/back, left/right turn, far = run | up/down moves |
+| touch, right third | fire | select |
+| Play/Pause | fire | select |
+| Volume + | use (doors, switches) | "yes" |
+| Volume - | next weapon | |
+| Power | menu | back out |
+| Home | map; held 2 s: back to the iPod | |
+
+Before the game, `doom` checks the WAD (its structure, then the size and
+CRC-32 of the Freedoom 0.13.0 file, with a progress bar) and the free
+memory (Doom's 16 MB plus 6 MB), and shows a plain screen instead of
+starting when the WAD is missing, damaged or another version, or memory is
+short; Doom's own fatal errors also go on the screen. Any button then goes
+back to the shell. `doom -iwad FILE` plays another WAD (structure check
+only). Settings and saved games are kept in `/tmp/doom` (memory), so they
+are gone after a restart; nothing is written to the iPod. No sound.
+
 ## Tests
 
 `make test` runs `tests/run.sh`: the iPod's memory mapped at 0x08000000 on
@@ -151,6 +181,15 @@ missing map gives no device. With `NANOAPPS_IOS_C=.../apps/ios/ios.c`
 on the computer against the volume (`tests/app_volmap.py`), boots with the
 app's map, and checks that `story` tells a story with the model stored on
 the emulated iPod.
+
+`make doom-test` (NanoEmu, about 5 minutes, screenshots in
+`$(OUT)/doom-test/shots`): with `freedoom1.wad` on the emulated iPod, the
+title and demo, the menu, a new game, moving with the touch stick, firing,
+using, the map, quitting from the menu back to the shell (flash file
+unchanged); with memory taken until just enough is left, the three largest
+maps of the WAD load and run; with less, the "Not enough memory" screen;
+no WAD, a WAD with 16 bytes changed, a cut WAD and a damaged lump
+directory each give their screen.
 
 ## On a real iPod
 

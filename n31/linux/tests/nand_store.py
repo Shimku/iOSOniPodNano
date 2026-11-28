@@ -10,13 +10,16 @@ from the map (they read as zeros) and some erase blocks with a bad bank.
 Each 4 KB sector carries its FTL tag (meta[2] = FTL block number).
 
 Usage: tests/nand_store.py OUTDIR [--seed N] [--bad-map] [--model FILE]
+                          [--add FILE=PATH ...] [--mb N]
   OUTDIR/volume.img    the FAT32 volume (made with mkfs.fat and mtools)
   OUTDIR/store.bin     NanoEmu nand-store= file
   OUTDIR/map.bin       manifest, loaded at 0x0be80000
   OUTDIR/files.sha256  sha256 of every file on the volume (path relative)
   OUTDIR/truth.txt     the FTL view (for the iOS app's map code, app_volmap.py)
 --model puts FILE at Apps/Data/TinyLLM/model.bin, where the Tiny LLM app
-keeps its model (for the story test).
+keeps its model (for the story test). --add puts FILE at PATH on the volume
+(for example the Doom WAD at Apps/Data/Doom/freedoom1.wad). --mb sets the
+volume size (default 48).
 --bad-map points one run of the map at the wrong flash pages: the driver
 must refuse those blocks (wrong FTL tag) instead of returning wrong data.
 """
@@ -26,11 +29,12 @@ out = sys.argv[1]
 seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else 7
 bad_map = "--bad-map" in sys.argv
 model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else None
+adds = [sys.argv[i + 1].split("=", 1) for i, a in enumerate(sys.argv) if a == "--add"]
 rnd = random.Random(seed)
 os.makedirs(out, exist_ok=True)
 
 # ---- the volume ----
-VOL_MB = 48
+VOL_MB = int(sys.argv[sys.argv.index("--mb") + 1]) if "--mb" in sys.argv else 48
 img = os.path.join(out, "volume.img")
 with open(img, "wb") as f:
     f.truncate(VOL_MB << 20)
@@ -49,6 +53,8 @@ tree = {
 }
 if model:
     tree["Apps/Data/TinyLLM/model.bin"] = open(model, "rb").read()
+for src, dest in adds:
+    tree[dest] = open(src, "rb").read()
 os.makedirs(os.path.join(out, "src"), exist_ok=True)
 env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
 dirs = sorted({os.path.dirname(p) for p in tree if os.path.dirname(p)})

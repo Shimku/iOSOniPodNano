@@ -32,6 +32,27 @@ TINY_SHA256   := stories260K.bin:b0a507e7ad0f626624f17112325e66691f9076d622e1d32
                  tok512.bin:037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312
 TLLM_DIR      := $(OUT)/tinyllm
 
+# Doom: doomgeneric (GPL-2.0) at a fixed commit, and the Freedoom 0.13.0
+# release (BSD-3-Clause; the WAD goes onto the iPod, not into Linux)
+DOOMGEN_COMMIT := e257a09527062bfb986b6e5e0780839b6cbd5b71
+DOOMGEN_URL    := https://github.com/ozkl/doomgeneric/archive/$(DOOMGEN_COMMIT).tar.gz
+DOOMGEN_SHA256 := 26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7
+FREEDOOM_VER   := 0.13.0
+FREEDOOM_URL   := https://github.com/freedoom/freedoom/releases/download/v$(FREEDOOM_VER)/freedoom-$(FREEDOOM_VER).zip
+FREEDOOM_SHA256 := 3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59
+# sizes and CRC-32 of the two WADs in that zip (doom checks the file on the iPod)
+FREEDOOM_DEFS  := -DFREEDOOM1_SIZE=28795076u -DFREEDOOM1_CRC=0x5b55e156u \
+                  -DFREEDOOM2_SIZE=28787748u -DFREEDOOM2_CRC=0x68a76eb5u
+DOOMGEN_DIR    := $(OUT)/doomgeneric-$(DOOMGEN_COMMIT)/doomgeneric
+DOOMGEN_SRC    := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop \
+  d_main d_mode d_net f_finale f_wipe g_game hu_lib hu_stuff info i_cdmus i_endoom \
+  i_joystick i_scale i_sound i_system i_timer memio m_argv m_bbox m_cheat m_config \
+  m_controls m_fixed m_menu m_misc m_random p_ceilng p_doors p_enemy p_floor p_inter \
+  p_lights p_map p_maputl p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec \
+  p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main r_plane r_segs r_sky \
+  r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff \
+  w_checksum w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric
+
 KSRC    := $(OUT)/linux-$(LINUX_VER)
 TOUCH   := $(ROOT)/xnu/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform
 KOUT    := $(OUT)/kernel
@@ -109,6 +130,37 @@ $(TLLM_DIR)/model-260K.bin: $(OUT)/.src-tinyllm
 $(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(TLLM_DIR) -o $@ $< $(TLLM_DIR)/tllm.c
 
+# ---- Doom (doomgeneric + doom/doom_nano7.c) ----
+$(OUT)/.src-doomgeneric:
+	$(call fetch,$(DOOMGEN_URL),$(DOOMGEN_SHA256))
+	rm -rf $(OUT)/doomgeneric-$(DOOMGEN_COMMIT)
+	tar -C $(OUT) -xzf $(DL)/$(DOOMGEN_COMMIT).tar.gz
+	touch $@
+
+$(OUT)/doom: doom/doom_nano7.c $(OUT)/.src-doomgeneric $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	rm -rf $(OUT)/doom-obj && mkdir -p $(OUT)/doom-obj
+	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -w \
+	  -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 \
+	  -ffunction-sections -fdata-sections -c $(addprefix $(abspath $(DOOMGEN_DIR))/,$(addsuffix .c,$(DOOMGEN_SRC)))
+	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra \
+	  -Wno-unused-parameter -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 $(FREEDOOM_DEFS) \
+	  -I$(abspath $(DOOMGEN_DIR)) -I$(abspath $(OUT)) -c $(CURDIR)/doom/doom_nano7.c
+	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -Wl,--gc-sections \
+	  -o $(abspath $@) $(addsuffix .o,$(DOOMGEN_SRC)) doom_nano7.o -lm
+	$(CROSS)strip $@
+	rm -rf $(OUT)/doom-obj
+
+# the Freedoom WADs, for the iPod (Apps/Data/Doom/) and the tests
+$(OUT)/freedoom/freedoom1.wad:
+	$(call fetch,$(FREEDOOM_URL),$(FREEDOOM_SHA256))
+	rm -rf $(OUT)/freedoom && mkdir -p $(OUT)/freedoom
+	cd $(OUT)/freedoom && unzip -qj $(DL)/freedoom-$(FREEDOOM_VER).zip \
+	  freedoom-$(FREEDOOM_VER)/freedoom1.wad freedoom-$(FREEDOOM_VER)/freedoom2.wad \
+	  freedoom-$(FREEDOOM_VER)/COPYING.txt freedoom-$(FREEDOOM_VER)/CREDITS.txt
+	python3 tools/check_freedoom.py $(OUT)/freedoom
+
+freedoom: $(OUT)/freedoom/freedoom1.wad
+
 # the kernel's 8x8 font (GPL-2.0), for term
 $(OUT)/font8x8.h: $(OUT)/.src-linux
 	python3 tools/font2h.py $(KSRC)/lib/fonts/font_8x8.c > $@
@@ -116,8 +168,8 @@ $(OUT)/font8x8.h: $(OUT)/.src-linux
 $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(TLLM_DIR)/model-260K.bin
-	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(TLLM_DIR)/model-260K.bin
+	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
@@ -166,6 +218,12 @@ nand-test: $(OUT)/linux-nano7.bin $(TLLM_DIR)/model-260K.bin
 	rm -rf $(OUT)/nand-test
 	sh tests/nand_emu.sh $< $(QEMU) $(OUT)/nand-test $(TLLM_DIR)/model-260K.bin $(NANOAPPS_IOS_C)
 
+# Doom in NanoEmu with the Freedoom WAD on the emulated iPod (a few minutes;
+# screenshots in $(OUT)/doom-test/shots)
+doom-test: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
+	rm -rf $(OUT)/doom-test
+	python3 tests/doom_emu.py $< $(QEMU) $(OUT)/freedoom $(OUT)/doom-test
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -174,5 +232,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean dirty test nand-test FORCE_KCHECK
+.PHONY: all run clean dirty test nand-test doom-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

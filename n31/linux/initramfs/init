@@ -23,6 +23,7 @@ banner() {
     echo "Vol +/-: history, Play: enter, Power: keyboard"
     echo "on/off. paint: draw (Power ends it)."
     echo "Hold Home 2 s: back to the iPod."
+    echo "story: Tiny LLM. doom: Freedoom."
     echo "$IPOD_FILES"
 }
 banner > /etc/banner
