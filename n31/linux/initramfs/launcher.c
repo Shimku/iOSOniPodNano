@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * launcher: the home screen of Linux on the iPod nano. Held sideways
- * (Home on the right), eight tiles: Shell, Story, Doom, Music, Paint, Chat,
- * Quake, Settings.
+ * (Home on the right), nine tiles in three rows: Shell, Story, Doom /
+ * Music, Paint, Chat / Quake, ScummVM, Settings.
  * A tap opens one; each comes back here when it ends:
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
@@ -11,6 +11,7 @@
  *   Paint  paint (Power goes back)
  *   Chat   term running llm (Home goes back)
  *   Quake  quake (quit from its menu)
+ *   ScummVM  scummvm (quit from ScummVM's menu: Power)
  *   Settings  settings: the USB serial console switch (Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
@@ -48,6 +49,7 @@ static const struct tile tiles[] = {
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
 	{ "Chat", "bigger LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
 	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
+	{ "ScummVM", "adventures", 0xff2c5d8au, { "scummvm", NULL } },
 	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
@@ -75,21 +77,16 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: two rows of four; the bottom row's widths follow the names
- * (Settings is the longest at 16 px a letter) */
+/* tiles: three rows of three ("Settings", the longest name, is 128 px at
+ * 16 px a letter) */
+#define TW 134
+#define TH 60
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
-	static const short bx[4] = { 8, 100, 192, 292 }, bw[4] = { 84, 84, 92, 132 };
-
-	*h = 88;
-	*y = 32 + (i / 4) * (88 + 8);
-	if (i < 4) {
-		*w = 98;
-		*x = 8 + i * (98 + 8);
-	} else {
-		*w = bw[i - 4];
-		*x = bx[i - 4];
-	}
+	*w = TW;
+	*h = TH;
+	*x = 8 + (i % 3) * (TW + 7);
+	*y = 30 + (i / 3) * (TH + 4);
 }
 
 static int tile_at(int x, int y)
@@ -104,7 +101,9 @@ static int tile_at(int x, int y)
 	return -1;
 }
 
-/* simple pictures, drawn with rectangles */
+/* simple pictures, drawn with rectangles (at half size: H()) */
+#define H(v) ((v) / 2)
+#define HS(v) ((v) / 2 > 0 ? (v) / 2 : 1)
 static void icon(int i, int cx, int cy)
 {
 	uint32_t w = 0xffffffffu;
@@ -112,52 +111,57 @@ static void icon(int i, int cx, int cy)
 	switch (i) {
 	case 0:		/* > _ */
 		for (int k = 0; k < 8; k++) {
-			ui_rect(cx - 22 + k * 2, cy - 12 + k * 2, 4, 4, w);
-			ui_rect(cx - 22 + k * 2, cy + 12 - k * 2, 4, 4, w);
+			ui_rect(cx + H(-22 + k * 2), cy + H(-12 + k * 2), HS(4), HS(4), w);
+			ui_rect(cx + H(-22 + k * 2), cy + H(12 - k * 2), HS(4), HS(4), w);
 		}
-		ui_rect(cx + 2, cy + 10, 20, 4, w);
+		ui_rect(cx + H(2), cy + H(10), HS(20), HS(4), w);
 		break;
 	case 1:		/* a page with lines */
-		ui_rect(cx - 16, cy - 18, 32, 36, w);
+		ui_rect(cx + H(-16), cy + H(-18), HS(32), HS(36), w);
 		for (int k = 0; k < 4; k++)
-			ui_rect(cx - 11, cy - 11 + k * 7, k == 3 ? 12 : 22, 3, tiles[1].colour);
+			ui_rect(cx + H(-11), cy + H(-11 + k * 7), HS(k == 3 ? 12 : 22), HS(3), tiles[1].colour);
 		break;
 	case 2:		/* crosshair */
-		ui_round(cx - 16, cy - 16, 32, 32, 16, w);
-		ui_round(cx - 12, cy - 12, 24, 24, 12, tiles[2].colour);
-		ui_rect(cx - 20, cy - 2, 40, 4, w);
-		ui_rect(cx - 2, cy - 20, 4, 40, w);
+		ui_round(cx + H(-16), cy + H(-16), HS(32), HS(32), HS(16), w);
+		ui_round(cx + H(-12), cy + H(-12), HS(24), HS(24), HS(12), tiles[2].colour);
+		ui_rect(cx + H(-20), cy + H(-2), HS(40), HS(4), w);
+		ui_rect(cx + H(-2), cy + H(-20), HS(4), HS(40), w);
 		break;
 	case 3:		/* two notes */
-		ui_round(cx - 18, cy + 6, 14, 10, 5, w);
-		ui_round(cx + 6, cy + 2, 14, 10, 5, w);
-		ui_rect(cx - 7, cy - 16, 3, 26, w);
-		ui_rect(cx + 17, cy - 20, 3, 26, w);
-		ui_rect(cx - 7, cy - 20, 27, 5, w);
+		ui_round(cx + H(-18), cy + H(6), HS(14), HS(10), HS(5), w);
+		ui_round(cx + H(6), cy + H(2), HS(14), HS(10), HS(5), w);
+		ui_rect(cx + H(-7), cy + H(-16), HS(3), HS(26), w);
+		ui_rect(cx + H(17), cy + H(-20), HS(3), HS(26), w);
+		ui_rect(cx + H(-7), cy + H(-20), HS(27), HS(5), w);
 		break;
 	case 4:		/* dots of colour */
-		ui_round(cx - 18, cy - 8, 12, 12, 6, 0xffffd040u);
-		ui_round(cx - 4, cy - 16, 12, 12, 6, 0xff40d0ffu);
-		ui_round(cx + 8, cy - 4, 12, 12, 6, 0xffff6080u);
-		ui_round(cx - 6, cy + 6, 12, 12, 6, 0xff80ff80u);
+		ui_round(cx + H(-18), cy + H(-8), HS(12), HS(12), HS(6), 0xffffd040u);
+		ui_round(cx + H(-4), cy + H(-16), HS(12), HS(12), HS(6), 0xff40d0ffu);
+		ui_round(cx + H(8), cy + H(-4), HS(12), HS(12), HS(6), 0xffff6080u);
+		ui_round(cx + H(-6), cy + H(6), HS(12), HS(12), HS(6), 0xff80ff80u);
 		break;
 	case 5:		/* a speech bubble with three dots */
-		ui_round(cx - 22, cy - 16, 44, 28, 10, w);
+		ui_round(cx + H(-22), cy + H(-16), HS(44), HS(28), HS(10), w);
 		for (int k = 0; k < 8; k++)
-			ui_rect(cx - 12 + k, cy + 10, 8 - k, 2, w), ui_rect(cx - 12, cy + 10 + k, 8 - k, 1, w);
+			ui_rect(cx + H(-12 + k), cy + H(10), HS(8 - k), HS(2), w), ui_rect(cx + H(-12), cy + H(10 + k), HS(8 - k), HS(1), w);
 		for (int k = 0; k < 3; k++)
-			ui_round(cx - 13 + k * 10, cy - 5, 6, 6, 3, tiles[5].colour);
+			ui_round(cx + H(-13 + k * 10), cy + H(-5), HS(6), HS(6), HS(3), tiles[5].colour);
 		break;
 	case 6:		/* a ring with a nail through it */
-		ui_round(cx - 18, cy - 18, 36, 36, 18, w);
-		ui_round(cx - 12, cy - 12, 24, 24, 12, tiles[6].colour);
-		ui_rect(cx - 3, cy - 22, 6, 36, w);
+		ui_round(cx + H(-18), cy + H(-18), HS(36), HS(36), HS(18), w);
+		ui_round(cx + H(-12), cy + H(-12), HS(24), HS(24), HS(12), tiles[6].colour);
+		ui_rect(cx + H(-3), cy + H(-22), HS(6), HS(36), w);
 		for (int k = 0; k < 6; k++)
-			ui_rect(cx - 3 + k / 2, cy + 14 + k, 6 - k, 1, w);
+			ui_rect(cx + H(-3 + k / 2), cy + H(14 + k), HS(6 - k), HS(1), w);
 		break;
-	case 7:		/* a switch */
-		ui_round(cx - 22, cy - 10, 44, 20, 10, w);
-		ui_round(cx + 2, cy - 7, 14, 14, 7, tiles[7].colour);
+	case 7:		/* a mouse pointer */
+		for (int k = 0; k < 11; k++)
+			ui_rect(cx - 5, cy - 10 + k, k + 1, 1, w);
+		ui_rect(cx - 1, cy, 3, 6, w);
+		break;
+	case 8:		/* a switch */
+		ui_round(cx + H(-22), cy + H(-10), HS(44), HS(20), HS(10), w);
+		ui_round(cx + H(2), cy + H(-7), HS(14), HS(14), HS(7), tiles[8].colour);
 		break;
 	}
 }
@@ -195,10 +199,10 @@ static void draw(void)
 		tile_box(i, &x, &y, &w, &h);
 		if (i == pressed)
 			c = (c & 0xff000000u) | ((c >> 1) & 0x7f7f7fu);
-		ui_round(x, y, w, h, 10, c);
-		icon(i, x + w / 2, y + 30);
-		ui_text_c(x + w / 2, y + 56, tiles[i].name, 2, 0xffffffffu);
-		ui_text_c(x + w / 2, y + 76, tiles[i].hint, 1, 0xffe0e0e0u);
+		ui_round(x, y, w, h, 8, c);
+		icon(i, x + w / 2, y + 14);
+		ui_text_c(x + w / 2, y + 28, tiles[i].name, 2, 0xffffffffu);
+		ui_text_c(x + w / 2, y + 48, tiles[i].hint, 1, 0xffe0e0e0u);
 	}
 	ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
 	ui_flush();

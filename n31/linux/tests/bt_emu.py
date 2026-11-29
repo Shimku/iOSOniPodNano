@@ -178,7 +178,7 @@ try:
         bad("boot: enable %r hci %r stats %r status %r" % (en, hci, st, bst))
 
     # Settings: switch, Scan, tap the row
-    tap(e, 358, 172)
+    tap(e, 357, 188)
     if not e.wait("settings: ready", 15):
         bad("settings: did not open")
     else:

@@ -7,7 +7,7 @@ AAC in M4A (ffmpeg's own AAC encoder) and WAV, in iPod_Control/Music/F00
 with an iTunesCDB (compressed, as the nano 7G has it) written here in the
 iTunesDB layout libgpod documents. A plain iTunesDB of the same songs is
 on the volume too, for "music --list DIR". Then it boots Linux once:
-  home:     the home screen comes up with its eight tiles
+  home:     the home screen comes up with its nine tiles
   library:  "music --list" reads the iTunesCDB (and a copy of the plain
             iTunesDB): titles (one with an accent), artists, albums, paths
   shell:    Shell tile opens term, Home comes back
@@ -176,8 +176,8 @@ def wait_n(e, pat, n, t):
     return False
 
 
-TILES = {"Shell": (57, 76), "Story": (163, 76), "Doom": (269, 76), "Music": (375, 76), "Paint": (50, 172),
-         "Chat": (142, 172), "Quake": (238, 172), "Settings": (358, 172)}
+TILES = {"Shell": (75, 60), "Story": (216, 60), "Doom": (357, 60), "Music": (75, 124), "Paint": (216, 124),
+         "Chat": (357, 124), "Quake": (75, 188), "ScummVM": (216, 188), "Settings": (357, 188)}
 
 
 def mean(path, box):

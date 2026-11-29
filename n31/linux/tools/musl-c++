@@ -1,0 +1,37 @@
+#!/bin/sh
+# C++ compiler for the Linux userland (ScummVM): the bare-metal arm-none-eabi
+# G++ with musl (as tools/musl-cc) and only the header-only parts of the C++
+# library (<new>, <type_traits>, ...); libsupc++ gives new/delete and the
+# C++ run-time support. Static, ARMv7-A with VFP (softfp, so the C library
+# calls stay compatible with musl built soft-float). _GNU_SOURCE as G++ for
+# Linux always defines it.
+CROSS=${CROSS:-arm-none-eabi-}
+ARCHF="-march=armv7-a -marm -mfloat-abi=softfp -mfpu=vfpv4-d16 -D_GNU_SOURCE -D__linux__ -D__linux -D__unix__ -D__unix"
+GCCINC=$(${CROSS}gcc $ARCHF -print-file-name=include)
+LIBGCC=$(${CROSS}gcc $ARCHF -print-libgcc-file-name)
+SUPCXX=$(${CROSS}g++ $ARCHF -print-file-name=libsupc++.a)
+CXXV=$(${CROSS}g++ -dumpversion)
+CXXINC=$(dirname "$GCCINC")/../../../../arm-none-eabi/include/c++/$CXXV
+MULTI=$(${CROSS}g++ $ARCHF -print-multi-directory)
+INC="-nostdinc -nostdinc++ -isystem $CXXINC -isystem $CXXINC/arm-none-eabi/$MULTI -isystem $SYSROOT/include -isystem $GCCINC"
+link=1
+for a in "$@"; do
+    case "$a" in -c|-S|-E|-M|-MM|-r|-nostdlib) link=0 ;; esac
+done
+if [ $link = 1 ]; then
+    LDS="$SYSROOT/lib/static-exe.ld"
+    if [ ! -f "$LDS" ]; then
+        ${CROSS}ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' |
+            sed 's/SEGMENT_START("text-segment", 0x8000)/0x10000 + SIZEOF_HEADERS/g' > "$LDS.tmp" &&
+            mv "$LDS.tmp" "$LDS"
+    fi
+    RT="$SYSROOT/lib/musl-cxxrt.o"
+    if [ ! -f "$RT" ] || [ "$(dirname "$0")/musl-cxxrt.c" -nt "$RT" ]; then
+        ${CROSS}gcc $ARCHF -nostdinc -isystem "$SYSROOT/include" -isystem "$GCCINC" -O2 \
+            -c "$(dirname "$0")/musl-cxxrt.c" -o "$RT" || exit 1
+    fi
+    exec ${CROSS}g++ $ARCHF $INC -nostdlib -static -Wl,-z,noexecstack -Wl,--no-enum-size-warning \
+        -Wl,--no-wchar-size-warning -Wl,-T,"$LDS" "$SYSROOT/lib/crt1.o" "$SYSROOT/lib/crti.o" "$@" "$RT" \
+        -L"$SYSROOT/lib" -Wl,--start-group "$SUPCXX" -lc "$LIBGCC" -Wl,--end-group "$SYSROOT/lib/crtn.o"
+fi
+exec ${CROSS}g++ $ARCHF $INC "$@"
