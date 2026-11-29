@@ -126,3 +126,11 @@ Everything. In particular: the real speed (above is an estimate), the
 touch panel's feel for the stick and looking, the sound timing on the real
 codec and on real headphones, and whether 22 MB is enough room under a
 real iPod's memory use.
+
+## Packed in the RAM disk
+
+Since the GBA tile was added, `quake` is kept xz-packed in the RAM disk
+(`/usr/lib/packed/quake.xz`, 177 KB instead of 422 KB) and `/bin/quake`
+(`initramfs/xzrun`) unpacks it into `/tmp` only while it runs; Quake
+deletes that copy as it starts. This keeps Chat's 42M fitting with
+Bluetooth off. Nothing else about Quake changed.

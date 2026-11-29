@@ -32,7 +32,11 @@ licensed games come with it; your own `.gba` files are optional.
   its two or three screen pixels), touch and buttons, the sound (gpSP
   makes 32768 Hz; a thread plays it at 44100 Hz through
   `sound/nanosnd.h`, wired or Bluetooth, never above -20 dB), the menu,
-  saves, and the figures at the end.
+  saves, and the figures at the end. The program (659 KB) is kept
+  xz-packed in the RAM disk (190 KB, `/usr/lib/packed/gba.xz`) and
+  `/bin/gba` (`initramfs/xzrun`) unpacks it into RAM only while it runs
+  (it deletes the copy as it starts), so Chat's 42M still fits with
+  Bluetooth off. Quake is kept the same way now.
 - `check/` (ours, GPL-2.0-or-later): `nano7-check.gba`, a 2 KB GBA
   program built here with the bare-metal GCC (no Nintendo logo or code):
   colour bars; a box per button, white while held, with a strip under it
