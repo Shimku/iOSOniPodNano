@@ -77,11 +77,15 @@ DOOMGEN_SRC    := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad 
 KSRC    := $(OUT)/linux-$(LINUX_VER)
 TOUCH   := $(ROOT)/xnu/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform
 KOUT    := $(OUT)/kernel
+# A fixed build time and number, so the same sources give the same
+# linux.bin byte for byte (it is in `uname -v` and the initramfs dates).
+BUILD_TIME ?= 2026-11-29T00:00:00Z
 BBSRC   := $(OUT)/busybox-$(BUSYBOX_VER)
 MUSLSRC := $(OUT)/musl-$(MUSL_VER)
 SYSROOT := $(OUT)/sysroot
 KMAKE   := $(MAKE) -C $(KSRC) O=$(KOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
-           KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-handoff
+           KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-handoff \
+           KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
 UCC     := $(CURDIR)/tools/musl-cc
 
 all: $(OUT)/linux-nano7.bin

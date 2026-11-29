@@ -44,6 +44,10 @@ licence (the Fraunhofer FDK AAC licence) is not a free software licence.
 The text font of the on-screen terminal is the kernel's own 8x8 font, turned
 into a header at build time (`tools/font2h.py`).
 
+The build is repeatable: the kernel's build time and number are fixed
+(`BUILD_TIME`), so the same sources give the same `linux-nano7.bin` byte
+for byte, and the tests and the kit use the same file.
+
 `LINUX_DL=/some/folder` reuses tarballs that are already downloaded. The
 whole build (musl, busybox, kernel) takes a few minutes; the kernel alone
 about 45 seconds. `tools/musl-cc` turns the bare-metal compiler into a
