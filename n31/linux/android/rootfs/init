@@ -71,18 +71,30 @@ if [ "$(arg android.sound)" != 0 ] && [ -x /bin/eacpipe ] && [ -e /dev/snd/pcmC0
     [ -f $hw/audio.primary.goldfish.so ] && [ ! -e $hw/audio.primary.default.so ] && \
         cp $hw/audio.primary.goldfish.so $hw/audio.primary.default.so
 fi
-# keep the screen on: no lights or suspend here, so after Android's screen
-# timeout (60 s) SurfaceFlinger stops drawing and the iPod's keys only
-# "wake" a screen that never went dark (each press is dropped). "svc power
+# keep the screen on: with no lights or suspend here, Android's screen
+# timeout (60 s) only stops SurfaceFlinger drawing until the next key, and
+# that key is used up to "wake" a screen that never went dark. "svc power
 # stayon true" (Stay awake while charging; the kernel's test power supply
-# says AC) once Android has booted, from a one-shot service in RAM.
+# says AC), from a one-shot root service in RAM, tried every 5 s until
+# dumpsys power shows it took (the first try at 26 s came before the power
+# service was up and failed, 2.3 run 19:05). Old shells: no $((...)), no grep.
+# Then one short click (see below).
 cat > /newroot/nano-boot.sh <<'EOS'
-n=0
-while [ -z "$(getprop sys.boot_completed)$(getprop dev.bootcomplete)" ] && [ $n -lt 90 ]; do
-    sleep 2; n=$((n + 1))
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36; do
+    sleep 5
+    svc power stayon true >/dev/null 2>&1
+    case "$(dumpsys power 2>/dev/null)" in
+    *mStayOnConditions=[1-9]*) log -p w -t nano7 "screen stays on (svc power stayon true, try $i)"; break ;;
+    esac
 done
-sleep 5
-svc power stayon true && log -p w -t nano7 "screen stays on (svc power stayon true)"
+case "$(dumpsys power 2>/dev/null)" in *mStayOnConditions=[1-9]*) ;; *) log -p w -t nano7 "svc power stayon true did not take" ;; esac
+# a short click when Android is ready (2.2 and up have the sound and the
+# player): a sound check through the iPod's headphones, at the kernel's level
+c=/system/media/audio/ui/camera_click.ogg
+if [ -f $c ] && [ -x /system/bin/stagefright ]; then
+    log -p w -t nano7 "ready click"
+    stagefright -a -o $c >/dev/null 2>&1
+fi
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n' >> /newroot/init.rc
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"

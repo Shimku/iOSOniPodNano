@@ -44,12 +44,23 @@ APPS = {
     "clock": "com.android.alarmclock/.AlarmClock" if REL < "2" else "com.android.deskclock/.DeskClock",
 }
 
-# Calculator taps (Android's 240 x 432 view): 7, +, 8, =
+# Calculator taps (Android's 240 x 432 view): 7, +, 8, =. 2.3: key centres
+# read off the screenshot of its Calculator (2.3 run 19:31); the others are
+# filled in from their own first screenshot (until then a miss only shows
+# in the 11-calc shot, the step does not depend on it).
 CALC = {
-    "1": [(30, 250), (210, 250), (90, 250), (210, 400)],
-    "2": [(30, 250), (210, 250), (90, 250), (210, 400)],
-    "4": [(30, 250), (210, 250), (90, 250), (210, 400)],
+    "2.3": [(30, 183), (210, 396), (90, 183), (150, 396)],
 }
+
+
+def changed(a, b, limit=4.0):
+    """two screenshots differ (mean absolute pixel difference above limit)"""
+    from PIL import Image, ImageChops, ImageStat
+    try:
+        d = ImageChops.difference(Image.open(a).convert("RGB"), Image.open(b).convert("RGB"))
+        return sum(ImageStat.Stat(d).mean) / 3 > limit
+    except Exception:
+        return False
 
 
 def say(m):
@@ -194,33 +205,33 @@ def mem(e, tag):
     return v
 
 
-def wav_frames():
+def wav_samples():
+    """the capture so far (the emulator writes the WAV header's length only
+    when it exits, so the data are read by file size)"""
+    import numpy as np
     try:
-        with wave.open(WAV) as w:
-            return w.getnframes()
-    except Exception:
-        return 0
+        d = open(WAV, "rb").read()[44:]
+    except OSError:
+        return np.zeros(0, dtype="<i2")
+    return np.frombuffer(d[:len(d) // 4 * 4], dtype="<i2")
+
+
+def wav_frames():
+    return len(wav_samples()) // 2
 
 
 def wav_peak(f0):
-    """loudest sample after frame f0 (left and right)"""
+    """loudest sample after frame f0 (left and right), and the new frames"""
     import numpy as np
-    try:
-        with wave.open(WAV) as w:
-            n = w.getnframes()
-            if n <= f0:
-                return 0, 0
-            w.setpos(f0)
-            a = np.frombuffer(w.readframes(n - f0), dtype="<i2")
-            return int(np.abs(a).max()) if len(a) else 0, n - f0
-    except Exception:
-        return 0, 0
+    a = wav_samples()[f0 * 2:]
+    return (int(np.abs(a.astype(np.int32)).max()) if len(a) else 0), len(a) // 2
 
 
 def fg(e):
     """the activity on top"""
-    out = e.run("dumpsys activity 2>/dev/null | grep -m 2 -E 'mFocusedActivity|mResumedActivity|HistoryRecord'", 60) or []
-    return " ".join(l.strip() for l in out)[:160]
+    # no grep or head in the older Android shells: filter here
+    out = e.run("dumpsys window windows 2>/dev/null", 60) or []
+    return " ".join(l.strip() for l in out if "mCurrentFocus" in l or "mFocusedApp" in l)[:160]
 
 
 bundle = os.path.join(AOUT, "linux-tile.bin" if LV == "off" else "linux-tile-bt.bin")
@@ -230,7 +241,7 @@ try:
     time.sleep(2)
     e.shot("01-linux-home")
     step("linux_home", ok, "launcher ready at %.0f s" % e.t())
-    v = e.run("grep MemAvailable /proc/meminfo", 20) or []
+    v = e.run("grep MemAvailable /proc/meminfo", 20) or []   # Linux side: busybox grep
     R["linux_free"] = " ".join(l.strip() for l in v if "MemAvailable" in l)
     say("Linux launcher: " + R["linux_free"])
     e.tap(149 + 67, 176 + 24)                     # the Android tile (4th row, middle)
@@ -263,49 +274,88 @@ try:
     time.sleep(20)
     e.shot("05-android-home")
     mem(e, "home")
-    out = e.run("ls -l /dev/eac; ps | grep -c eacpipe", 30) or []
+    out = e.run("ls -l /dev/eac", 30) or []
     step("sound_bridge", marks["eacpipe"] and any("/eac" in l for l in out),
          " | ".join(l.strip() for l in out if l.strip())[:120])
-    # buttons
+    pw = e.run("dumpsys power", 60) or []
+    pw = " ".join(l.strip() for l in pw if "mStayOnConditions" in l or "mLastScreenOnTime" in l)
+    step("screen_on", "mLastScreenOnTime=0" not in pw and "mStayOnConditions=0" not in pw, pw[:120])
+    # the click stage 1 plays once Android is ready (2.2 and up)
+    clicked = "ready click" in e.text()
+    peak0, n0 = wav_peak(0)
+    step("ready_click", (clicked and peak0 > 200) or (REL < "2.2" and not clicked),
+         "%s; capture so far %.1f s, peak %d" % ("ready click played" if clicked else "no ready click (no sound file in 1.6)",
+                                                 n0 / 44100.0, peak0))
+    # buttons and touch, each checked by the screen changing as expected
+    home_shot = e.shot("05-android-home")
     e.key("spc")                                  # Play = Menu
-    time.sleep(2)
-    e.shot("06-play-menu")
+    time.sleep(3)
+    s6 = e.shot("06-play-menu")
+    step("key_play_menu", changed(home_shot, s6), "Play: the menu opens (screen changed)")
     e.key("p")                                    # Power = Back
-    time.sleep(2)
-    e.shot("07-power-back")
+    time.sleep(3)
+    s7 = e.shot("07-power-back")
+    step("key_power_back", changed(s6, s7) and not changed(home_shot, s7), "Power: the menu closes again")
+    e.ptap(120, 410)                              # the all-apps button in the dock (2.3 Launcher2)
+    time.sleep(6)
+    s7b = e.shot("07b-touch-all-apps")
+    step("touch_all_apps", changed(s7, s7b), "tap at the all-apps button: the screen changed")
+    e.key("p")
+    time.sleep(3)
+    e.key("up")                                   # Volume + (Android's volume panel)
+    time.sleep(1.5)
+    s8 = e.shot("08-volume-up")
+    step("key_volume", changed(home_shot, s8), "Volume +: the volume panel shows")
+    time.sleep(4)
+    e.key("home")
+    time.sleep(3)
+    s9 = e.shot("09-home-key")
+    step("key_home", not changed(home_shot, s9), "Home: back on the home screen")
+    # sound through Android's own mixer: AudioFlinger -> /dev/eac -> eacpipe ->
+    # ALSA (the capture is the emulator's I2S output, before the codec's gain)
     f0 = wav_frames()
-    for _ in range(3):
-        e.key("up")                               # Volume +
-        time.sleep(0.8)
-    time.sleep(1)
-    e.shot("08-volume-up")
-    time.sleep(2)
+    snd = "/system/media/audio/ui/camera_click.ogg"
+    out = e.run("ls %s && stagefright -a -o %s" % (snd, snd), 60) or []
+    time.sleep(4)
     peak, n = wav_peak(f0)
     R["sound_peak"] = peak
-    step("sound_out", peak > 200, "audio capture after Volume +: %d new frames, peak %d of 32767" % (n, peak))
-    vol = e.run("cat /proc/asound/card0/pcm0p/sub0/status 2>/dev/null | head -3; ls /sys/module/nano7_audio/parameters/ 2>/dev/null", 20)
-    keys = re.findall(r"KeyEvent|keycode", e.text())
-    e.key("home")
-    time.sleep(2)
+    step("sound_out", peak > 200, "stagefright -a -o camera_click.ogg: %.1f s in the I2S capture, peak %d of 32767%s"
+         % (n / 44100.0, peak, "" if any(snd in l for l in out) else " (no such file in this image)"))
+    # ear safety: the capture is the digital stream; the level the ears get
+    # is the codec's headphone gain (registers 0x227/0x228, -20 dB = 0x6c,
+    # 1 dB per step). Every write since power on must be at most 0x6c, and
+    # Android must not have moved it from the kernel's -36 dB start (0x5c).
+    hp = [int(v, 16) for v in re.findall(r"\[nano7-codec\][^\n]* W 0x022[78] = (0x[0-9a-f]+)", e.text())]
+    step("ear_safe", hp and max(hp) <= 0x6c and set(hp) == {0x5c},
+         "headphone gain writes: %s (0x5c = -36 dB, ceiling 0x6c = -20 dB)" % (" ".join("0x%02x" % v for v in hp) or "none"))
     if QUICK:
         raise SystemExit
     # apps
-    page = "<html><body><h1>iPod nano</h1><p>Android %s, Browser, offline. This page is in RAM.</p><p><a href='#x'>a link</a></p></body></html>" % REL
-    e.run("mkdir -p /data/local/tmp; echo \"%s\" > /data/local/tmp/nano.html; chmod 644 /data/local/tmp/nano.html; chmod 755 /data/local /data/local/tmp" % page, 20)
+    # Browser offline: a data: URL (2.3's Browser answered "The file requested
+    # was not found" for a world-readable page in /data/local/tmp, run 19:36)
+    from urllib.parse import quote
+    page = "data:text/html," + quote("<html><body><h1>iPod nano</h1><p>Android %s, Browser, offline. "
+                                     "This page is in the address.</p><p><a href=\"#x\">a link</a></p></body></html>" % REL)
     for name in ("calc", "settings", "browser", "clock"):
         t0 = e.t()
+        pos = len(e.text())
         if name == "browser":
-            e.run("am start -a android.intent.action.VIEW -d file:///data/local/tmp/nano.html -n %s" % APPS[name], 60)
+            e.run("am start -a android.intent.action.VIEW -d '%s' -n %s" % (page, APPS[name]), 60)
         else:
             e.run("am start -n %s" % APPS[name], 60)
         time.sleep(25 if REL >= "4" else 15)
         e.shot("10-%s" % name)
         top = fg(e)
         crashed = re.search(r"FATAL EXCEPTION|has stopped|ANR in com\.android\.(calculator2|settings|browser|deskclock|alarmclock)", e.text()[-20000:])
+        pkg = APPS[name].split("/")[0]
+        m = re.search(r"Displayed (?:activity )?%s[^:\n]*: \+?(?:(\d+)s)?(\d+) ?ms" % re.escape(pkg), e.text()[pos:])
+        shown = "shown after %.1f s (ActivityManager)" % (int(m.group(1) or 0) + int(m.group(2)) / 1000.0) if m else "no 'Displayed' line"
+        if name == "browser":
+            shown += "; page error" if "onReceivedError" in e.text()[pos:] else "; page loaded (no error)"
         if name == "calc":
             # 7 + 8 = on the ldpi keypad (bottom part of the screen): positions found
             # from the screenshot of the first run; the result is in the next shot
-            for x, y in CALC.get(REL[0], CALC["2"]):
+            for x, y in CALC.get(REL, []):
                 e.ptap(x, y)
             time.sleep(2)
             e.shot("11-calc-7+8")
@@ -320,7 +370,7 @@ try:
             time.sleep(3)
             e.shot("11-clock-later")
         v = mem(e, name)
-        step("app_" + name, not crashed and top != "", "top: %s%s (opened in %.0f s)" % (top, " CRASH/ANR in log" if crashed else "", e.t() - t0))
+        step("app_" + name, not crashed and top != "", "%s; top: %s%s" % (shown, top[:90], " CRASH/ANR in log" if crashed else ""))
         e.key("home")
         time.sleep(3)
     e.shot("12-home-again")

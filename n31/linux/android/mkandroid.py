@@ -29,9 +29,9 @@ import gzip, hashlib, io, os, re, shutil, stat, struct, subprocess, sys, zipfile
 B = "https://dl.google.com/android/repository/"
 S = B + "sys-img/android/"
 # REL: (url, sha1, name inside the zip, system format, label)
-# sha1: from Google's repository XML (repository2-1.xml / sys-img2-1.xml),
-# except 1.5 and 1.6 (no longer listed there; sha1 of the file fetched
-# 2026-11-29).
+# sha1: as listed in Google's repository XML: platform zips in
+# dl.google.com/android/repository/repository2-1.xml, system images in
+# .../sys-img/android/sys-img2-1.xml (all ten checked 2026-11-29).
 RELS = {
     "1.5": (B + "android-1.5_r04-linux.zip", "5c134b7df5f4b8bd5b61ba93bdaebada8fa3468c", "android-1.5_r04-linux/images/", "yaffs2", "Android 1.5 (API 3, armeabi)"),
     "1.6": (B + "android-1.6_r03-linux.zip", "483ed088e45bbdf3444baaf9250c8b02e5383cb0", "android-1.6_r03-linux/images/", "yaffs2", "Android 1.6 (API 4, armeabi)"),
@@ -214,9 +214,16 @@ def read_ext4(img, root, meta, prefix):
     os.unlink(cmds)
 
 
-def check_case(meta):
+def check_case(meta, root):
     """macOS volumes are usually case-insensitive: two names that differ
-    only in case would land on one file"""
+    only in case would land on one file (1.6 to 4.4 have none; 7.0 has
+    two ringtones, fine on a case-sensitive volume)"""
+    probe = os.path.join(root, ".Case-Probe")
+    open(probe, "w").close()
+    insensitive = os.path.exists(probe.lower())
+    os.unlink(probe)
+    if not insensitive:
+        return
     seen = {}
     for rel in meta:
         k = rel.lower()
@@ -225,9 +232,9 @@ def check_case(meta):
         seen[k] = rel
 
 
-def pseudo(root, meta, path):
+def pseudo(root, meta, path, extra=()):
     """owners and modes of every entry, for mksquashfs -pf"""
-    lines = []
+    lines = list(extra)
     lines.append('/ m %o %d %d' % meta.get("", (0o755, 0, 0)))
     for d, ds, fs in os.walk(root):
         ds.sort()
@@ -246,6 +253,66 @@ def pseudo(root, meta, path):
             lines.append('"%s" m %o %d %d' % (rel, mode, uid, gid))
     open(path, "w").write("\n".join(lines) + "\n")
     return len(lines)
+
+
+def file_contexts_bin(path):
+    """the (regex, file type, context) lines of a compiled SELinux
+    file_contexts.bin (libselinux label_file format, versions 2 to 4, as
+    in 7.0: only the regex text is used, the compiled PCRE data skipped)"""
+    b = open(path, "rb").read()
+    o = [0]
+
+    def take(fmt):
+        v = struct.unpack_from(fmt, b, o[0])[0]
+        o[0] += 4
+        return v
+
+    def raw(n):
+        o[0] += n
+        return b[o[0] - n:o[0]]
+    if take("<I") != 0xf97cff8a:
+        sys.exit("%s: not a compiled file_contexts" % path)
+    ver = take("<I")
+    if not 2 <= ver <= 4:
+        sys.exit("%s: version %d not known" % (path, ver))
+    raw(take("<I"))                         # PCRE version text
+    for _ in range(take("<I")):             # stems
+        raw(take("<I") + 1)
+    specs = []
+    for _ in range(take("<I")):
+        ctx = raw(take("<I")).rstrip(b"\0").decode()
+        rx = raw(take("<I")).rstrip(b"\0").decode()
+        mode = take("<I") if ver >= 3 else 0
+        take("<i")                          # stem
+        take("<I")                          # has meta characters
+        if ver >= 4:
+            take("<I")                      # prefix length
+        raw(take("<I"))                     # compiled regex
+        raw(take("<I"))                     # study data
+        specs.append((rx, mode, ctx))
+    if o[0] != len(b):
+        sys.exit("%s: %d bytes left over" % (path, len(b) - o[0]))
+    return specs
+
+
+def selinux_labels(root, meta, specs):
+    """security.selinux of every entry, as restorecon would give it: the
+    last matching line wins (the compiled file is in libselinux's order)"""
+    comp = [(re.compile("^(?:%s)$" % rx), mode, ctx) for rx, mode, ctx in reversed(specs)]
+    labels = {}
+    for d, ds, fs in os.walk(root):
+        for x in ds + fs + ([None] if d == root else []):
+            p = d if x is None else os.path.join(d, x)
+            rel = os.path.relpath(p, root)
+            path = "/" if rel == "." else "/" + rel
+            st = os.lstat(p)
+            ftype = stat.S_IFMT(st.st_mode)
+            for rx, mode, ctx in comp:
+                if (not mode or mode == ftype) and rx.match(path):
+                    if ctx != "<<none>>":
+                        labels["" if rel == "." else rel] = ctx
+                    break
+    return labels
 
 
 def drop_services(rc, names, notes, fname):
@@ -307,6 +374,9 @@ def main():
     rel, out = sys.argv[1], os.path.abspath(sys.argv[2])
     dl = sys.argv[sys.argv.index("--dl") + 1] if "--dl" in sys.argv else os.path.join(out, "dl")
     keep_apps = "--keep-apps" in sys.argv
+    # research (7.0): SELinux labels from the image's file_contexts as
+    # squashfs xattrs; the images for the tile are made without
+    labels_on = "--selinux-labels" in sys.argv
     url, sha1, inner, fmt, label = RELS[rel]
     z = fetch(url, sha1, os.path.join(dl, "android-sdk"))
     work = os.path.join(out, "work-" + rel)
@@ -338,7 +408,7 @@ def main():
     for k, v in sysmeta.items():
         meta[("system/" + k) if k else "system"] = v
     meta = {k: v for k, v in meta.items() if not k.startswith("system/lost+found")}
-    check_case(meta)
+    check_case(meta, root)
     for d, ds, fs in os.walk(root):     # readable for mksquashfs; the real modes are in meta
         for x in ds + fs:
             p = os.path.join(d, x)
@@ -389,6 +459,32 @@ def main():
         os.makedirs(os.path.join(sysdir, d), exist_ok=True)
         shutil.copy(os.path.join(here, "files", f), os.path.join(sysdir, d, f))
         notes.append("added /system/%s/%s" % (d, f))
+    # Android's power code opens /sys/power/wake_lock, wake_unlock and state
+    # (the Android kernel's wakelock interface). The nano's kernel has no
+    # /sys/power (CONFIG_PM off), so the open fails, PowerManagerService never
+    # marks the screen as on, and every real key or touch is taken as a
+    # "wake the screen" event and dropped (2.3 run 19:20: menu, back and taps
+    # did nothing; dumpsys power mLastScreenOnTime=0). The three paths are
+    # pointed at /nano/powr/, three null devices (char 1 3) made below: wake
+    # locks and "mem"/"on" requests go nowhere, as on a device that never
+    # sleeps. Same length strings, nothing else in the libraries changes.
+    pw = []
+    for lib in ("libhardware_legacy.so", "libpower.so"):
+        lp = os.path.join(sysdir, "lib", lib)
+        if not os.path.exists(lp):
+            continue
+        b = open(lp, "rb").read()
+        n = 0
+        for f in (b"wake_lock", b"wake_unlock", b"state"):
+            old, new = b"\0/sys/power/" + f + b"\0", b"\0/nano/powr/" + f + b"\0"
+            n += b.count(old)
+            b = b.replace(old, new)
+        if n:
+            open(lp, "wb").write(b)
+            pw.append("%s (%d)" % (lib, n))
+    if pw:
+        os.makedirs(os.path.join(root, "nano", "powr"), exist_ok=True)
+        notes.append("power: /sys/power/{wake_lock,wake_unlock,state} -> /nano/powr/ (null devices) in " + ", ".join(pw))
     if not keep_apps:
         gone, kept = [], []
         for sub in ("app", "priv-app"):
@@ -444,10 +540,22 @@ def main():
     if os.path.exists(sq):
         os.unlink(sq)
     pf = os.path.join(work, "pseudo.txt")
-    pseudo(root, meta, pf)
+    nulls = ['"nano/powr/%s" c 666 1000 1000 1 3' % f for f in ("wake_lock", "wake_unlock", "state")] \
+        if os.path.isdir(os.path.join(root, "nano", "powr")) else []
+    xattr = ["-no-xattrs"]
+    if labels_on:
+        fc = os.path.join(root, "file_contexts.bin")
+        if not os.path.exists(fc):
+            sys.exit("--selinux-labels: no /file_contexts.bin in this image")
+        labels = selinux_labels(root, meta, file_contexts_bin(fc))
+        lab = ['"%s" x security.selinux=%s' % (k or "/", v) for k, v in sorted(labels.items())]
+        nulls += lab
+        xattr = ["-xattrs"]
+        notes.append("SELinux labels for %d entries from /file_contexts.bin (squashfs xattrs)" % len(lab))
+    pseudo(root, meta, pf, nulls)
     # fixed times, owners and modes from the image: the same file on Linux and macOS
     subprocess.run([tool("mksquashfs", ["/usr/local/bin", "/opt/homebrew/bin"]), root, sq,
-                    "-comp", "lz4", "-b", "65536", "-noappend", "-no-xattrs", "-all-root",
+                    "-comp", "lz4", "-b", "65536", "-noappend"] + xattr + ["-all-root",
                     "-pseudo-override", "-pf", pf, "-all-time", "1262304000", "-mkfs-time", "1262304000",
                     "-no-progress", "-quiet"], check=True)
     open(os.path.join(out, "android-%s.txt" % rel), "w").write("\n".join(notes) + "\n")
