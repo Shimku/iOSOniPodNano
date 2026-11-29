@@ -111,7 +111,7 @@ class Emu:
 
 MARKS = [("stage1", "android-stage1: zram"), ("stage1", "android-stage1: free before"),
          ("init", "] init: "), ("zygote", "Zygote"), ("system_server", "SystemServer"),
-         ("launcher", "com.android.launcher"), ("home", "Displayed activity com.android.launcher"), ("sigill", "SIGILL"), ("oom", "Out of memory"),
+         ("launcher", "com.android.launcher"), ("home", "Displayed activity com.android.launcher"), ("home", "Displayed com.android.launcher"), ("sigill", "SIGILL"), ("oom", "Out of memory"),
          ("oom", "invoked oom-killer"), ("panic", "Kernel panic")]
 
 
@@ -146,7 +146,7 @@ def level(lv):
                         l for l in lines if l in ("0", "1"))
                     r["mem"].append((round(time.time() - e.t0), vals))
                     say("%s: %.0f s: %s" % (lv, time.time() - e.t0, vals[:200]))
-                    if "1" in lines:
+                    if "1" in lines and ("home" in r["marks"] or time.time() - e.t0 > 300):
                         r["marks"]["boot_completed"] = round(time.time() - e.t0, 1)
                         booted = True
                         break

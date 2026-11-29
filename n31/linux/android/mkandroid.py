@@ -187,8 +187,11 @@ def main():
             for f in sorted(os.listdir(appdir)):
                 base = f.rsplit(".", 1)[0]
                 p = os.path.join(appdir, f)
-                # 2.1/2.2 LatinIME dies without the contacts provider (2.3 checks)
-                if base not in KEEP_APPS and not (rel in ("2.1", "2.2") and base == "ContactsProvider"):
+                # 2.1-2.3 LatinIME (contacts dictionary AsyncTask) dies without the contacts provider
+                # 2.3 at the Bluetooth-on level thrashed (media ANR, home at 106 s)
+                # with the media/download providers (13 MB process) next to contacts
+                drop = rel == "2.3" and base in ("MediaProvider", "DownloadProvider")
+                if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider")):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
                         gone.append(sub + "/" + base)
