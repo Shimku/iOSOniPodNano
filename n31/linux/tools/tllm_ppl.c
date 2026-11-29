@@ -8,10 +8,11 @@
  *                                  at <|endoftext|>; the first, cut-off one
  *                                  is skipped; each story is cut at 255
  *                                  tokens). Lower is better.
- *   tllm_ppl same MODEL            a greedy story with the whole file in
- *                                  memory and again with the layers
- *                                  streamed through a fetch function; the
- *                                  two checksums must match.
+ *   tllm_ppl same MODEL            greedy stories with the whole file in
+ *                                  memory, then with the layers streamed
+ *                                  through a fetch function, then streamed
+ *                                  with the prompt run one layer at a time
+ *                                  (pf_x); all checksums must match.
  *
  * Build: cc -O2 -DTLLM_MAX_PROMPT=256 -I<tllm dir> tllm_ppl.c tllm.c -lm
  */
@@ -98,6 +99,14 @@ int main(int argc, char **argv)
         w = calloc(1, s.in.work_bytes);
         if (tllm_open_stream(&T, file, post, n, w, s.in.work_bytes, fetch, &s)) { fprintf(stderr, "open_stream\n"); return 1; }
         for (i = 0; i < 3; i++) b[i] = greedy(P[i]);
+        for (i = 0; i < 3; i++)
+            printf("story %u: whole %08x streamed %08x %s\n", i, a[i], b[i], a[i] == b[i] ? "same" : "DIFFERENT");
+        printf("layer fetches: %lu\n", s.fetches);
+        /* again with the prompt run one layer at a time */
+        s.fetches = 0;
+        T.pf_x = malloc(TLLM_MAX_PROMPT * s.in.dim * sizeof(float));
+        for (i = 0; i < 3; i++) b[i] = greedy(P[i]);
+        printf("prompt in one pass per layer:\n");
         for (i = 0; i < 3; i++)
             printf("story %u: whole %08x streamed %08x %s\n", i, a[i], b[i], a[i] == b[i] ? "same" : "DIFFERENT");
         printf("layer fetches: %lu\n", s.fetches);

@@ -47,7 +47,7 @@
  typedef struct {
      TllmInfo info;
      uint32_t head_size, kv_dim, kv_mul;
-@@ -95,6 +106,10 @@
+@@ -95,6 +106,16 @@
      int is_prompt;
      int generated;          /* tokens sampled, prompt not counted */
      uint32_t chk;           /* rolling checksum of emitted tokens (tests) */
@@ -55,10 +55,16 @@
 +    TllmFetch fetch;
 +    void *fetch_ctx;
 +    int score;              /* tests: logits for prompt positions too */
++    /* streaming: with pf_x set (TLLM_MAX_PROMPT * dim floats, the
++     * caller's), the prompt is run one layer at a time for all its
++     * positions, so each layer is fetched once for the whole prompt
++     * instead of once per prompt word. Same results, same checksums. */
++    float *pf_x;
++    int pf;
  } Tllm;
  
  /* Check a 64-byte header against the file length. Fills *info. */
-@@ -120,6 +135,18 @@
+@@ -120,6 +141,18 @@
  /* Do one slice of work (one layer, or the classifier and sampler). */
  int tllm_step(Tllm *t);
  
@@ -140,7 +146,7 @@
      need += in->tok_bytes;
      if (in->payload != need) return TLLM_E_SHAPE;
      in->file_bytes = TLLM_HEADER + need;
-@@ -370,57 +393,79 @@
+@@ -370,57 +393,81 @@
                             arena_bytes - al8(in.file_bytes));
  }
  
@@ -200,6 +206,8 @@
 +    t->fetch = 0;
 +    t->fetch_ctx = 0;
 +    t->score = 0;
++    t->pf_x = 0;
++    t->pf = 0;
  
 -    p = file + TLLM_HEADER;
 +    p = pre + TLLM_HEADER;
@@ -243,7 +251,7 @@
  
      layout(&in, &L);
      t->tok_off = (uint32_t *)(w + L.tok_off);
-@@ -450,6 +495,39 @@
+@@ -450,6 +497,39 @@
      return TLLM_OK;
  }
  
@@ -283,7 +291,7 @@
  /* ---------- maths ---------- */
  
  /* b is always an activation vector (-127..127), so with NEON two products
-@@ -590,10 +668,16 @@
+@@ -590,10 +670,16 @@
  }
  
  /* out[rows] = W[rows x cols] . x, with x already in t->xq at scale xs. */
@@ -300,7 +308,7 @@
  #ifdef TLLM_XH
      expand(s_xh, xq, cols);
      for (i = 0; i < rows; i++, row += cols)
-@@ -610,6 +694,10 @@
+@@ -610,6 +696,10 @@
  {
      uint32_t i;
      const int8_t *row = m->q;
@@ -311,7 +319,7 @@
  #ifdef TLLM_XH
      expand(s_xh, xq, cols);
      for (i = 0; i < rows; i++, row += cols)
-@@ -635,17 +723,30 @@
+@@ -635,17 +725,30 @@
  /* xq split into its even and odd positions (split_x, once per token before
   * the classifier), so a 4-bit row's low nibbles (even positions) and high
   * nibbles (odd positions) can each be used in place, without unpacking. */
@@ -347,7 +355,7 @@
  #ifdef TLLM_XH
      if (!t->emb_m) {
          expand(s_xh, xq, t->info.dim);
-@@ -654,36 +755,23 @@
+@@ -654,36 +757,23 @@
  #else
      if (!t->emb_m) return;
  #endif
@@ -390,7 +398,7 @@
          for (g = 0; g < ng; g++) {
              int8x16_t w = vld1q_s8((const int8_t *)b + g * 16u);
              int8x16_t lo = vshrq_n_s8(vshlq_n_s8(w, 4), 4), hi = vshrq_n_s8(w, 4);
-@@ -722,17 +810,46 @@
+@@ -722,17 +812,46 @@
      }
  #else
      {
@@ -442,9 +450,87 @@
  static void rmsnorm(float *o, const float *x, const float *w, uint32_t n)
  {
      float ss = 0.0f, r;
-@@ -953,10 +1070,27 @@
-         }
+@@ -931,6 +1050,59 @@
+     t->is_prompt = 0;
+     t->generated = 0;
+     t->chk = 0;
++    t->pf = (t->fetch && t->pf_x && !t->score && t->n_prompt > 1) ? t->n_prompt : 0;
++}
++
++static void embed(Tllm *t, int tok, float *x)
++{
++    const TllmInfo *in = &t->info;
++    const int8_t *row = t->emb.q + (uint32_t)tok * in->dim;
++    float s = t->emb.s[tok];
++    uint32_t j;
++    if (t->emb_m) {
++        int8_t q[1024] __attribute__((aligned(4)));
++        const uint8_t *m = t->emb_m + (uint32_t)tok * (in->dim / TLLM_EMB4_GROUP);
++        emb4_row(t, (uint32_t)tok, q);
++        for (j = 0; j < in->dim; j++)
++            x[j] = (float)((int32_t)q[j] * (int32_t)m[j / TLLM_EMB4_GROUP]) * s;
++    } else {
++        for (j = 0; j < in->dim; j++) x[j] = (float)row[j] * s;
++    }
++}
++
++static void copy_f(float *d, const float *s, uint32_t n)
++{
++    while (n--) *d++ = *s++;
++}
++
++/* the whole prompt one layer at a time (see pf_x in tllm.h) */
++static int prefill(Tllm *t)
++{
++    const TllmInfo *in = &t->info;
++    uint32_t P = (uint32_t)t->pf, p, d = in->dim;
++    if (t->stage == 0)
++        for (p = 0; p < P; p++) embed(t, t->prompt[p], t->pf_x + p * d);
++    if (t->stage < (int)in->n_layers) {
++        const uint8_t *b = t->fetch(t->fetch_ctx, (uint32_t)t->stage);
++        if (!b) {
++            t->stage = -1;
++            return TLLM_ERROR;
++        }
++        take_layer(t, (uint32_t)t->stage, b);
++        for (p = 0; p < P; p++) {
++            copy_f(t->x, t->pf_x + p * d, d);
++            layer(t, (uint32_t)t->stage, (int)p);
++            copy_f(t->pf_x + p * d, t->x, d);
++        }
++        t->stage++;
++        return TLLM_BUSY;
++    }
++    /* as if the prompt words had gone through one by one */
++    for (p = 0; p + 1u < P; p++) t->chk = t->chk * 31u + (uint32_t)t->prompt[p + 1u];
++    t->pos = (int)P - 1;
++    t->token = t->prompt[P - 1u];
++    t->pf = 0;
++    return -1;
+ }
+ 
+ int tllm_step(Tllm *t)
+@@ -939,24 +1111,33 @@
+     uint32_t j;
+     int next;
+     if (t->stage < 0) return TLLM_DONE;
+-    if (t->stage == 0) {
+-        const int8_t *row = t->emb.q + (uint32_t)t->token * in->dim;
+-        float s = t->emb.s[t->token];
+-        if (t->emb_m) {
+-            int8_t q[1024] __attribute__((aligned(4)));
+-            const uint8_t *m = t->emb_m + (uint32_t)t->token * (in->dim / TLLM_EMB4_GROUP);
+-            emb4_row(t, (uint32_t)t->token, q);
+-            for (j = 0; j < in->dim; j++)
+-                t->x[j] = (float)((int32_t)q[j] * (int32_t)m[j / TLLM_EMB4_GROUP]) * s;
+-        } else {
+-            for (j = 0; j < in->dim; j++) t->x[j] = (float)row[j] * s;
+-        }
++    if (t->pf) {
++        int r = prefill(t);
++        if (r >= 0) return r;
      }
++    if (t->stage == 0) embed(t, t->token, t->x);
      if (t->stage < (int)in->n_layers) {
 +        if (t->fetch) {
 +            const uint8_t *b = t->fetch(t->fetch_ctx, (uint32_t)t->stage);
