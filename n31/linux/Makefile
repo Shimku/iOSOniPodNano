@@ -155,13 +155,30 @@ $(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
 # llm: Tiny LLM with a prompt (the Chat tile). Its engine is nano7kit's
 # tllm.c with initramfs/tllm-emb4.patch, which adds model files whose
 # embedding table is in 4 bits (tools/emb4.py makes them).
-$(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch
+$(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch initramfs/tllm-fast.patch
 	rm -rf $(OUT)/tinyllm-emb4 && mkdir -p $(OUT)/tinyllm-emb4
 	cp $(TLLM_DIR)/tllm.c $(TLLM_DIR)/tllm.h $(OUT)/tinyllm-emb4/
 	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-emb4.patch
+	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-fast.patch
 
-$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/tinyllm-emb4/tllm.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< $(OUT)/tinyllm-emb4/tllm.c
+# The engine three times, picked at run time from the CPU's features (the
+# kernel's HWCAP): plain (soft float, ARMv6 SIMD), vfp (VFPv4 for the float
+# parts) and neon (NEON for the integer dot products). The float code is
+# built with -ffp-contract=off (no fused multiply-add), so all three give
+# the same results bit for bit (llm -k checks this).
+TLLM_RENAME = -Dtllm_open_split=tllm_$(1)_open_split -Dtllm_begin=tllm_$(1)_begin \
+  -Dtllm_step=tllm_$(1)_step -Dtllm_open=tllm_$(1)_open -Dtllm_check=tllm_$(1)_check \
+  -Dtllm_arena_bytes=tllm_$(1)_arena_bytes -Dtllm_crc32=tllm_$(1)_crc32
+TLLM_FLAGS_plain :=
+TLLM_FLAGS_vfp   := -mfloat-abi=softfp -mfpu=vfpv4-d16
+TLLM_FLAGS_neon  := -mfloat-abi=softfp -mfpu=neon-vfpv4
+$(OUT)/tllm-%.o: $(OUT)/tinyllm-emb4/tllm.c $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -c -O2 -ffp-contract=off -Wall -Wextra $(TLLM_FLAGS_$*) \
+	  $(if $(filter plain,$*),,$(call TLLM_RENAME,$*)) -I$(OUT)/tinyllm-emb4 -o $@ $<
+
+$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< \
+	  $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o
 	$(CROSS)strip $@
 
 # ---- Doom (doomgeneric + doom/doom_nano7.c) ----

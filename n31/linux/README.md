@@ -297,36 +297,60 @@ of the 15M model on most text. To use it, on the computer:
 flash once and not again for every word; leaving the Chat tile gives all
 of it back (a second start has the same memory free).
 
-Speed. In NanoEmu, `llm` shows 3 to 7 tokens per second for the 42M model
-(4-bit table) and about 23 for the 15M, depending on how busy the
-computer is; NanoEmu's speed is not the iPod's. `make chat-speed` runs
-NanoEmu with one guest instruction counted per nanosecond (`-icount
-shift=0`), which gives the instructions each word takes:
-| Model | Instructions per token (NanoEmu, measured) |
-|---|---|
-| 42M (4-bit table) | about 244 million |
-| 15M (int8) | about 62 million |
+Speed. The engine is built three times and `llm` picks, from what the
+kernel says the CPU has (HWCAP), the fastest it can run: `neon` (NEON for
+the integer dot products, VFPv4 for the float parts), `vfp` (VFPv4, with
+ARMv6 SIMD for the dot products) or `plain` (soft float, ARMv6 SIMD);
+`llm -e` picks one by hand. The iPod's CPU is a Cortex-A5 with VFPv4 and
+no NEON (NanoApps' notes on the nano's `/proc/cpuinfo`), so on the iPod it
+should be `vfp`; NanoEmu's CPU has NEON. All three give the same results
+bit for bit: the dot products are integer sums in every engine and the
+float code is built without fused multiply-add (`-ffp-contract=off`).
+Checked with a fixed seed and a checksum of the model's state after every
+token (`llm -s SEED -k`), against the engine before these changes too: the
+260K, 15M, 42M and 42M (4-bit table) models, greedy and sampled, all the
+same.
 
-Estimate for the iPod (not measured: no iPod run yet). The iPod's CPU is a
-Cortex-A5 (NanoEmu models it with a Cortex-A7); NanoEmu's clock model
-gives 342 MHz stock, 684 MHz at most, and 133 MHz when iOS idles it.
-Linux does not change the CPU clock yet. Assuming the CPU does between 0.5
-and 1 of these instructions per clock (an assumption; the real figure
-also depends on cache misses):
+What changed: the matrix products sign-extend the activations once per
+matrix into the pairs `SXTB16` makes, so 4 weights cost one load, two
+`SXTB16` and two `SMLAD`; the 4-bit table is used in place (masking gives
+16 times each value as a signed byte, and each group's sum is shifted back
+exactly) instead of being unpacked row by row; with VFPv4 the float steps
+(scales, softmax, norms) run on the FPU instead of in software; with NEON,
+16 weights per step.
+
+`make chat-speed` runs NanoEmu with one guest instruction counted per
+nanosecond (`-icount shift=0`), so `llm`'s tokens/s give the instructions
+each token takes (same seed and prompt for all engines; "before" is the
+engine before these changes):
+
+| Model | before | plain | vfp (the iPod's) | neon |
+|---|---|---|---|---|
+| 42M (4-bit table) | about 244 million | 145 million | 127 million | 38 million |
+| 15M (int8) | about 62 million | 58 million | 48 million | 18 million |
+
+In NanoEmu itself (wall clock) that is about 27 tokens/s for the 42M and
+56 for the 15M with `neon`; NanoEmu's speed is not the iPod's.
+
+Estimate for the iPod (not measured: no iPod run yet), with the `vfp`
+engine and assuming the CPU does between 0.5 and 1 of these instructions
+per clock (an assumption; the Cortex-A5 is a simple in-order CPU and
+cache misses add to it):
 
 | CPU clock | 42M (4-bit table) | 15M (int8) |
 |---|---|---|
-| 133 MHz | about 0.3 to 0.5 tokens/s | about 1 to 2 tokens/s |
-| 342 MHz | about 0.7 to 1.4 tokens/s | about 2.8 to 5.5 tokens/s |
-| 684 MHz | about 1.4 to 2.8 tokens/s | about 5.5 to 11 tokens/s |
+| 133 MHz (iOS's idle clock) | about 0.5 to 1 tokens/s | about 1.4 to 2.8 tokens/s |
+| 342 MHz (stock) | about 1.3 to 2.7 tokens/s | about 3.6 to 7 tokens/s |
+| 684 MHz (only if allowed, see `nano7-cpufreq.c`) | about 2.7 to 5.4 tokens/s | about 7 to 14 tokens/s |
 
-Memory speed can also be the limit: each token reads the whole model once
-(about 33 MB for the 42M, 15 MB for the 15M), so every 100 MB/s the
-iPod's memory gives allows at most about 3 tokens/s for the 42M and 6.5
-for the 15M. The memory speed of the iPod has not been measured. `llm`
-uses plain ARM code without NEON or the FPU (the userland is built
-soft-float), so there is room left. The real number is the tokens/s line
-`llm` prints on the iPod.
+Memory can be the real limit: each token reads the whole model once
+(about 33 MB for the 42M, 15 MB for the 15M). The only memory figure
+measured on a nano 7G is NanoApps' Probe app under iOS: memcpy at about
+33 MB/s. If Linux's reads were that slow, the 42M would stay near 1 to 2
+tokens/s and the 15M near 2 to 4 whatever the clock; Linux maps its
+memory cached, so it may well be faster, but this is not known yet. The
+real number is the tokens/s line `llm` prints on the iPod (it also names
+the engine it uses).
 
 ## Tests
 
@@ -389,6 +413,11 @@ capture), the missing ones are skipped, Play pauses (codec muted) and
 plays again, twelve Vol+ presses stop at -20 dB in the codec's registers,
 Home goes back; the flash file is unchanged. Screenshots in
 `$(OUT)/launcher-test/shots`.
+
+`make chat-speed` (NanoEmu with `-icount`, about 5 minutes, same
+`TLLM_MODELS`): the 42M (4-bit table) and the 15M with each engine, same
+seed; prints the instructions per token and fails unless the three state
+checksums are the same.
 
 `make chat-test` (NanoEmu, about 6 minutes; `TLLM_MODELS=DIR` with the
 kit's `tllm42M.bin` and `tllm15M.bin`; makes `tllm42M-4bit.bin` with

@@ -19,7 +19,9 @@ three in Apps/Data/TinyLLM on a test flash volume. Then it boots Linux once:
   flash:    the flash file is unchanged
 With --speed it instead boots NanoEmu with -icount shift=0 (one guest
 instruction per nanosecond of guest time), so the tokens/s that llm prints
-give the instructions per token of each model, for the device estimate.
+give the instructions per token of each model with each engine (plain,
+vfp, neon; same seed, whose state checksums must match), for the device
+estimate.
 Usage: tests/chat_emu.py BUNDLE QEMU WORKDIR MODELS [--speed]
 WORKDIR/shots has the screenshots.
 """
@@ -128,20 +130,31 @@ CHAT = (352, 172)
 
 
 def speed():
+    """each model with each engine the CPU has, same seed: the instructions
+    per token, and the state checksums, which must be the same"""
     e = Emu()
+    res = {}
     try:
         e.wait("launcher: ready", 60)
         for name in ("tllm42M-4bit.bin", "tllm15M.bin"):
-            out = e.run("{ llm -m %s%s -p 'Once upon a time, a little fox' | grep -E 'tokens/s|^llm:'; }"
-                        % (DIR, name), 900)
-            r = [l for l in out if "tokens/s;" in l]
-            if not r:
-                bad("speed: no answer from %s: %s" % (name, out))
-                continue
-            n = int(r[0].split("[")[1].split()[0])
-            tps = float(r[0].split(",")[1].split()[0])
-            say("speed: %s: %d tokens, %.2f tokens/s of guest time = %.0f million instructions per token"
-                % (name, n, tps, 1e3 / tps))
+            for eng in ("plain", "vfp", "neon"):
+                out = e.run("{ llm -m %s%s -e %s -s 7 -k -p 'Once upon a time, a little fox' | "
+                            "grep -E 'tokens/s|^llm:'; }" % (DIR, name, eng), 1500)
+                r = [l for l in out if "tokens/s;" in l]
+                k = [l.split()[2] for l in out if l.startswith("llm: check ")]
+                if not r or not k:
+                    bad("speed: no answer from %s with %s: %s" % (name, eng, out))
+                    continue
+                n = int(r[0].split("[")[1].split()[0])
+                tps = float(r[0].split(",")[1].split()[0])
+                res[(name, eng)] = (1e3 / tps, k[0])
+                say("speed: %s, %s: %d tokens, %.2f tokens/s of guest time = %.0f million instructions "
+                    "per token, check %s" % (name, eng, n, tps, 1e3 / tps, k[0]))
+            ks = {res[(name, x)][1] for x in ("plain", "vfp", "neon") if (name, x) in res}
+            if len(ks) == 1:
+                say("speed: %s: the three engines give the same state checksum" % name)
+            else:
+                bad("speed: %s: checksums differ: %s" % (name, ks))
     finally:
         e.stop()
     print("chat NanoEmu speed run: " + ("FAIL" if fails else "PASS"))

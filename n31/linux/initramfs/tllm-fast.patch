@@ -1,0 +1,285 @@
+--- a/tllm.c
++++ b/tllm.c
+@@ -26,6 +26,13 @@
+ #define TLLM_SIMD 1
+ #endif
+ 
++/* NEON (Linux build for a CPU that has it): integer dot products only, so
++ * results are bit for bit those of the plain path. */
++#if defined(__ARM_NEON) && __ARM_NEON
++#include <arm_neon.h>
++#define TLLM_NEON 1
++#endif
++
+ #define K_SHIFT 9    /* key cache: value * 512 */
+ #define V_SHIFT 12   /* value cache: value * 4096 */
+ #define Q_SHIFT 9    /* query, already divided by sqrt(head_size) */
+@@ -445,9 +452,26 @@
+ 
+ /* ---------- maths ---------- */
+ 
+-static int32_t dot_i8(const int8_t *a, const int8_t *b, uint32_t n)
+-{
+-#ifdef TLLM_SIMD
++/* b is always an activation vector (-127..127), so with NEON two products
++ * never overflow an int16 lane (2 * 128 * 127 < 32768). */
++static __attribute__((unused)) int32_t dot_i8(const int8_t *a, const int8_t *b, uint32_t n)
++{
++#if defined(TLLM_NEON)
++    int32x4_t acc = vdupq_n_s32(0);
++    int32x2_t h;
++    int32_t s;
++    uint32_t i;
++    for (i = 0; i + 16u <= n; i += 16u) {
++        int8x16_t va = vld1q_s8(a + i), vb = vld1q_s8(b + i);
++        int16x8_t p = vmull_s8(vget_low_s8(va), vget_low_s8(vb));
++        p = vmlal_s8(p, vget_high_s8(va), vget_high_s8(vb));
++        acc = vpadalq_s16(acc, p);
++    }
++    h = vadd_s32(vget_low_s32(acc), vget_high_s32(acc));
++    s = vget_lane_s32(vpadd_s32(h, h), 0);
++    for (; i < n; i++) s += (int32_t)a[i] * (int32_t)b[i];
++    return s;
++#elif defined(TLLM_SIMD)
+     const uint32_t *pa = (const uint32_t *)a, *pb = (const uint32_t *)b;
+     int32_t acc = 0;
+     uint32_t i;
+@@ -467,7 +491,21 @@
+ 
+ static int32_t dot_i16(const int16_t *a, const int16_t *b, uint32_t n)
+ {
+-#ifdef TLLM_SIMD
++#if defined(TLLM_NEON)
++    int32x4_t acc = vdupq_n_s32(0);
++    int32x2_t h;
++    int32_t s;
++    uint32_t i;
++    for (i = 0; i + 8u <= n; i += 8u) {
++        int16x8_t va = vld1q_s16(a + i), vb = vld1q_s16(b + i);
++        acc = vmlal_s16(acc, vget_low_s16(va), vget_low_s16(vb));
++        acc = vmlal_s16(acc, vget_high_s16(va), vget_high_s16(vb));
++    }
++    h = vadd_s32(vget_low_s32(acc), vget_high_s32(acc));
++    s = vget_lane_s32(vpadd_s32(h, h), 0);
++    for (; i < n; i++) s += (int32_t)a[i] * (int32_t)b[i];
++    return s;
++#elif defined(TLLM_SIMD)
+     const uint32_t *pa = (const uint32_t *)a, *pb = (const uint32_t *)b;
+     int32_t acc = 0;
+     uint32_t i;
+@@ -481,6 +519,55 @@
+ #endif
+ }
+ 
++#if defined(TLLM_SIMD) && !defined(TLLM_NEON)
++/* ARMv6 SIMD, without NEON (the iPod's Cortex-A5 has VFPv4 but no NEON).
++ * The activation vector is sign-extended once per matrix into 16-bit
++ * pairs in the order SXTB16 produces from a weight word: bytes 0 and 2,
++ * then 1 and 3. Each 4 weights then cost one load, two SXTB16 (one with
++ * its built-in rotate) and two SMLAD with two pre-made pairs. */
++static int16_t s_xh[4096] __attribute__((aligned(8)));
++
++static inline uint32_t sxtb16_r8(uint32_t x)
++{
++    uint32_t r;
++    __asm__("sxtb16 %0, %1, ror #8" : "=r"(r) : "r"(x));
++    return r;
++}
++
++static void expand(int16_t *h, const int8_t *x, uint32_t n)
++{
++    uint32_t i;
++    for (i = 0; i + 4u <= n; i += 4u) {
++        h[i] = x[i];
++        h[i + 1u] = x[i + 2u];
++        h[i + 2u] = x[i + 1u];
++        h[i + 3u] = x[i + 3u];
++    }
++}
++
++/* a: n int8 weights (n a multiple of 4); h: the expanded activations */
++static int32_t dot_i8x(const int8_t *a, const int16_t *h, uint32_t n)
++{
++    const uint32_t *pa = (const uint32_t *)a, *ph = (const uint32_t *)h;
++    int32_t s = 0;
++    uint32_t i;
++    for (i = 0; i + 8u <= n; i += 8u, pa += 2, ph += 4) {
++        uint32_t w0 = pa[0], w1 = pa[1];
++        s = __smlad(__sxtb16(w0), ph[0], s);
++        s = __smlad(sxtb16_r8(w0), ph[1], s);
++        s = __smlad(__sxtb16(w1), ph[2], s);
++        s = __smlad(sxtb16_r8(w1), ph[3], s);
++    }
++    if (i < n) {
++        uint32_t w0 = pa[0];
++        s = __smlad(__sxtb16(w0), ph[0], s);
++        s = __smlad(sxtb16_r8(w0), ph[1], s);
++    }
++    return s;
++}
++#define TLLM_XH 1
++#endif
++
+ /* Quantise x[n] to int8; returns the scale (0 if x is all zero). */
+ static float quant(int8_t *q, const float *x, uint32_t n)
+ {
+@@ -507,8 +594,14 @@
+ {
+     uint32_t i;
+     const int8_t *row = m->q;
++#ifdef TLLM_XH
++    expand(s_xh, xq, cols);
++    for (i = 0; i < rows; i++, row += cols)
++        out[i] = (float)dot_i8x(row, s_xh, cols) * (m->s[i] * xs);
++#else
+     for (i = 0; i < rows; i++, row += cols)
+         out[i] = (float)dot_i8(row, xq, cols) * (m->s[i] * xs);
++#endif
+ }
+ 
+ /* The same without the activation scale, for outputs whose next use is
+@@ -517,8 +610,14 @@
+ {
+     uint32_t i;
+     const int8_t *row = m->q;
++#ifdef TLLM_XH
++    expand(s_xh, xq, cols);
++    for (i = 0; i < rows; i++, row += cols)
++        out[i] = (float)dot_i8x(row, s_xh, cols) * m->s[i];
++#else
+     for (i = 0; i < rows; i++, row += cols)
+         out[i] = (float)dot_i8(row, xq, cols) * m->s[i];
++#endif
+ }
+ 
+ /* One row of the 4-bit embedding table, as int8 values with their group
+@@ -533,21 +632,105 @@
+     }
+ }
+ 
++/* xq split into its even and odd positions (split_x, once per token before
++ * the classifier), so a 4-bit row's low nibbles (even positions) and high
++ * nibbles (odd positions) can each be used in place, without unpacking. */
++static int8_t s_xe[512] __attribute__((aligned(16)));
++static int8_t s_xo[512] __attribute__((aligned(16)));
++
++#ifdef TLLM_XH
++static int16_t s_xeh[512] __attribute__((aligned(8)));
++static int16_t s_xoh[512] __attribute__((aligned(8)));
++#endif
++
++static void split_x(const Tllm *t, const int8_t *xq)
++{
++    uint32_t j;
++#ifdef TLLM_XH
++    if (!t->emb_m) {
++        expand(s_xh, xq, t->info.dim);
++        return;
++    }
++#else
++    if (!t->emb_m) return;
++#endif
++    for (j = 0; j < t->info.dim / 2u; j++) {
++        s_xe[j] = xq[2u * j];
++        s_xo[j] = xq[2u * j + 1u];
++    }
++#ifdef TLLM_XH
++    expand(s_xeh, s_xe, t->info.dim / 2u);
++    expand(s_xoh, s_xo, t->info.dim / 2u);
++#endif
++}
++
+ /* Row r of the classifier . xq, before the row scale: an integer sum over
+- * the groups, each group's dot product times its multiplier. */
++ * the groups, each group's dot product times its multiplier. For 4-bit
++ * rows, split_x must have been called for this xq. All three ways below
++ * give the same integer. */
+ static int32_t emb_dot(const Tllm *t, uint32_t r, const int8_t *xq)
+ {
+     uint32_t n = t->info.dim, g, ng;
+-    const uint8_t *m;
+-    int8_t q[1024] __attribute__((aligned(4)));
+-    int32_t acc = 0;
++    const uint8_t *m, *b;
++#ifdef TLLM_XH
++    if (!t->emb_m) return dot_i8x(t->emb.q + r * n, s_xh, n);
++#else
+     if (!t->emb_m) return dot_i8(t->emb.q + r * n, xq, n);
++#endif
+     ng = n / TLLM_EMB4_GROUP;
+     m = t->emb_m + r * ng;
+-    emb4_row(t, r, q);
+-    for (g = 0; g < ng; g++)
+-        acc += dot_i8(q + g * TLLM_EMB4_GROUP, xq + g * TLLM_EMB4_GROUP, TLLM_EMB4_GROUP) * (int32_t)m[g];
+-    return acc;
++    b = (const uint8_t *)t->emb.q + r * (n / 2u);
++#if defined(TLLM_NEON)
++    {
++        int32x4_t acc = vdupq_n_s32(0);
++        int32x2_t h;
++        for (g = 0; g < ng; g++) {
++            int8x16_t w = vld1q_s8((const int8_t *)b + g * 16u);
++            int8x16_t lo = vshrq_n_s8(vshlq_n_s8(w, 4), 4), hi = vshrq_n_s8(w, 4);
++            int8x16_t e = vld1q_s8(s_xe + g * 16u), o = vld1q_s8(s_xo + g * 16u);
++            int16x8_t p = vmull_s8(vget_low_s8(lo), vget_low_s8(e));
++            p = vmlal_s8(p, vget_high_s8(lo), vget_high_s8(e));
++            p = vmlal_s8(p, vget_low_s8(hi), vget_low_s8(o));
++            p = vmlal_s8(p, vget_high_s8(hi), vget_high_s8(o));
++            acc = vmlaq_n_s32(acc, vpaddlq_s16(p), (int32_t)m[g]);
++        }
++        h = vadd_s32(vget_low_s32(acc), vget_high_s32(acc));
++        return vget_lane_s32(vpadd_s32(h, h), 0);
++    }
++#elif defined(TLLM_XH)
++    {
++        /* w & 0xf0f0f0f0 holds the high nibbles as signed bytes times 16,
++         * (w << 4) & 0xf0f0f0f0 the low ones; each group's sum is then
++         * exactly 16 times the true one, so >> 4 is exact */
++        const uint32_t *pw = (const uint32_t *)b;
++        const uint32_t *pe = (const uint32_t *)s_xeh, *po = (const uint32_t *)s_xoh;
++        int32_t acc = 0;
++        uint32_t k;
++        (void)xq;
++        for (g = 0; g < ng; g++) {
++            int32_t s = 0;
++            for (k = 0; k < 4u; k++, pw++, pe += 2, po += 2) {
++                uint32_t lo = (*pw << 4) & 0xf0f0f0f0u, hi = *pw & 0xf0f0f0f0u;
++                s = __smlad(__sxtb16(lo), pe[0], s);
++                s = __smlad(sxtb16_r8(lo), pe[1], s);
++                s = __smlad(__sxtb16(hi), po[0], s);
++                s = __smlad(sxtb16_r8(hi), po[1], s);
++            }
++            acc += (s >> 4) * (int32_t)m[g];
++        }
++        return acc;
++    }
++#else
++    {
++        int8_t q[1024] __attribute__((aligned(4)));
++        int32_t acc = 0;
++        (void)b;
++        emb4_row(t, r, q);
++        for (g = 0; g < ng; g++)
++            acc += dot_i8(q + g * TLLM_EMB4_GROUP, xq + g * TLLM_EMB4_GROUP, TLLM_EMB4_GROUP) * (int32_t)m[g];
++        return acc;
++    }
++#endif
+ }
+ 
+ static void rmsnorm(float *o, const float *x, const float *w, uint32_t n)
+@@ -680,6 +863,7 @@
+     uint32_t v = in->vocab, i, n = 0, sum = 0, cum = 0, r;
+     int32_t *lg = (int32_t *)t->logits, mx = (int32_t)0x80000000;
+     float k = xs * (1.44269504f * 65536.0f) / t->temp;
++    split_x(t, t->xq);
+     for (i = 0; i < v; i++) {
+         int32_t l = round_i((float)emb_dot(t, i, t->xq) * (t->emb.s[i] * k));
+         lg[i] = l;
+@@ -781,6 +965,7 @@
+         rmsnorm(t->xb, t->x, t->rms_final, in->dim);
+         xs = quant(t->xq, t->xb, in->dim);
+         if (t->greedy) {
++            split_x(t, t->xq);
+             for (j = 0; j < in->vocab; j++)
+                 t->logits[j] = (float)emb_dot(t, j, t->xq) * (t->emb.s[j] * xs);
+             next = argmax(t->logits, in->vocab);

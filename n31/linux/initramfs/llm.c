@@ -30,6 +30,14 @@
  *   llm -m FILE         this model only
  *   llm -l               list the models found and whether they fit
  *   llm -p TEXT          one answer to TEXT, no keyboard (tests, serial shell)
+ *   llm -e ENGINE        plain, vfp or neon (default: the fastest the CPU has)
+ *   llm -s SEED -t TEMP  fixed random seed and temperature (0: greedy)
+ *   llm -k               print a checksum of the model's state after every
+ *                        token, to compare the engines bit for bit
+ *
+ * The engine (tllm.c) is built three times (see the Makefile): plain (soft
+ * float), vfp (VFPv4 for its float parts) and neon (also NEON for the
+ * integer dot products). The kernel says which the CPU can run (HWCAP).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -40,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -247,6 +256,37 @@ static int no_memory_page(const struct model *m, unsigned long avail_kb)
 /* ---- the model ---- */
 static Tllm t;
 
+#define HWCAP_VFPV4_BIT (1ul << 16)	/* asm/hwcap.h HWCAP_VFPv4 */
+#define HWCAP_NEON_BIT  (1ul << 12)	/* asm/hwcap.h HWCAP_NEON */
+#define ENGINE_DECL(p) \
+	int tllm_##p##_open_split(Tllm *, const uint8_t *, uint32_t, uint8_t *, uint32_t); \
+	void tllm_##p##_begin(Tllm *, const char *, uint64_t, float, float, int); \
+	int tllm_##p##_step(Tllm *);
+ENGINE_DECL(vfp)
+ENGINE_DECL(neon)
+
+static const struct engine {
+	const char *name, *what;
+	unsigned long hwcap;
+	int (*open_split)(Tllm *, const uint8_t *, uint32_t, uint8_t *, uint32_t);
+	void (*begin)(Tllm *, const char *, uint64_t, float, float, int);
+	int (*step)(Tllm *);
+} engines[] = {	/* fastest first */
+	{ "neon", "NEON + VFPv4", HWCAP_NEON_BIT | HWCAP_VFPV4_BIT, tllm_neon_open_split, tllm_neon_begin, tllm_neon_step },
+	{ "vfp", "VFPv4", HWCAP_VFPV4_BIT, tllm_vfp_open_split, tllm_vfp_begin, tllm_vfp_step },
+	{ "plain", "soft float", 0, tllm_open_split, tllm_begin, tllm_step },
+}, *eng;
+
+static const struct engine *pick_engine(const char *want)
+{
+	unsigned long hw = getauxval(AT_HWCAP);
+
+	for (unsigned i = 0; i < sizeof(engines) / sizeof(engines[0]); i++)
+		if ((!want || !strcmp(want, engines[i].name)) && (hw & engines[i].hwcap) == engines[i].hwcap)
+			return &engines[i];
+	return NULL;
+}
+
 static int open_model(const struct model *m)
 {
 	int fd = open(m->path, O_RDONLY);
@@ -266,7 +306,7 @@ static int open_model(const struct model *m)
 	if (mlock(file, m->info.file_bytes))
 		say("llm: could not lock the model in memory (%s); it may be slower\n", strerror(errno));
 	work = malloc(m->info.work_bytes);
-	rc = work ? tllm_open_split(&t, file, m->info.file_bytes, work, m->info.work_bytes) : TLLM_E_ARENA;
+	rc = work ? eng->open_split(&t, file, m->info.file_bytes, work, m->info.work_bytes) : TLLM_E_ARENA;
 	if (rc) {
 		say("llm: %s cannot be used (code %d)\n", m->path, rc);
 		free(work);
@@ -284,16 +324,24 @@ static uint64_t now_us(void)
 	return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
+static uint64_t seed;
+static float temp = 0.8f;
+static int check;
+
 static void answer(const char *prompt, const struct model *m)
 {
 	uint64_t t0, first = 0;
 	double s;
 	int r, n0;
+	uint32_t crc = 0;
 
-	tllm_begin(&t, prompt, (now_us() << 16) ^ (uint64_t)getpid(), 0.8f, 0.9f, (int)m->info.seq_len);
+	eng->begin(&t, prompt, seed ? seed : (now_us() << 16) ^ (uint64_t)getpid(), temp, 0.9f,
+		   (int)m->info.seq_len);
 	t0 = now_us();
-	while ((r = tllm_step(&t)) != TLLM_DONE)
+	while ((r = eng->step(&t)) != TLLM_DONE)
 		if (r == TLLM_TOKEN) {
+			if (check)
+				crc = tllm_crc32((const uint8_t *)t.x, m->info.dim * 4u, crc);
 			if (!t.is_prompt && !first)
 				first = now_us();
 			if (!t.is_prompt) {
@@ -304,13 +352,15 @@ static void answer(const char *prompt, const struct model *m)
 	s = first ? (double)(now_us() - first) / 1e6 : 0;
 	say("\n[%d tokens, %.1f tokens/s; first word after %.1f s]\n", n0,
 	       s > 0 && n0 > 1 ? (n0 - 1) / s : 0.0, first ? (double)(first - t0) / 1e6 : 0.0);
+	if (check)
+		say("llm: check %08x (engine %s, %u positions)\n", (unsigned)crc, eng->name, (unsigned)t.pos);
 	fflush(stdout);
 }
 
 int main(int argc, char **argv)
 {
 	struct model ms[MAXM], builtin, *use = NULL;
-	const char *want = NULL, *once = NULL;
+	const char *want = NULL, *once = NULL, *want_eng = NULL;
 	unsigned long avail;
 	char name[32], line[400];
 	int n, list = 0;
@@ -322,10 +372,23 @@ int main(int argc, char **argv)
 			once = argv[++i];
 		else if (!strcmp(argv[i], "-l"))
 			list = 1;
+		else if (!strcmp(argv[i], "-e") && i + 1 < argc)
+			want_eng = argv[++i];
+		else if (!strcmp(argv[i], "-s") && i + 1 < argc)
+			seed = strtoull(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "-t") && i + 1 < argc)
+			temp = strtof(argv[++i], NULL);
+		else if (!strcmp(argv[i], "-k"))
+			check = 1;
 		else {
-			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT]\n");
+			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]\n");
 			return 2;
 		}
+	}
+	eng = pick_engine(want_eng);
+	if (!eng) {
+		printf("llm: engine %s: this CPU does not have what it needs\n", want_eng);
+		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (isatty(1) && ttyname(1) && !strncmp(ttyname(1), "/dev/pts/", 9))
@@ -385,6 +448,7 @@ int main(int argc, char **argv)
 		return 1;
 	say("llm: Tiny LLM %s (%u x %u layers, %s), %lu KB available before loading\n",
 	       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path, avail);
+	say("llm: engine %s (%s)\n", eng->name, eng->what);
 	say("llm: memory available now %lu KB\n", mem_available_kb());
 	if (once) {
 		printf("%s", once);
