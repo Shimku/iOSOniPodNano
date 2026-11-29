@@ -106,9 +106,13 @@ cat > /newroot/nano-boot.sh <<'EOS'
 sleep 3
 # the screen stays on (Stay awake while charging): without it every key
 # and touch is taken as a wake event and dropped. Root is needed (WAKE_LOCK).
-svc power stayon true >/dev/null 2>&1
-sleep 2
-svc power stayon true >/dev/null 2>&1
+# svc (an app_process) can stay running after it has done its work, which
+# held up this script before (runs 20:11 to 22:33: stay-on set, nothing
+# after it ran): run it in the background and stop it after 10 s
+svc power stayon true >/dev/null 2>&1 &
+p=$!
+sleep 10
+kill $p 2>/dev/null
 log -p w -t nano7 "boot completed: screen stays on (svc power stayon true)"
 # a short click when Android is ready (2.2 and up have the sound and the
 # player): a sound check through the iPod's headphones, at the kernel's level
