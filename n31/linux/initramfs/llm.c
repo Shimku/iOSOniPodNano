@@ -9,9 +9,23 @@
  * children's stories, so "chat" here means the model carries on from what
  * you typed; it does not follow instructions or remember earlier turns.
  *
- * Model files: nano7kit's Tiny LLM format, version 1 (all int8) or version 2
+ * Model files: nano7kit's Tiny LLM format, version 1 (all int8), version 2
  * (the same with the embedding table in 4 bits, from tools/emb4.py; the
- * 42M model only fits the rule that way).
+ * 42M model only fits the rule that way) or version 3 (every matrix in 4
+ * bits, from tools/q4all.py).
+ *
+ * Streamed models (the 110M): a model too big for memory can still run if
+ * everything but its layers fits: the embedding table, the tokenizer, the
+ * work memory (with the key/value cache) and one layer buffer stay in
+ * memory, and each layer's weights are read from flash again for every
+ * word (read-only, straight from the read-only FTL, no copies kept in the
+ * page cache). As many whole layers as fit under the same 6 MB rule stay
+ * in memory too and are not read again. The prompt goes through one layer
+ * at a time, so each layer is read once for the whole prompt. This is
+ * slow (every word reads tens of MB), so Chat never picks a streamed model
+ * by itself: it offers it, and you type "big model" to use it ("small
+ * model" goes back). The whole file is read once when it is opened to
+ * check its CRC.
  *
  * Which model: the biggest Tiny LLM model file in /mnt/ipod/Apps/Data/TinyLLM/
  * (the Tiny LLM app's folder on the iPod, read-only) that fits in memory,
@@ -34,6 +48,14 @@
  *   llm -s SEED -t TEMP  fixed random seed and temperature (0: greedy)
  *   llm -k               print a checksum of the model's state after every
  *                        token, to compare the engines bit for bit
+ *   llm -S               stream the layers even if the whole model fits
+ *   llm -R N             keep at most N layers in memory when streaming
+ *   llm -a               streaming: read the next layer ahead in a thread
+ *   llm -b               streaming: read through the page cache (dropped
+ *                        after each read) instead of O_DIRECT
+ *   llm -n N             stop each answer after N words (streamed models
+ *                        stop after 60 unless -n says otherwise)
+ *   llm -v               streaming: print every flash read (offset, size)
  *
  * The engine (tllm.c) is built three times (see the Makefile): plain (soft
  * float), vfp (VFPv4 for its float parts) and neon (also NEON for the
@@ -43,11 +65,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -86,8 +110,16 @@ struct model {
 	char path[300];
 	TllmInfo info;
 	unsigned long need_kb;		/* file + work */
+	unsigned long stream_kb;	/* streamed: all but the layers + buffers */
+	unsigned long layer_kb;		/* one layer */
 	double params;
 };
+
+static int readahead;			/* -a */
+static int buffered;			/* -b */
+static int trace;			/* -v: every flash read */
+static int max_new = -1;		/* -n */
+#define STREAM_WORDS 60			/* default answer length when streamed */
 
 /*
  * Free pages the kernel keeps on its per-CPU lists are not counted in
@@ -127,6 +159,21 @@ static unsigned long mem_available_kb(void)
 	return kb + pcp_free_kb();
 }
 
+/* files read earlier (another model, a song) may still be cached; they
+ * can be dropped at any time, so drop them for a true figure */
+static void drop_caches(void)
+{
+	int fd;
+
+	sync();
+	fd = open("/proc/sys/vm/drop_caches", O_WRONLY);
+	if (fd >= 0) {
+		if (write(fd, "5", 1) < 0)	/* 1: page cache, 4: no kernel note */
+			(void)0;
+		close(fd);
+	}
+}
+
 /* reads and checks the 64-byte header only */
 static int probe(const char *path, struct model *m)
 {
@@ -143,6 +190,19 @@ static int probe(const char *path, struct model *m)
 		return -1;
 	snprintf(m->path, sizeof(m->path), "%s", path);
 	m->need_kb = ((unsigned long)m->info.file_bytes + m->info.work_bytes + 1023) / 1024;
+	{
+		uint32_t off0, lb, offp, pb;
+		unsigned long b;
+
+		tllm_layer_span(&m->info, 0, &off0, &lb);
+		tllm_layer_span(&m->info, m->info.n_layers, &offp, &pb);
+		/* pre and post parts, work, the prompt buffer, layer buffers */
+		b = (unsigned long)off0 + pb + m->info.work_bytes +
+		    (unsigned long)TLLM_MAX_PROMPT * m->info.dim * 4u +
+		    (readahead ? 2ul : 1ul) * (lb + 8192ul);
+		m->stream_kb = (b + 1023) / 1024;
+		m->layer_kb = (lb + 1023) / 1024;
+	}
 	m->params = (double)m->info.vocab * m->info.dim + (double)m->info.n_layers *
 		    (2.0 * m->info.dim * m->info.dim +
 		     2.0 * m->info.dim * (m->info.dim * m->info.n_kv_heads / m->info.n_heads) +
@@ -152,7 +212,8 @@ static int probe(const char *path, struct model *m)
 
 static const char *size_name(const struct model *m, char *b, size_t n)
 {
-	const char *v2 = m->info.version == TLLM_VERSION_EMB4 ? " (4-bit table)" : "";
+	const char *v2 = m->info.version == TLLM_VERSION_EMB4 ? " (4-bit table)" :
+			 m->info.version == TLLM_VERSION_Q4 ? " (4-bit)" : "";
 
 	if (m->params >= 1e6)
 		snprintf(b, n, "%.0fM%s", m->params / 1e6, v2);
@@ -260,6 +321,8 @@ static Tllm t;
 #define HWCAP_NEON_BIT  (1ul << 12)	/* asm/hwcap.h HWCAP_NEON */
 #define ENGINE_DECL(p) \
 	int tllm_##p##_open_split(Tllm *, const uint8_t *, uint32_t, uint8_t *, uint32_t); \
+	int tllm_##p##_open_stream(Tllm *, const uint8_t *, const uint8_t *, uint32_t, uint8_t *, uint32_t, \
+				   TllmFetch, void *); \
 	void tllm_##p##_begin(Tllm *, const char *, uint64_t, float, float, int); \
 	int tllm_##p##_step(Tllm *);
 ENGINE_DECL(vfp)
@@ -269,12 +332,13 @@ static const struct engine {
 	const char *name, *what;
 	unsigned long hwcap;
 	int (*open_split)(Tllm *, const uint8_t *, uint32_t, uint8_t *, uint32_t);
+	int (*open_stream)(Tllm *, const uint8_t *, const uint8_t *, uint32_t, uint8_t *, uint32_t, TllmFetch, void *);
 	void (*begin)(Tllm *, const char *, uint64_t, float, float, int);
 	int (*step)(Tllm *);
 } engines[] = {	/* fastest first */
-	{ "neon", "NEON + VFPv4", HWCAP_NEON_BIT | HWCAP_VFPV4_BIT, tllm_neon_open_split, tllm_neon_begin, tllm_neon_step },
-	{ "vfp", "VFPv4", HWCAP_VFPV4_BIT, tllm_vfp_open_split, tllm_vfp_begin, tllm_vfp_step },
-	{ "plain", "soft float", 0, tllm_open_split, tllm_begin, tllm_step },
+	{ "neon", "NEON + VFPv4", HWCAP_NEON_BIT | HWCAP_VFPV4_BIT, tllm_neon_open_split, tllm_neon_open_stream, tllm_neon_begin, tllm_neon_step },
+	{ "vfp", "VFPv4", HWCAP_VFPV4_BIT, tllm_vfp_open_split, tllm_vfp_open_stream, tllm_vfp_begin, tllm_vfp_step },
+	{ "plain", "soft float", 0, tllm_open_split, tllm_open_stream, tllm_begin, tllm_step },
 }, *eng;
 
 static const struct engine *pick_engine(const char *want)
@@ -286,6 +350,9 @@ static const struct engine *pick_engine(const char *want)
 			return &engines[i];
 	return NULL;
 }
+
+static const uint8_t *whole_file;	/* the open model, when not streamed */
+static uint8_t *whole_work;
 
 static int open_model(const struct model *m)
 {
@@ -300,6 +367,7 @@ static int open_model(const struct model *m)
 	close(fd);
 	if (file == MAP_FAILED)
 		return -1;
+	whole_file = file;
 	/* keep the whole model in memory: without this the kernel may drop
 	 * parts of it for older cached files and read them from flash again
 	 * for every word (the rule above made sure there is room) */
@@ -311,9 +379,298 @@ static int open_model(const struct model *m)
 		say("llm: %s cannot be used (code %d)\n", m->path, rc);
 		free(work);
 		munmap((void *)file, m->info.file_bytes);
+		whole_file = NULL;
 		return -1;
 	}
+	whole_work = work;
 	return 0;
+}
+
+static void close_whole(const struct model *m)
+{
+	if (!whole_file)
+		return;
+	free(whole_work);
+	munmap((void *)whole_file, m->info.file_bytes);
+	whole_file = NULL;
+	whole_work = NULL;
+}
+
+static uint64_t now_us(void);
+
+/* ---- streamed models ---- */
+static struct stream {
+	int fd, direct, n_res;
+	TllmInfo info;
+	uint32_t lbytes, loff[TLLM_MAX_LAYERS];
+	uint8_t *pre, *post, *work, *res[TLLM_MAX_LAYERS], *buf[2];
+	float *pf_x;
+	/* read-ahead thread (-a): fills buf[ra_buf] with layer ra_layer */
+	pthread_t th;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	int ra_on, ra_want, ra_layer, ra_buf, ra_busy, cur;
+	const uint8_t *ra_ptr;
+	/* what was read, for the speed line and the tests */
+	unsigned long long bytes, reads, us;
+} st = { .fd = -1 };
+
+/* off..off+n of the file into dst (4096-aligned, n + 8192 bytes); returns
+ * where the bytes are in dst, or NULL. O_DIRECT reads whole 4 KB blocks
+ * around the span and skips the page cache; the fallback reads the span
+ * and then tells the kernel to drop it from the page cache. */
+static const uint8_t *read_span(struct stream *s, uint32_t off, uint32_t n, uint8_t *dst)
+{
+	uint64_t t0 = now_us();
+	uint32_t a = s->direct ? off & ~4095u : off;
+	uint32_t e = s->direct ? (off + n + 4095u) & ~4095u : off + n, got = 0;
+
+	while (a + got < e) {
+		ssize_t r = pread(s->fd, dst + got, e - a - got, (off_t)a + got);
+
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		got += (uint32_t)r;
+		s->reads++;
+	}
+	s->bytes += got;
+	if (trace)
+		say("llm: read %u+%u (%u bytes asked) in %llu us\n", a, got, n, (unsigned long long)(now_us() - t0));
+	if (!s->direct)
+		posix_fadvise(s->fd, off, n, POSIX_FADV_DONTNEED);
+	s->us += now_us() - t0;
+	return got >= off + n - a ? dst + (off - a) : NULL;
+}
+
+static void *ra_thread(void *arg)
+{
+	struct stream *s = arg;
+
+	pthread_mutex_lock(&s->mu);
+	for (;;) {
+		int l, b;
+
+		while (s->ra_want < 0)
+			pthread_cond_wait(&s->cv, &s->mu);
+		l = s->ra_want;
+		b = s->ra_buf;
+		s->ra_want = -1;
+		pthread_mutex_unlock(&s->mu);
+		s->ra_ptr = read_span(s, s->loff[l], s->lbytes, s->buf[b]);
+		pthread_mutex_lock(&s->mu);
+		s->ra_layer = l;
+		s->ra_busy = 0;
+		pthread_cond_broadcast(&s->cv);
+	}
+	return NULL;
+}
+
+/* the next layer that is not kept in memory, after l (going round) */
+static int next_streamed(const struct stream *s, int l)
+{
+	for (uint32_t k = 1; k <= s->info.n_layers; k++) {
+		int n = (int)((l + k) % s->info.n_layers);
+
+		if (!s->res[n])
+			return n;
+	}
+	return -1;
+}
+
+static const uint8_t *fetch(void *ctx, uint32_t l)
+{
+	struct stream *s = ctx;
+	const uint8_t *p = NULL;
+	int nx;
+
+	if (s->res[l])
+		return s->res[l];
+	if (!s->ra_on)
+		return read_span(s, s->loff[l], s->lbytes, s->buf[0]);
+	pthread_mutex_lock(&s->mu);
+	while (s->ra_busy)
+		pthread_cond_wait(&s->cv, &s->mu);
+	if (s->ra_layer == (int)l) {
+		p = s->ra_ptr;
+		s->cur = s->ra_buf;
+	}
+	s->ra_layer = -1;
+	pthread_mutex_unlock(&s->mu);
+	if (!p) {
+		s->cur = 0;
+		p = read_span(s, s->loff[l], s->lbytes, s->buf[0]);
+		if (!p)
+			return NULL;
+	}
+	nx = next_streamed(s, (int)l);
+	if (nx >= 0) {
+		pthread_mutex_lock(&s->mu);
+		s->ra_buf = 1 - s->cur;
+		s->ra_want = nx;
+		s->ra_busy = 1;
+		pthread_cond_broadcast(&s->cv);
+		pthread_mutex_unlock(&s->mu);
+	}
+	return p;
+}
+
+static void *big_alloc(size_t n)
+{
+	void *p = NULL;
+
+	if (posix_memalign(&p, 4096, n))
+		return NULL;
+	if (mlock(p, n))
+		say("llm: could not lock %zu bytes in memory (%s)\n", n, strerror(errno));
+	return p;
+}
+
+/* Opens m streamed with up to n_res layers kept in memory. One pass over
+ * the whole file checks the CRC and fills the parts kept in memory. */
+static int open_stream(const struct model *m, int n_res)
+{
+	struct stream *s = &st;
+	uint32_t pre, post_off, post, off, i, crc = 0, ch;
+	uint64_t t0 = now_us();
+	int rc;
+
+	memset(s, 0, sizeof(*s));
+	s->info = m->info;
+	s->ra_layer = s->ra_want = -1;
+	s->fd = open(m->path, O_RDONLY | (buffered ? 0 : O_DIRECT));
+	s->direct = !buffered;
+	if (s->fd < 0 && !buffered) {
+		s->fd = open(m->path, O_RDONLY);
+		s->direct = 0;
+	}
+	if (s->fd < 0)
+		return -1;
+	tllm_layer_span(&m->info, 0, &pre, &s->lbytes);
+	tllm_layer_span(&m->info, m->info.n_layers, &post_off, &post);
+	for (i = 0; i < m->info.n_layers; i++) {
+		uint32_t n;
+
+		tllm_layer_span(&m->info, i, &s->loff[i], &n);
+	}
+	s->pre = big_alloc(pre);
+	s->post = big_alloc(post);
+	s->work = big_alloc(m->info.work_bytes);
+	s->pf_x = big_alloc((size_t)TLLM_MAX_PROMPT * m->info.dim * 4u);
+	s->buf[0] = big_alloc(s->lbytes + 8192u);
+	if (readahead)
+		s->buf[1] = big_alloc(s->lbytes + 8192u);
+	if (!s->pre || !s->post || !s->work || !s->pf_x || !s->buf[0] || (readahead && !s->buf[1]))
+		goto fail;
+	if (n_res > (int)m->info.n_layers)
+		n_res = (int)m->info.n_layers;
+	for (i = 0; (int)i < n_res; i++) {
+		s->res[i] = big_alloc(s->lbytes);
+		if (!s->res[i])
+			goto fail;
+	}
+	s->n_res = n_res;
+	/* one pass: CRC of the payload, and the parts that stay in memory */
+	ch = s->lbytes & ~4095u;
+	if (ch < 65536u)
+		ch = 65536u;
+	if (ch > s->lbytes)
+		ch = s->lbytes & ~4095u;
+	for (off = 0; off < m->info.file_bytes; off += ch) {
+		uint32_t n = m->info.file_bytes - off < ch ? m->info.file_bytes - off : ch, a, b;
+		const uint8_t *p = read_span(s, off, n, s->buf[0]);
+
+		if (!p)
+			goto fail;
+		a = off < TLLM_HEADER ? TLLM_HEADER - off : 0;
+		if (a < n)
+			crc = tllm_crc32(p + a, n - a, crc);
+		/* copy what overlaps [lo, hi) of a part into it */
+#define KEEP(dst, lo, hi) do { a = off > (lo) ? off : (lo); b = off + n < (hi) ? off + n : (hi); \
+		if (a < b) memcpy((dst) + (a - (lo)), p + (a - off), b - a); } while (0)
+		KEEP(s->pre, 0u, pre);
+		KEEP(s->post, post_off, post_off + post);
+		for (i = 0; i < (uint32_t)s->n_res; i++)
+			KEEP(s->res[i], s->loff[i], s->loff[i] + s->lbytes);
+#undef KEEP
+	}
+	if (crc != m->info.crc) {
+		say("llm: %s is damaged (CRC); nothing was loaded\n", m->path);
+		goto fail;
+	}
+	rc = eng->open_stream(&t, s->pre, s->post, m->info.file_bytes, s->work, m->info.work_bytes, fetch, s);
+	if (rc) {
+		say("llm: %s cannot be used (code %d)\n", m->path, rc);
+		goto fail;
+	}
+	t.pf_x = s->pf_x;
+	if (readahead) {
+		pthread_mutex_init(&s->mu, NULL);
+		pthread_cond_init(&s->cv, NULL);
+		if (!pthread_create(&s->th, NULL, ra_thread, s))
+			s->ra_on = 1;
+	}
+	say("llm: streamed: %u of %u layers kept in memory, %u KB read per streamed layer (%s); "
+	    "checked the file (%u KB) in %.1f s\n", s->n_res, m->info.n_layers, s->lbytes / 1024,
+	    s->direct ? "O_DIRECT" : "page cache, dropped", m->info.file_bytes / 1024, (now_us() - t0) / 1e6);
+	s->bytes = s->reads = s->us = 0;
+	return 0;
+fail:
+	close(s->fd);
+	s->fd = -1;
+	free(s->pre);
+	free(s->post);
+	free(s->work);
+	free(s->pf_x);
+	free(s->buf[0]);
+	free(s->buf[1]);
+	for (i = 0; i < TLLM_MAX_LAYERS; i++)
+		free(s->res[i]);
+	memset(s->res, 0, sizeof(s->res));
+	return -1;
+}
+
+static void close_stream(void)
+{
+	struct stream *s = &st;
+
+	if (s->fd < 0)
+		return;
+	if (s->ra_on) {
+		/* the thread only waits on ra_want; let it finish the read it is in */
+		pthread_mutex_lock(&s->mu);
+		while (s->ra_busy)
+			pthread_cond_wait(&s->cv, &s->mu);
+		pthread_mutex_unlock(&s->mu);
+		pthread_cancel(s->th);
+		pthread_join(s->th, NULL);
+		s->ra_on = 0;
+	}
+	close(s->fd);
+	s->fd = -1;
+	free(s->pre);
+	free(s->post);
+	free(s->work);
+	free(s->pf_x);
+	free(s->buf[0]);
+	free(s->buf[1]);
+	for (int i = 0; i < TLLM_MAX_LAYERS; i++)
+		free(s->res[i]);
+	memset(s->res, 0, sizeof(s->res));
+}
+
+/* layers that fit in memory beside a streamed model, under the rule */
+static int stream_res(const struct model *m, unsigned long avail, int cap)
+{
+	long spare = (long)avail - (long)SPARE_KB - (long)m->stream_kb;
+	long n = spare > 0 ? spare / (long)m->layer_kb : 0;
+
+	if (n > (long)m->info.n_layers)
+		n = m->info.n_layers;
+	if (cap >= 0 && n > cap)
+		n = cap;
+	return (int)n;
 }
 
 static uint64_t now_us(void)
@@ -332,14 +689,20 @@ static void answer(const char *prompt, const struct model *m)
 {
 	uint64_t t0, first = 0;
 	double s;
-	int r, n0;
+	int r, n0, stop = max_new >= 0 ? max_new : st.fd >= 0 ? STREAM_WORDS : 0;
 	uint32_t crc = 0;
 
 	eng->begin(&t, prompt, seed ? seed : (now_us() << 16) ^ (uint64_t)getpid(), temp, 0.9f,
 		   (int)m->info.seq_len);
 	t0 = now_us();
 	while ((r = eng->step(&t)) != TLLM_DONE)
-		if (r == TLLM_TOKEN) {
+		if (stop > 0 && t.generated >= stop) {
+			say(" [stopped after %d words%s]", stop, st.fd >= 0 && max_new < 0 ? "; the big model is slow" : "");
+			break;
+		} else if (r == TLLM_ERROR) {
+			say("\nllm: could not read the model from flash\n");
+			break;
+		} else if (r == TLLM_TOKEN) {
 			if (check)
 				crc = tllm_crc32((const uint8_t *)t.x, m->info.dim * 4u, crc);
 			if (!t.is_prompt && !first)
@@ -352,18 +715,53 @@ static void answer(const char *prompt, const struct model *m)
 	s = first ? (double)(now_us() - first) / 1e6 : 0;
 	say("\n[%d tokens, %.1f tokens/s; first word after %.1f s]\n", n0,
 	       s > 0 && n0 > 1 ? (n0 - 1) / s : 0.0, first ? (double)(first - t0) / 1e6 : 0.0);
+	if (st.fd >= 0 && t.pos > 0)
+		say("[streamed from flash: %.2f MB per position, %llu reads, %.1f s of reading]\n",
+		    st.bytes / 1048576.0 / t.pos, st.reads, st.us / 1e6);
+	st.bytes = st.reads = st.us = 0;
 	if (check)
-		say("llm: check %08x (engine %s, %u positions)\n", (unsigned)crc, eng->name, (unsigned)t.pos);
+		say("llm: check %08x tokens %08x (engine %s, %u positions)\n", (unsigned)crc, (unsigned)t.chk,
+		    eng->name, (unsigned)t.pos);
 	fflush(stdout);
+}
+
+/*
+ * The speed warning. Every word reads the streamed layers from flash, so
+ * the time per word is about (bytes read) / (flash read rate) plus the
+ * sums. Neither is measured on a real iPod yet; these are estimates:
+ *   read rate: EST_READ_LO..EST_READ_HI MB/s. The only public figure for
+ *     the nano 7G is about 15 MB/s read over USB in disk mode (one
+ *     USBDeview result, usbspeed.nirsoft.net), which includes USB and
+ *     iOS; Linux's driver waits for each 16 KB page and copies it twice,
+ *     so the range is wide (see llm110/README.md).
+ *   sums: EST_INSN instructions per weight in NanoEmu (-icount), at 1 to
+ *     0.5 instructions per clock at 342 MHz.
+ */
+#define EST_READ_LO 8.0
+#define EST_READ_HI 30.0
+#define EST_INSN 1.9
+static void speed_note(const struct model *m, int n_res)
+{
+	double mb = (double)(m->info.n_layers - (uint32_t)n_res) * m->layer_kb / 1024.0;
+	double sums_lo = m->params * EST_INSN / 342e6, sums_hi = sums_lo * 2;
+
+	printf("Slow: this model reads about %.0f MB from flash for every\n"
+	       "word (%d of its %u layers stay in memory). On the iPod that\n"
+	       "is estimated at %.0f to %.0f seconds per word (an estimate,\n"
+	       "not measured on a real iPod).\n", mb, n_res, m->info.n_layers,
+	       mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi);
+	if (con >= 0)
+		dprintf(con, "llm: streamed: %.1f MB per word, estimate %.1f to %.1f s per word\n", mb,
+			mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi);
 }
 
 int main(int argc, char **argv)
 {
-	struct model ms[MAXM], builtin, *use = NULL;
+	struct model ms[MAXM], builtin, *use = NULL, *big = NULL, *small;
 	const char *want = NULL, *once = NULL, *want_eng = NULL;
 	unsigned long avail;
 	char name[32], line[400];
-	int n, list = 0;
+	int n, list = 0, force_stream = 0, res_cap = -1, streamed = 0;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-m") && i + 1 < argc)
@@ -380,8 +778,21 @@ int main(int argc, char **argv)
 			temp = strtof(argv[++i], NULL);
 		else if (!strcmp(argv[i], "-k"))
 			check = 1;
+		else if (!strcmp(argv[i], "-S"))
+			force_stream = 1;
+		else if (!strcmp(argv[i], "-R") && i + 1 < argc)
+			res_cap = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-a"))
+			readahead = 1;
+		else if (!strcmp(argv[i], "-b"))
+			buffered = 1;
+		else if (!strcmp(argv[i], "-v"))
+			trace = 1;
+		else if (!strcmp(argv[i], "-n") && i + 1 < argc)
+			max_new = atoi(argv[++i]);
 		else {
-			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]\n");
+			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]"
+				" [-S] [-R N] [-a] [-b] [-n N] [-v]\n");
 			return 2;
 		}
 	}
@@ -393,18 +804,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (isatty(1) && ttyname(1) && !strncmp(ttyname(1), "/dev/pts/", 9))
 		con = open("/dev/console", O_WRONLY | O_NOCTTY);
-	/* files read earlier (another model, a song) may still be cached; they
-	 * can be dropped at any time, so drop them now for a true figure */
-	sync();
-	{
-		int fd = open("/proc/sys/vm/drop_caches", O_WRONLY);
-
-		if (fd >= 0) {
-			if (write(fd, "5", 1) < 0)	/* 1: page cache, 4: no kernel note */
-				(void)0;
-			close(fd);
-		}
-	}
+	drop_caches();
 	avail = mem_available_kb();
 	if (probe(BUILTIN, &builtin))
 		builtin.path[0] = 0;
@@ -419,11 +819,22 @@ int main(int argc, char **argv)
 	}
 	if (list) {
 		printf("memory available: %lu KB; rule: model + work + %u KB\n", avail, SPARE_KB);
-		for (int i = 0; i < n; i++)
+		for (int i = 0; i < n; i++) {
 			printf("%-5s %s: file %u KB + work %u KB = %lu KB: %s\n", size_name(&ms[i], name, sizeof(name)),
 			       ms[i].path, ms[i].info.file_bytes / 1024, ms[i].info.work_bytes / 1024, ms[i].need_kb,
 			       ms[i].need_kb + SPARE_KB <= avail ? "fits" : "does not fit");
+			if (ms[i].need_kb + SPARE_KB > avail)
+				printf("      streamed: %lu KB + %lu KB per layer kept: %s\n", ms[i].stream_kb,
+				       ms[i].layer_kb, ms[i].stream_kb + SPARE_KB <= avail ?
+				       "fits (only by hand: llm -m, or \"big model\" in Chat)" : "does not fit");
+		}
 		return 0;
+	}
+	if (want && n && (force_stream || ms[0].need_kb + SPARE_KB > avail) &&
+	    ms[0].stream_kb + SPARE_KB <= avail) {
+		/* asked for by name: streamed if it does not fit whole */
+		use = &ms[0];
+		streamed = 1;
 	}
 	for (int i = 0; i < n && !use; i++) {
 		if (ms[i].need_kb + SPARE_KB <= avail)
@@ -444,10 +855,23 @@ int main(int argc, char **argv)
 			return 1;
 		use = &builtin;
 	}
-	if (open_model(use))
+	/* Chat never picks a streamed model by itself; it offers the biggest
+	 * one that fits streamed, if it is bigger than the one in use */
+	for (int i = 0; i < n && !want; i++)
+		if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
+		    ms[i].params > use->params && (!big || ms[i].params > big->params))
+			big = &ms[i];
+	if (streamed) {
+		speed_note(use, stream_res(use, avail, res_cap));
+		if (open_stream(use, stream_res(use, avail, res_cap)))
+			return 1;
+	} else if (open_model(use)) {
 		return 1;
-	say("llm: Tiny LLM %s (%u x %u layers, %s), %lu KB available before loading\n",
-	       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path, avail);
+	}
+	small = use;
+	say("llm: Tiny LLM %s (%u x %u layers, %s%s), %lu KB available before loading\n",
+	       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path,
+	       streamed ? ", streamed" : "", avail);
 	say("llm: engine %s (%s)\n", eng->name, eng->what);
 	say("llm: memory available now %lu KB\n", mem_available_kb());
 	if (once) {
@@ -455,9 +879,16 @@ int main(int argc, char **argv)
 		answer(once, use);
 		return 0;
 	}
-	printf("\nTiny LLM %s. These models write children's stories:\n"
+	printf("\nTiny LLM %s%s. These models write children's stories:\n"
 	       "type a beginning, Play/Enter, and it writes on.\n"
-	       "Empty line: a story from nothing. Home: back.\n", size_name(use, name, sizeof(name)));
+	       "Empty line: a story from nothing. Home: back.\n", size_name(use, name, sizeof(name)),
+	       streamed ? ", streamed from flash (slow)" : "");
+	if (big) {
+		printf("\nAlso here: the %s model. It does not fit in memory, so it\n"
+		       "is read from flash for every word: much slower.\n"
+		       "To use it, type: big model\n", size_name(big, name, sizeof(name)));
+		say("llm: offering %s, streamed (type \"big model\")\n", big->path);
+	}
 	if (con >= 0)
 		dprintf(con, "llm: ready\n");
 	for (;;) {
@@ -471,6 +902,42 @@ int main(int argc, char **argv)
 		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r'))
 			line[--k] = 0;
 		say("%s", line);
+		if (big && !strcasecmp(line, "big model") && !streamed) {
+			int nr;
+
+			close_whole(small);
+			drop_caches();
+			avail = mem_available_kb();
+			nr = stream_res(big, avail, res_cap);
+			if (big->stream_kb + SPARE_KB > avail) {
+				printf("\nNot enough memory for the %s model now.\n", size_name(big, name, sizeof(name)));
+			} else {
+				printf("\n");
+				speed_note(big, nr);
+				printf("Checking the model file first (one full read)...\n");
+				fflush(stdout);
+				if (!open_stream(big, nr)) {
+					use = big;
+					streamed = 1;
+					printf("Now using the %s model. To go back, type: small model\n",
+					       size_name(big, name, sizeof(name)));
+					continue;
+				}
+			}
+			if (open_model(small))
+				return 1;
+			printf("Still using the %s model.\n", size_name(small, name, sizeof(name)));
+			continue;
+		}
+		if (streamed && small != use && !strcasecmp(line, "small model")) {
+			close_stream();
+			streamed = 0;
+			use = small;
+			if (open_model(small))
+				return 1;
+			printf("\nBack to the %s model.\n", size_name(small, name, sizeof(name)));
+			continue;
+		}
 		answer(line, use);
 	}
 	return 0;

@@ -14,7 +14,7 @@
  *                                  with the prompt run one layer at a time
  *                                  (pf_x); all checksums must match.
  *
- * Build: cc -O2 -DTLLM_MAX_PROMPT=256 -I<tllm dir> tllm_ppl.c tllm.c -lm
+ * Build: cc -O2 -DTLLM_MAX_PROMPT=1024 -I<tllm dir> tllm_ppl.c tllm.c -lm
  */
 #include <math.h>
 #include <stdio.h>
