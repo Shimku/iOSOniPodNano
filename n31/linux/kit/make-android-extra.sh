@@ -27,6 +27,15 @@ cp "$A/files/iPod_nano_buttons.kl" "$A/files/iPod_nano_touch_screen.idc" "$OUT/m
 cp "$IS" "$OUT/mac/IMAGES-SHA256SUMS.txt"
 cp -R "$EA/LICENSES/." "$OUT/LICENSES/"
 cp "$EA/SOURCES.txt" "$OUT/LICENSES/sources/extras-all-SOURCES.txt"
+# the GBA tile's emulator (gpSP) is in this linux.bin too: its licence and
+# sources from gba-extra (GBA_EXTRA; the games are not part of this kit)
+if [ -n "${GBA_EXTRA:-}" ]; then
+	mkdir -p "$OUT/LICENSES/GBA"
+	cp "$GBA_EXTRA"/LICENSES/GBA/gpSP-* "$OUT/LICENSES/GBA/"
+	cp "$GBA_EXTRA/SOURCES.txt" "$OUT/LICENSES/sources/gba-extra-SOURCES.txt"
+else
+	echo "GBA_EXTRA (the gba-extra folder) is needed for gpSP's licence"; exit 1
+fi
 cp "$HERE/android-README.txt" "$OUT/README.txt"
 cp "$HERE/android-SOURCES.txt" "$OUT/SOURCES.txt"
 if grep -rlE '/Users/|/workspace/|/home/' "$OUT" --include='*.txt' --include='*.sh' --include='*.py' | grep -v LICENSES; then

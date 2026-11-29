@@ -319,8 +319,12 @@ try:
     # ALSA (the capture is the emulator's I2S output, before the codec's gain)
     f0 = wav_frames()
     snd = "/system/media/audio/ui/camera_click.ogg"
-    out = e.run("ls %s && stagefright -a -o %s" % (snd, snd), 60) or []
-    time.sleep(4)
+    # in the background and stopped after 5 s: 2.2's stagefright does not exit
+    out = e.run("ls %s" % snd, 30) or []
+    e.run("stagefright -a -o %s >/dev/null 2>&1 &" % snd, 30)
+    time.sleep(5)
+    e.run("kill $!", 20)
+    time.sleep(2)
     peak, n = wav_peak(f0)
     R["sound_peak"] = peak
     nofile = "No such file" in " ".join(out)

@@ -93,7 +93,11 @@ case "$(dumpsys power 2>/dev/null)" in *mStayOnConditions=[1-9]*) ;; *) log -p w
 c=/system/media/audio/ui/camera_click.ogg
 if [ -f $c ] && [ -x /system/bin/stagefright ]; then
     log -p w -t nano7 "ready click"
-    stagefright -a -o $c >/dev/null 2>&1
+    # 2.2's stagefright does not exit after playing (run 20:05): stop it
+    stagefright -a -o $c >/dev/null 2>&1 &
+    p=$!
+    sleep 5
+    kill $p 2>/dev/null
 fi
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n' >> /newroot/init.rc
