@@ -2558,6 +2558,60 @@ static void bt_command(Nano7BtUartState *s, uint16_t op, const uint8_t *par,
         r[1] = s->inquiry_mode;
         n = 2;
         break;
+    case 0x0c25:                    /* Read_Voice_Setting: CVSD, 16-bit
+                                     * linear, as most controllers */
+        r[1] = 0x60; r[2] = 0x00;
+        n = 3;
+        break;
+    /* the rest of what Linux reads while it sets a controller up (the
+     * command bitmap above says everything is supported) */
+    case 0x0c38:                    /* Read_Number_Of_Supported_IAC */
+        r[1] = 1;
+        n = 2;
+        break;
+    case 0x080e:                    /* Read_Default_Link_Policy_Settings */
+        r[1] = 0x05; r[2] = 0x00;   /* role switch, sniff */
+        n = 3;
+        break;
+    case 0x0c0d:                    /* Read_Stored_Link_Key: none */
+        r[1] = 0x04; r[2] = 0x00;
+        n = 5;
+        break;
+    case 0x0c12:                    /* Delete_Stored_Link_Key */
+        n = 3;
+        break;
+    case 0x0c5a:                    /* Read_Default_Erroneous_Data_Reporting */
+        n = 2;
+        break;
+    case 0x100c:                    /* Read_Local_Simple_Pairing_Options */
+        r[2] = 16;                  /* max encryption key size */
+        n = 3;
+        break;
+    case 0x0c7b:                    /* Read_Authenticated_Payload_Timeout */
+        r[1] = plen >= 2 ? par[0] : 0; r[2] = plen >= 2 ? par[1] : 0;
+        r[3] = 0xb8; r[4] = 0x0b;   /* 30 s */
+        n = 5;
+        break;
+    case 0x0c7c:                    /* Write_Authenticated_Payload_Timeout */
+    case 0x0c2d:                    /* Read_Transmit_Power_Level */
+        r[1] = plen >= 2 ? par[0] : 0; r[2] = plen >= 2 ? par[1] : 0;
+        n = op == 0x0c2d ? 4 : 3;
+        break;
+    case 0x1407:                    /* Read_Clock */
+        r[1] = plen >= 2 ? par[0] : 0; r[2] = plen >= 2 ? par[1] : 0;
+        n = 9;
+        break;
+    case 0x041a:                    /* Remote_Name_Request_Cancel */
+    case 0x042e:                    /* User_Passkey_Request_Reply */
+    case 0x042f:                    /* User_Passkey_Request_Negative_Reply */
+        if (plen >= 6) {
+            memcpy(r + 1, par, 6);
+        }
+        n = 7;
+        break;
+    case 0x0c57:                    /* Read_Local_OOB_Data */
+        n = 33;
+        break;
     case 0x0c46:                    /* Read_Page_Scan_Type */
     case 0x0c42:                    /* Read_Inquiry_Scan_Type */
         n = 2;
@@ -2573,7 +2627,10 @@ static void bt_command(Nano7BtUartState *s, uint16_t op, const uint8_t *par,
         n = 9;
         break;
     case 0x1002:                    /* Read_Local_Supported_Commands */
-        memset(r + 1, 0xff, 64);
+        /* a Bluetooth 4.0 controller: nothing past octet 31 (later
+         * commands such as LE_Read_Transmit_Power, which Linux would
+         * otherwise send and expect answers to) */
+        memset(r + 1, 0xff, 32);
         n = 65;
         break;
     case 0x1003: {                  /* Read_Local_Supported_Features */
