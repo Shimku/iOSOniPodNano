@@ -253,10 +253,12 @@ try:
     st = val(e, "cat " + STATS)
     procs = val(e, "pidof bluetoothd bluealsa dbus-daemon btpcm | wc -w")
     hci = val(e, "ls /sys/class/bluetooth | wc -l")
-    if st.startswith("powered 0 open 0") and procs == "0" and hci == "0" and has(e, "chip held in reset"):
-        say("off: chip held in reset, no daemons, no hci0")
+    progs = val(e, "ls /tmp/bt/bin 2>/dev/null | wc -l")
+    if st.startswith("powered 0 open 0") and procs == "0" and hci == "0" and progs == "0" \
+            and has(e, "chip held in reset"):
+        say("off: chip held in reset, no daemons, no hci0, unpacked programs deleted")
     else:
-        bad("off: stats %r processes %r hci %r" % (st, procs, hci))
+        bad("off: stats %r processes %r hci %r programs %r" % (st, procs, hci, progs))
 
     # firmware
     if not fw_ok:

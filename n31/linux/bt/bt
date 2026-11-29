@@ -24,6 +24,10 @@ HCD=usr/share/firmware/bluetooth/bcm2076b1_patchram.hcd
 # volume cannot hold one with the patch file.
 IOSDIR=${BT_IOS_DIR:-/mnt/ipod/iOS}
 RUN=/tmp/bt
+# the programs: unpacked into RAM at "bt on", deleted at "bt off"
+PACK=/usr/share/bt/bt.tar.xz
+BIN=$RUN/bin
+export PATH=$BIN:$PATH
 HCI=/org/bluez/hci0
 
 say() { echo "bt: $*"; }
@@ -107,10 +111,16 @@ stop_daemons() {
     rm -f /run/dbus/pid /run/dbus/system_bus_socket
 }
 
+unpack() {
+    rm -rf $BIN && mkdir -p $BIN &&
+    busybox xzcat $PACK | busybox tar -xf - -C $BIN && [ -x $BIN/bluetoothd ]
+}
+
 off() {
     stop_daemons
     [ -w $EN ] && echo 0 > $EN 2>/dev/null
     fw_release
+    rm -rf $BIN
     rm -f $RUN/on
     say "off"
 }
@@ -125,6 +135,7 @@ on() {
         return 1
     fi
     mkdir -p $RUN /run/dbus /var/lib/bluetooth /etc/bluetooth
+    unpack || { rm -rf $BIN; say "could not unpack the Bluetooth programs (memory?)"; return 1; }
     [ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
     fw_find
     echo 1 > $EN || { say "could not turn the chip on"; fw_release; return 1; }
@@ -137,7 +148,7 @@ on() {
     sleep 1
     btaddr >/dev/null 2>&1
     dbus-daemon --config-file=/etc/bt/dbus.conf --fork || { off >/dev/null; say "D-Bus did not start"; return 1; }
-    /usr/libexec/bluetooth/bluetoothd -n -f /etc/bt/main.conf >/dev/null 2>&1 &
+    $BIN/bluetoothd -n -f /etc/bt/main.conf >/dev/null 2>&1 &
     if ! wait_for 15 adapter_up; then
         dmesg | grep -e hci0 | tail -3
         off >/dev/null
@@ -187,7 +198,7 @@ start_route() {
         say "connected, but no audio stream from bluealsa"
         return 1
     fi
-    setsid sh -c "btpcm -q | bluealsa-cli open $pcm; rm -f $RUN/route" </dev/null >/dev/null 2>&1 &
+    setsid sh -c "$BIN/btpcm -q | $BIN/bluealsa-cli open $pcm; rm -f $RUN/route" </dev/null >/dev/null 2>&1 &
     echo $! > $RUN/route.pid
     wait_for 3 test -p $RUN/pcm
     touch $RUN/route

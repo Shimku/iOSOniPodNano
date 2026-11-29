@@ -2,7 +2,7 @@
 # bluez-alsa and their libraries, downloaded and checked at build time) and
 # the two small helpers. Included by the Makefile.
 BT_ROOT := $(OUT)/btroot
-BT_DEPS := $(OUT)/bt-built $(OUT)/btpcm $(OUT)/btaddr $(OUT)/btscan bt/files.list bt/bt bt/dbus.conf \
+BT_DEPS := $(OUT)/bt.tar.xz bt/files.list bt/bt bt/dbus.conf \
            bt/main.conf bt/passwd bt/group
 
 $(OUT)/bt-built: bt/build-userland.sh bt/sources.txt $(SYSROOT)/lib/libc.a
@@ -21,6 +21,17 @@ $(OUT)/btscan: bt/btscan.c $(OUT)/bt-built
 	$(OUT)/bttools/arm-linux-musleabi-gcc -O2 -Wall -Wextra -I$(BT_ROOT)/usr/include/dbus-1.0 \
 	  -I$(BT_ROOT)/usr/lib/dbus-1.0/include -o $@ $< -ldbus-1
 	$(CROSS)strip $@
+
+# the programs, packed (bt unpacks them into RAM only while Bluetooth is
+# on); a 4 MiB xz dictionary keeps unpacking light on the iPod's memory
+BT_PROGS := $(BT_ROOT)/usr/bin/dbus-daemon $(BT_ROOT)/usr/bin/dbus-send \
+            $(BT_ROOT)/usr/libexec/bluetooth/bluetoothd $(BT_ROOT)/usr/bin/bluealsa \
+            $(BT_ROOT)/usr/bin/bluealsa-cli $(OUT)/btpcm $(OUT)/btaddr $(OUT)/btscan
+$(OUT)/bt.tar.xz: $(OUT)/bt-built $(OUT)/btpcm $(OUT)/btaddr $(OUT)/btscan
+	rm -rf $(OUT)/btpack && mkdir -p $(OUT)/btpack
+	cp $(BT_PROGS) $(OUT)/btpack/
+	tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $(OUT)/btpack -cf - . | \
+	  xz --check=crc32 --lzma2=preset=9e,dict=4MiB > $@.tmp && mv $@.tmp $@
 
 # the lines for initramfs.list
 BT_LIST = sed "s|@BT@|$(CURDIR)/bt|g; s|@OUT@|$(OUT)|g; s|@ROOT@|$(BT_ROOT)|g" bt/files.list
