@@ -4,7 +4,7 @@
 # anyway), the Android image on it is a read-only squashfs file, and every
 # write Android makes goes to a RAM overlay that is gone at the next start.
 #   android.img=PATH   image on the iPod (default Android/android.sqfs)
-#   android.zram=MB    compressed swap in RAM (default 24, 0 = none)
+#   android.zram=MB    compressed swap in RAM (default: android.zram in the image, else 24; 0 = none)
 #   android.stop=1     stay in this shell instead of starting Android
 /bin/busybox --install -s
 mount -t proc proc /proc
@@ -12,7 +12,7 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
 arg() { for a in $(cat /proc/cmdline); do case "$a" in "$1="*) echo "${a#*=}";; esac; done; }
 IMG=$(arg android.img); IMG=${IMG:-Android/android.sqfs}
-ZRAM=$(arg android.zram); ZRAM=${ZRAM:-24}
+ZRAM=$(arg android.zram)
 say() { echo "android-stage1: $*"; echo "android-stage1: $*" > /dev/tty1 2>/dev/null; }
 fail() { say "$*"; say "staying in the stage-1 shell"; exec sh; }
 mkdir -p /mnt/ipod /lower /ram /newroot
@@ -23,6 +23,7 @@ losetup -r /dev/loop0 "/mnt/ipod/$IMG" || fail "losetup failed"
 mount -t squashfs -o ro /dev/loop0 /lower || fail "not a squashfs image: $IMG"
 mount -t tmpfs -o mode=0755 tmpfs /ram
 mkdir -p /ram/u /ram/w
+[ -n "$ZRAM" ] || ZRAM=$(cat /lower/android.zram 2>/dev/null); ZRAM=${ZRAM:-24}
 mount -t overlay overlay -o lowerdir=/lower,upperdir=/ram/u,workdir=/ram/w /newroot || fail "overlay failed"
 if [ "$ZRAM" -gt 0 ] 2>/dev/null && [ -e /sys/block/zram0 ]; then
     echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null
@@ -40,6 +41,11 @@ case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2."*)
     echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
+# kernel messages on the panel would draw over Android (4.0 does not set
+# KD_GRAPHICS): detach the framebuffer console, the serial console stays
+for v in /sys/class/vtconsole/vtcon*; do
+    grep -q "frame buffer" $v/name 2>/dev/null && echo 0 > $v/bind
+done
 umount /proc /sys 2>/dev/null
 umount /dev 2>/dev/null
 exec switch_root /newroot /init
