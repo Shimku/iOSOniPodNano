@@ -12,6 +12,8 @@
 #include <linux/mm.h>
 #include <linux/mman.h>
 #include <linux/module.h>
+#include <linux/personality.h>
+#include <linux/sched.h>
 #include <linux/mutex.h>
 #include <linux/shmem_fs.h>
 #include <linux/slab.h>
@@ -159,10 +161,19 @@ static long ashmem_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return a->size;
 	case ASHMEM_SET_PROT_MASK:
 		mutex_lock(&ashmem_mutex);
-		if ((a->prot_mask & arg) != arg)	/* only take bits away */
+		if ((a->prot_mask & arg) != arg) {	/* only take bits away */
 			ret = -EINVAL;
-		else
+		} else {
+			/*
+			 * As the staging driver: Android 1.x binaries run with
+			 * READ_IMPLIES_EXEC (no PT_GNU_STACK), so their PROT_READ
+			 * maps ask for exec too (the property area in every
+			 * process after init's PROT_READ mask).
+			 */
+			if ((arg & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))
+				arg |= PROT_EXEC;
 			a->prot_mask = arg;
+		}
 		mutex_unlock(&ashmem_mutex);
 		return ret;
 	case ASHMEM_GET_PROT_MASK:
@@ -188,7 +199,7 @@ static const struct file_operations ashmem_fops = {
 };
 
 static struct miscdevice ashmem_misc = {
-	.minor = MISC_DYNAMIC_MINOR,
+	.minor = 51,	/* see binder.c: fixed minors 50-56 */
 	.name = "ashmem",
 	.fops = &ashmem_fops,
 	.mode = 0666,

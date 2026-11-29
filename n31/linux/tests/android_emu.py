@@ -111,7 +111,7 @@ class Emu:
 
 MARKS = [("stage1", "android-stage1: zram"), ("stage1", "android-stage1: free before"),
          ("init", "] init: "), ("zygote", "Zygote"), ("system_server", "SystemServer"),
-         ("launcher", "com.android.launcher"), ("sigill", "SIGILL"), ("oom", "Out of memory"),
+         ("launcher", "com.android.launcher"), ("home", "Displayed activity com.android.launcher"), ("sigill", "SIGILL"), ("oom", "Out of memory"),
          ("oom", "invoked oom-killer"), ("panic", "Kernel panic")]
 
 
@@ -129,6 +129,13 @@ def level(lv):
                 if k not in r["marks"] and pat in txt:
                     r["marks"][k] = round(time.time() - e.t0, 1)
                     say("%s: %s at %.0f s" % (lv, k, r["marks"][k]))
+            if "home" in r["marks"] and "boot_completed" not in r["marks"] and time.time() - e.t0 > r["marks"]["home"] + 30:
+                r["marks"]["boot_completed"] = r["marks"]["home"]   # 1.x: no sys.boot_completed property
+                booted = True
+                break
+            if "panic" in r["marks"]:
+                time.sleep(3)
+                break
             if "init" in r["marks"] and time.time() - last_mem > 30:
                 last_mem = time.time()
                 out = e.run("cat /proc/meminfo; getprop sys.boot_completed; getprop dev.bootcomplete", 40)
@@ -151,6 +158,8 @@ def level(lv):
             e.shot("%s-%s-booted" % (REL, lv))
             out = e.run("ps; cat /proc/meminfo; cat /proc/swaps; dumpsys meminfo | head -60", 120)
             r["after"] = out
+        elif "panic" in r["marks"]:
+            r["after"] = None
         else:
             e.shot("%s-%s-end" % (REL, lv))
             out = e.run("ps; cat /proc/meminfo; cat /proc/swaps", 60)
