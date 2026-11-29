@@ -126,7 +126,7 @@ def rate_lines(e):
     return [l for l in e.lines() if "tokens/s; first word after" in l]
 
 
-CHAT = (216, 172)
+CHAT = (164, 172)
 
 
 def speed():

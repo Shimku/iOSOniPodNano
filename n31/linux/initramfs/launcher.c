@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * launcher: the home screen of Linux on the iPod nano. Held sideways
- * (Home on the right), seven tiles: Shell, Story, Doom, Music, Paint, Chat,
- * Settings.
+ * (Home on the right), eight tiles: Shell, Story, Doom, Music, Paint, Chat,
+ * Quake, Settings.
  * A tap opens one; each comes back here when it ends:
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
@@ -10,6 +10,7 @@
  *   Music  music (Home goes back)
  *   Paint  paint (Power goes back)
  *   Chat   term running llm (Home goes back)
+ *   Quake  quake (quit from its menu)
  *   Settings  settings: the USB serial console switch (Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
@@ -46,7 +47,8 @@ static const struct tile tiles[] = {
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
 	{ "Chat", "bigger Tiny LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
-	{ "Settings", "USB serial", 0xff57606au, { "settings", NULL } },
+	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
+	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
 
@@ -73,19 +75,13 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: four on the top row (96 wide), three below (130 wide) */
+/* tiles: two rows of four (96 wide) */
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
 	*h = 88;
-	if (i < 4) {
-		*w = 96;
-		*y = 32;
-		*x = 12 + i * (96 + 8);
-	} else {
-		*w = 130;
-		*y = 32 + 88 + 8;
-		*x = 12 + (i - 4) * (130 + 9);
-	}
+	*w = 96;
+	*y = 32 + (i / 4) * (88 + 8);
+	*x = 12 + (i % 4) * (96 + 8);
 }
 
 static int tile_at(int x, int y)
@@ -144,9 +140,16 @@ static void icon(int i, int cx, int cy)
 		for (int k = 0; k < 3; k++)
 			ui_round(cx - 13 + k * 10, cy - 5, 6, 6, 3, tiles[5].colour);
 		break;
-	case 6:		/* a switch */
+	case 6:		/* a ring with a nail through it */
+		ui_round(cx - 18, cy - 18, 36, 36, 18, w);
+		ui_round(cx - 12, cy - 12, 24, 24, 12, tiles[6].colour);
+		ui_rect(cx - 3, cy - 22, 6, 36, w);
+		for (int k = 0; k < 6; k++)
+			ui_rect(cx - 3 + k / 2, cy + 14 + k, 6 - k, 1, w);
+		break;
+	case 7:		/* a switch */
 		ui_round(cx - 22, cy - 10, 44, 20, 10, w);
-		ui_round(cx + 2, cy - 7, 14, 14, 7, tiles[6].colour);
+		ui_round(cx + 2, cy - 7, 14, 14, 7, tiles[7].colour);
 		break;
 	}
 }
