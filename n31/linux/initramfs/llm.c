@@ -48,7 +48,9 @@
  *   llm -s SEED -t TEMP  fixed random seed and temperature (0: greedy)
  *   llm -k               print a checksum of the model's state after every
  *                        token, to compare the engines bit for bit
- *   llm -S               stream the layers even if the whole model fits
+ *   llm -S               with -m: stream the layers (also when the whole
+ *                        model would fit); without -S, a model that does
+ *                        not fit whole gets the "Not enough memory" page
  *   llm -R N             keep at most N layers in memory when streaming
  *   llm -a               streaming: read the next layer ahead in a thread
  *   llm -b               streaming: read through the page cache (dropped
@@ -837,13 +839,12 @@ int main(int argc, char **argv)
 			if (ms[i].need_kb + SPARE_KB > avail)
 				printf("      streamed: %lu KB + %lu KB per layer kept: %s\n", ms[i].stream_kb,
 				       ms[i].layer_kb, ms[i].stream_kb + SPARE_KB <= avail ?
-				       "fits (only by hand: llm -m, or \"big model\" in Chat)" : "does not fit");
+				       "fits (only by hand: llm -S -m, or \"big model\" in Chat)" : "does not fit");
 		}
 		return 0;
 	}
-	if (want && n && (force_stream || ms[0].need_kb + SPARE_KB > avail) &&
-	    ms[0].stream_kb + SPARE_KB <= avail) {
-		/* asked for by name: streamed if it does not fit whole */
+	if (want && n && force_stream && ms[0].stream_kb + SPARE_KB <= avail) {
+		/* asked for by name with -S: streamed */
 		use = &ms[0];
 		streamed = 1;
 	}

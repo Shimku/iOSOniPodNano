@@ -161,11 +161,11 @@ def speed():
         e.run("sleep 3")
         rows = []
         for label, cmd in (("42M (4-bit table), whole", "llm -m %stllm42M-4bit.bin -e vfp -n 6 %s" % (DIR, ASK)),
-                           ("110M 4-bit, 3 layers kept", "llm -m %s -e vfp -n 6 %s" % (Q4, ASK)),
-                           ("110M 4-bit, no layers kept", "llm -m %s -e vfp -R 0 -n 6 %s" % (Q4, ASK)),
-                           ("110M 4-bit, none kept, read-ahead", "llm -m %s -e vfp -R 0 -a -n 6 %s" % (Q4, ASK)),
-                           ("110M 4-bit, none kept, page cache", "llm -m %s -e vfp -R 0 -b -n 6 %s" % (Q4, ASK)),
-                           ("110M int8 layers, none kept", "llm -m %s -e vfp -R 0 -n 6 %s" % (I8, ASK))):
+                           ("110M 4-bit, 3 layers kept", "llm -S -m %s -e vfp -n 6 %s" % (Q4, ASK)),
+                           ("110M 4-bit, no layers kept", "llm -S -m %s -e vfp -R 0 -n 6 %s" % (Q4, ASK)),
+                           ("110M 4-bit, none kept, read-ahead", "llm -S -m %s -e vfp -R 0 -a -n 6 %s" % (Q4, ASK)),
+                           ("110M 4-bit, none kept, page cache", "llm -S -m %s -e vfp -R 0 -b -n 6 %s" % (Q4, ASK)),
+                           ("110M int8 layers, none kept", "llm -S -m %s -e vfp -R 0 -n 6 %s" % (I8, ASK))):
             p0 = nand(e)[0]
             out = e.run(cmd, 3600)
             p1 = nand(e)[0]
@@ -198,6 +198,12 @@ def main_boot():
         else:
             bad("list: %s" % out)
 
+        out = e.run("llm -m %s -p hi" % Q4)
+        if any("llm: not enough memory for" in l for l in out) and not any("tokens/s" in l for l in out):
+            say("list: llm -m without -S still says not enough memory for the 110M")
+        else:
+            bad("list: llm -m without -S: %s" % out[-4:])
+
         # same words whole and streamed (15M), and across engines (15M 4-bit)
         base = "llm -m %stllm15M.bin -n 40 %s" % (DIR, ASK)
         ref = tokens_chk(e.run(base))
@@ -223,7 +229,7 @@ def main_boot():
 
         # the 110M streamed, every read printed
         p0 = nand(e)
-        out = e.run("llm -m %s -e vfp -n 8 -v %s" % (Q4, ASK), 1800)
+        out = e.run("llm -S -m %s -e vfp -n 8 -v %s" % (Q4, ASK), 1800)
         p1 = nand(e)
         k, pw, r = kept(out), per_word(out), rate(out)
         reads = re.findall(r"llm: read \d+\+\d+ \(\d+ bytes asked\) in \d+ us", " ".join(out))
@@ -240,14 +246,14 @@ def main_boot():
             say("stream: " + field(out, "llm: streamed:"))
         else:
             bad("stream: %s" % out[-12:])
-        out = e.run("llm -m %s -e vfp -R 0 -n 8 %s" % (Q4, ASK), 1800)
+        out = e.run("llm -S -m %s -e vfp -R 0 -n 8 %s" % (Q4, ASK), 1800)
         pw0, same0 = per_word(out), tokens_chk(out)
-        out = e.run("llm -m %s -e vfp -n 8 %s" % (Q4, ASK), 1800)
+        out = e.run("llm -S -m %s -e vfp -n 8 %s" % (Q4, ASK), 1800)
         if pw0 and same0 == tokens_chk(out):
             say("stream: no layers kept: %.1f MB per word, same words" % pw0[0])
         else:
             bad("stream: -R 0: %s" % pw0)
-        out = e.run("llm -m %s -e vfp -R 0 -n 8 %s" % (I8, ASK), 1800)
+        out = e.run("llm -S -m %s -e vfp -R 0 -n 8 %s" % (I8, ASK), 1800)
         pw8 = per_word(out)
         if pw8:
             say("stream: 110M with int8 layers, none kept: %.1f MB per word (%s)" % (pw8[0], field(out, "layers kept")))
@@ -354,7 +360,7 @@ def bt_boot():
         i = [k for k, l in enumerate(out) if "tllm110M-q4.bin: file" in l]
         say("bt: " + field(out, "memory available") + "; 110M (4-bit) " +
             (out[i[0] + 1].strip() if i and i[0] + 1 < len(out) else "?"))
-        out = e.run("llm -m %s -e vfp -n 8 %s" % (Q4, ASK), 1800)
+        out = e.run("llm -S -m %s -e vfp -n 8 %s" % (Q4, ASK), 1800)
         k, pw, r = kept(out), per_word(out), rate(out)
         if k is not None and pw and r and r[0] == 8:
             say("bt: 110M streamed with Bluetooth on: %d of 12 layers kept, %.1f MB per word; %s"

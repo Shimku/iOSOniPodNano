@@ -16,7 +16,9 @@ model". Typing `big model` frees the 42M, reads the whole 110M file once
 to check it, then shows the speed warning (how many MB each word reads,
 and the estimated seconds per word, marked as an estimate). Answers from
 it stop after 60 words. `small model` goes back to the 42M. From the
-shell: `llm -m /mnt/ipod/Apps/Data/TinyLLM/tllm110M-q4.bin`.
+shell: `llm -S -m /mnt/ipod/Apps/Data/TinyLLM/tllm110M-q4.bin` (without
+`-S`, `llm -m` still says "not enough memory" for a model that does not
+fit whole, as before).
 
 ## What stays in memory, what is read each word
 
