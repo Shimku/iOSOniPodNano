@@ -28,7 +28,7 @@ WHAT IS IN THIS FOLDER
   - Apps/Data/ScummVM: four freeware adventures from scummvm.org (Beneath
     a Steel Sky, Flight of the Amazon Queen, Lure of the Temptress,
     Drascula), unchanged, each with its own readme and licence, and
-    ScummVM's engine data (76 MB). Please keep the readmes with the games:
+    ScummVM's engine data (74 MB). Please keep the readmes with the games:
     their licences ask for that.
 - mac/nano-usb-log.sh: for the USB serial test, on the Mac.
 - sunday-SHA256SUMS.txt: the Sunday kit's check numbers (the script checks
@@ -79,7 +79,7 @@ a backup):
     sh /path/to/extras-all/copy-extras.sh --check
 
 STEP 4: THE TESTS
-SUNDAY_RUNBOOK.md, "Part 4: extras", M1 to M9 (the same tests as the old
+SUNDAY_RUNBOOK.md, "Part 4: extras", M1 to M8 (the same tests as the old
 separate extras, in one order).
 
 STEP 5: PUT EVERYTHING BACK (when you are done with the extras)
