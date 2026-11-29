@@ -296,6 +296,8 @@ def main_boot():
                         say("chat: (the story ended before 60 words)")
                 else:
                     bad("chat: no 110M answer")
+                    say("chat: last lines: %s" % [l for l in e.lines() if "nano7-" not in l][-6:])
+                    say("chat: dmesg: %s" % e.run("dmesg | tail -n 8")[-9:])
                 type_text(e, "small model")
                 e.button("spc")
                 if e.wait("Back to the 42M", 120):
@@ -334,6 +336,10 @@ def main_boot():
             m0 = re.search(r"memory available: (\d+) KB", lst)
             if not (m and m0 and int(m.group(1)) > int(m0.group(1)) - 2048):
                 bad("chat: the memory did not come back after Home")
+        g = e.run("dmesg | grep -c 'garbled PMU read'")
+        say("buttons: garbled PMU reads ignored this boot (dmesg lines): %s" % (g[-1].strip() if g else "?"))
+        if e.has("term: Home: back") and e.count("term: Home: back") != e.count("launcher: back from Chat"):
+            bad("chat: Chat closed without Home (term: %s)" % [l for l in e.lines() if l.startswith("term:")])
         w = writes(e)
         if w.split() and all(x == "0" for x in w.split()):
             say("flash: no writes reached the flash driver (diskstats: %s)" % w)

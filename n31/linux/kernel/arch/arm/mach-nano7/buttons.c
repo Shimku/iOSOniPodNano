@@ -32,7 +32,7 @@ struct nano7_btn {
 	struct input_dev *input;
 	struct delayed_work work;
 	u8 r7_idle, r8_idle;
-	u32 pmu, pending, pending_cnt, reported, stops_lost;
+	u32 pmu, pending, pending_cnt, reported, stops_lost, garbled, garbled_run;
 	unsigned long home_since;
 };
 
@@ -207,6 +207,7 @@ static void nano7_btn_poll(struct work_struct *w)
 	struct nano7_btn *b = container_of(to_delayed_work(w), struct nano7_btn, work);
 	u32 cur = 0, v, changed;
 	u8 r[2], ev3;
+	bool ok;
 	int i;
 
 	v = readl(b->gpio + 0xa4);
@@ -215,7 +216,36 @@ static void nano7_btn_poll(struct work_struct *w)
 	if (!(v & 2))
 		cur |= BIT(4);
 	mutex_lock(&pmu_mutex);
-	if (pmu_read(b, 7, r, 2)) {
+	ok = pmu_read(b, 7, r, 2);
+	if (ok && ((r[0] ^ b->r7_idle) & ~0x30u || (r[1] ^ b->r8_idle) & ~0x02u)) {
+		/* Only the button bits (reg 7 0x30, reg 8 0x02) should ever
+		 * change. A sample with any other bit off its idle value is
+		 * most likely a garbled transfer: the I2C waits above are
+		 * wall-clock timeouts, and under heavy load (the 110M model
+		 * streamed from flash) they can expire mid-transfer, leaving
+		 * the bytes shifted (reg 8's 0x02 in reg 7's place reads as
+		 * Home and Power both pressed). In NanoEmu Chat once closed
+		 * itself during a long 110M answer this way: a PMU read past
+		 * reg 8 and a button acknowledge with no button touched.
+		 * Drop such samples and restart the debounce. If one persists
+		 * for half a second it is real (a status bit we do not know
+		 * changed): take it as the new idle value, buttons keep working. */
+		ok = false;
+		b->pending_cnt = 0;
+		b->garbled++;
+		if (++b->garbled_run >= 25) {
+			b->r7_idle = (b->r7_idle & 0x30u) | (r[0] & ~0x30u);
+			b->r8_idle = (b->r8_idle & 0x02u) | (r[1] & ~0x02u);
+			b->garbled_run = 0;
+			pr_info("nano7-buttons: PMU idle bits now %02x %02x\n", b->r7_idle, b->r8_idle);
+		} else {
+			pr_info_ratelimited("nano7-buttons: ignored a garbled PMU read %02x %02x (%u so far)\n",
+					    r[0], r[1], b->garbled);
+		}
+	} else if (ok) {
+		b->garbled_run = 0;
+	}
+	if (ok) {
 		u32 next = 0;
 
 		if ((r[0] ^ b->r7_idle) & 0x10)

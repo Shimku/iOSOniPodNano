@@ -473,8 +473,30 @@ int main(int argc, char **argv)
         if (dirty_term) { draw_term(blink); dirty_term = 0; }
         if (dirty_kb && kb_shown) { draw_kb(); dirty_kb = 0; }
     }
+    if (quit) {
+        fprintf(stderr, "term: Home: back\n");
+        kill(child, SIGHUP);
+        waitpid(child, 0, 0);
+    } else {
+        /* the program ended by itself: say how, and if it was not a
+         * normal end, show it on the screen for 3 s before going back */
+        int st = 0;
+        char msg[96];
+
+        if (waitpid(child, &st, 0) != child) st = 0;
+        if (WIFSIGNALED(st))
+            snprintf(msg, sizeof msg, "%s stopped (signal %d). Going back.", argc > 1 ? argv[1] : "sh", WTERMSIG(st));
+        else
+            snprintf(msg, sizeof msg, "%s ended (exit %d).", argc > 1 ? argv[1] : "sh", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+        fprintf(stderr, "term: %s\n", msg);
+        if (WIFSIGNALED(st) || (WIFEXITED(st) && WEXITSTATUS(st))) {
+            const char *m = "\r\n\r\n";
+            while (*m) term_byte((unsigned char)*m++);
+            for (m = msg; *m; m++) term_byte((unsigned char)*m);
+            draw_term(0);
+            sleep(3);
+        }
+    }
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
-    kill(child, SIGHUP);
-    waitpid(child, 0, 0);
     return 0;
 }
