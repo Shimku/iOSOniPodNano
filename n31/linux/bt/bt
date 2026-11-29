@@ -1,0 +1,245 @@
+#!/bin/sh
+# bt: Bluetooth headphones (Settings tile, or by hand). Off at every start.
+#
+#   bt on            chip on (firmware from an iOS image, read-only), then
+#                    D-Bus, bluetoothd and bluealsa
+#   bt off           everything off, chip held in reset
+#   bt status        one line
+#   bt scan [S]      looks for devices for S seconds (default 8)
+#   bt devices       ADDRESS|name|paired|connected, one per line
+#   bt pair ADDR     pairs (headphones: PIN 0000 is tried by bluetoothd),
+#                    trusts and connects; the sound then goes there
+#   bt connect ADDR / bt disconnect [ADDR]
+#
+# Pairing keys live in /var/lib/bluetooth, in RAM: gone at restart. Nothing
+# is written to the iPod. The chip's patch file is read straight from an
+# iOS image in /mnt/ipod/iOS (mounted read-only, never copied); without one
+# the chip runs its ROM code.
+EN=/sys/module/nano7_bt/parameters/enable
+FWP=/sys/module/firmware_class/parameters/path
+FWDIR=/tmp/btfw
+IMG=/tmp/btfw/ios
+HCD=usr/share/firmware/bluetooth/bcm2076b1_patchram.hcd
+RUN=/tmp/bt
+HCI=/org/bluez/hci0
+
+say() { echo "bt: $*"; }
+
+dsend() {   # dsend DEST PATH IFACE.METHOD [ARGS...]
+    _d=$1; _p=$2; _m=$3; shift 3
+    dbus-send --system --print-reply --reply-timeout=${DTIMEOUT:-25000} --dest="$_d" "$_p" "$_m" "$@"
+}
+prop() {    # prop PATH IFACE NAME TYPE:VALUE
+    dsend org.bluez "$1" org.freedesktop.DBus.Properties.Set string:"$2" string:"$3" variant:"$4" >/dev/null
+}
+devpath() { echo "$HCI/dev_$(echo "$1" | tr ':a-f' '_A-F')"; }
+
+running() { [ -f $RUN/on ]; }
+
+fw_release() {
+    grep -q " $IMG " /proc/mounts && umount $IMG 2>/dev/null
+    rm -f $FWDIR/brcm/*.hcd
+}
+
+# a symlink in RAM to the iOS image's patch file: the kernel reads it there
+fw_find() {
+    mkdir -p $FWDIR/brcm $IMG
+    fw_release
+    for img in /mnt/ipod/iOS/*.img; do
+        [ -f "$img" ] || continue
+        mount -t hfsplus -o ro,loop "$img" $IMG 2>/dev/null || continue
+        if [ -f $IMG/$HCD ]; then
+            ln -sf $IMG/$HCD $FWDIR/brcm/BCM2076B1.hcd
+            ln -sf $IMG/$HCD $FWDIR/brcm/BCM.hcd
+            [ -w $FWP ] && printf %s $FWDIR > $FWP
+            say "chip patch: $(basename "$img") (read-only)"
+            return 0
+        fi
+        umount $IMG
+    done
+    say "no iOS image with the chip patch; the chip runs without it"
+    return 1
+}
+
+wait_for() {    # wait_for SECONDS COMMAND...
+    n=$(( $1 * 5 )); shift
+    while [ $n -gt 0 ]; do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 0.2; n=$((n - 1))
+    done
+    return 1
+}
+
+powered() {
+    dsend org.bluez $HCI org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 \
+        string:Powered | grep -q "boolean true"
+}
+adapter_up() { dsend org.bluez $HCI org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string:Address; }
+
+stop_daemons() {
+    stop_route
+    for p in bluealsa bluetoothd dbus-daemon; do
+        killall $p 2>/dev/null
+    done
+    sleep 0.3
+    for p in bluealsa bluetoothd dbus-daemon; do
+        killall -9 $p 2>/dev/null
+    done
+    rm -f /run/dbus/pid /run/dbus/system_bus_socket
+}
+
+off() {
+    stop_daemons
+    [ -w $EN ] && echo 0 > $EN 2>/dev/null
+    fw_release
+    rm -f $RUN/on
+    say "off"
+}
+
+on() {
+    if running; then
+        say "already on"
+        return 0
+    fi
+    if [ ! -w $EN ]; then
+        say "this kernel has no Bluetooth"
+        return 1
+    fi
+    mkdir -p $RUN /run/dbus /var/lib/bluetooth /etc/bluetooth
+    [ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+    fw_find
+    echo 1 > $EN || { say "could not turn the chip on"; fw_release; return 1; }
+    if ! wait_for 15 test -e /sys/class/bluetooth/hci0; then
+        dmesg | grep -e nano7-bt -e hci0 | tail -3
+        off >/dev/null
+        say "the chip did not answer; Bluetooth stays off"
+        return 1
+    fi
+    sleep 1
+    btaddr >/dev/null 2>&1
+    dbus-daemon --config-file=/etc/bt/dbus.conf --fork || { off >/dev/null; say "D-Bus did not start"; return 1; }
+    /usr/libexec/bluetooth/bluetoothd -n -f /etc/bt/main.conf >/dev/null 2>&1 &
+    if ! wait_for 15 adapter_up; then
+        dmesg | grep -e hci0 | tail -3
+        off >/dev/null
+        say "bluetoothd found no controller; Bluetooth stays off"
+        return 1
+    fi
+    fw_release      # the chip has its patch by now (or none)
+    bluealsa -p a2dp-source --a2dp-force-audio-cd >/dev/null 2>&1 &
+    # bluetoothd powers it (AutoEnable); pairable for headphones that ask
+    wait_for 10 powered || prop $HCI org.bluez.Adapter1 Powered boolean:true ||
+        say "could not power the adapter"
+    prop $HCI org.bluez.Adapter1 Pairable boolean:true
+    touch $RUN/on
+    say "on"
+}
+
+devices() {
+    DTIMEOUT=5000 dsend org.bluez / org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null |
+    awk '
+        /object path "\/org\/bluez\/hci0\/dev_[0-9A-F_]*"$/ { flush(); p = $3; gsub(/"/, "", p); n = ""; a = ""; pr = "no"; c = "no"; dev = 1; next }
+        /object path/ { flush(); dev = 0; next }
+        dev && /string "Address"$/ { k = "a"; next }
+        dev && /string "Name"$/ { k = "n"; next }
+        dev && /string "Paired"$/ { k = "p"; next }
+        dev && /string "Connected"$/ { k = "c"; next }
+        dev && k != "" && /variant/ {
+            v = $0; sub(/.*variant +[a-z]+ /, "", v); gsub(/"/, "", v)
+            if (k == "a") a = v; if (k == "n") n = v
+            if (k == "p") pr = (v == "true") ? "paired" : "no"
+            if (k == "c") c = (v == "true") ? "connected" : "no"
+            k = ""; next }
+        function flush() { if (dev && a != "") print a "|" n "|" pr "|" c; dev = 0; a = "" }
+        END { flush() }'
+}
+
+# the sound: btpcm (volume, ceiling) into bluealsa's A2DP stream
+start_route() {
+    stop_route
+    pcm=""
+    n=25
+    while [ $n -gt 0 ] && [ -z "$pcm" ]; do
+        pcm=$(bluealsa-cli list-pcms 2>/dev/null | grep "/a2dpsrc/sink" | head -1)
+        [ -z "$pcm" ] && sleep 0.2
+        n=$((n - 1))
+    done
+    if [ -z "$pcm" ]; then
+        say "connected, but no audio stream from bluealsa"
+        return 1
+    fi
+    setsid sh -c "btpcm -q | bluealsa-cli open $pcm; rm -f $RUN/route" </dev/null >/dev/null 2>&1 &
+    echo $! > $RUN/route.pid
+    wait_for 3 test -p $RUN/pcm
+    touch $RUN/route
+    echo "$pcm" > $RUN/route
+}
+
+stop_route() {
+    rm -f $RUN/route
+    [ -f $RUN/route.pid ] && kill -- -"$(cat $RUN/route.pid)" 2>/dev/null
+    rm -f $RUN/route.pid
+}
+
+status() {
+    if ! running; then
+        say "off"
+        return
+    fi
+    c=$(devices | awk -F'|' '$4 == "connected" { print ($2 != "" ? $2 : $1); exit }')
+    if [ -n "$c" ]; then
+        if [ -s $RUN/route ]; then
+            say "on, playing to $c"
+        else
+            say "on, connected to $c (no sound route)"
+        fi
+    else
+        say "on, no headphones connected"
+    fi
+}
+
+need_on() { running || { say "off: turn Bluetooth on first"; exit 1; }; }
+
+case "$1" in
+on) on ;;
+off) off ;;
+status) status ;;
+scan)
+    need_on
+    s=${2:-8}
+    btscan "$s"
+    devices
+    say "scan done ($(devices | wc -l) found)" ;;
+devices) need_on; devices ;;
+pair)
+    need_on
+    [ -n "$2" ] || { echo "usage: bt pair ADDRESS"; exit 2; }
+    d=$(devpath "$2")
+    if ! out=$(dsend org.bluez "$d" org.bluez.Device1.Pair 2>&1) && \
+       ! echo "$out" | grep -q AlreadyExists; then
+        say "pairing with $2 failed: $(echo "$out" | tail -1)"
+        exit 1
+    fi
+    prop "$d" org.bluez.Device1 Trusted boolean:true
+    if ! out=$(dsend org.bluez "$d" org.bluez.Device1.Connect 2>&1); then
+        say "paired with $2; connecting failed: $(echo "$out" | tail -1)"
+        exit 1
+    fi
+    start_route && say "paired and connected: $2" ;;
+connect)
+    need_on
+    [ -n "$2" ] || { echo "usage: bt connect ADDRESS"; exit 2; }
+    if ! out=$(dsend org.bluez "$(devpath "$2")" org.bluez.Device1.Connect 2>&1); then
+        say "connecting to $2 failed: $(echo "$out" | tail -1)"
+        exit 1
+    fi
+    start_route && say "connected: $2" ;;
+disconnect)
+    need_on
+    stop_route
+    for a in ${2:-$(devices | awk -F'|' '$4 == "connected" { print $1 }')}; do
+        dsend org.bluez "$(devpath "$a")" org.bluez.Device1.Disconnect >/dev/null 2>&1
+    done
+    say "disconnected" ;;
+*) echo "usage: bt on|off|status|scan [S]|devices|pair ADDR|connect ADDR|disconnect [ADDR]"; exit 2 ;;
+esac

@@ -1,0 +1,20 @@
+# Bluetooth headphones (bt/): added to initramfs/files.list by the Makefile
+dir /run 755 0 0
+dir /var 755 0 0
+dir /var/lib 755 0 0
+dir /usr/libexec 755 0 0
+dir /usr/libexec/bluetooth 755 0 0
+dir /etc/bt 755 0 0
+file /etc/passwd @BT@/passwd 644 0 0
+file /etc/group @BT@/group 644 0 0
+file /etc/bt/dbus.conf @BT@/dbus.conf 644 0 0
+file /etc/bt/main.conf @BT@/main.conf 644 0 0
+file /bin/bt @BT@/bt 755 0 0
+file /bin/btpcm @OUT@/btpcm 755 0 0
+file /bin/btaddr @OUT@/btaddr 755 0 0
+file /bin/btscan @OUT@/btscan 755 0 0
+file /usr/bin/dbus-daemon @ROOT@/usr/bin/dbus-daemon 755 0 0
+file /usr/bin/dbus-send @ROOT@/usr/bin/dbus-send 755 0 0
+file /usr/libexec/bluetooth/bluetoothd @ROOT@/usr/libexec/bluetooth/bluetoothd 755 0 0
+file /usr/bin/bluealsa @ROOT@/usr/bin/bluealsa 755 0 0
+file /usr/bin/bluealsa-cli @ROOT@/usr/bin/bluealsa-cli 755 0 0

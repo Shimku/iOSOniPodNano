@@ -1,0 +1,11 @@
+# name url sha256 directory (downloaded at build time, checked, never kept in the repository)
+expat-2.6.4.tar.xz https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-2.6.4.tar.xz a695629dae047055b37d50a0ff4776d1d45d0a4c842cf4ccee158441f55ff7ee expat-2.6.4
+dbus-1.14.10.tar.xz https://dbus.freedesktop.org/releases/dbus/dbus-1.14.10.tar.xz ba1f21d2bd9d339da2d4aa8780c09df32fea87998b73da24f49ab9df1e36a50f dbus-1.14.10
+zlib-1.3.1.tar.xz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz 38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32 zlib-1.3.1
+libffi-3.4.6.tar.gz https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e libffi-3.4.6
+pcre2-10.44.tar.bz2 https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.bz2 d34f02e113cf7193a1ebf2770d3ac527088d485d4e047ed10e5d217c6ef5de96 pcre2-10.44
+glib-2.82.5.tar.xz https://download.gnome.org/sources/glib/2.82/glib-2.82.5.tar.xz 05c2031f9bdf6b5aba7a06ca84f0b4aced28b19bf1b50c6ab25cc675277cbc3f glib-2.82.5
+sbc-2.0.tar.xz https://www.kernel.org/pub/linux/bluetooth/sbc-2.0.tar.xz 8f12368e1dbbf55e14536520473cfb338c84b392939cc9b64298360fd4a07992 sbc-2.0
+alsa-lib-1.2.12.tar.bz2 https://www.alsa-project.org/files/pub/lib/alsa-lib-1.2.12.tar.bz2 4868cd908627279da5a634f468701625be8cc251d84262c7e5b6a218391ad0d2 alsa-lib-1.2.12
+bluez-5.79.tar.xz https://www.kernel.org/pub/linux/bluetooth/bluez-5.79.tar.xz 4164a5303a9f71c70f48c03ff60be34231b568d93a9ad5e79928d34e6aa0ea8a bluez-5.79
+bluez-alsa-4.3.1.tar.gz https://github.com/arkq/bluez-alsa/archive/refs/tags/v4.3.1.tar.gz 933fe898dfac21fdfeb5f4ffa685c2aa2db9c064d639170ac2652f156e956a2a bluez-alsa-4.3.1
