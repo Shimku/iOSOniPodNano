@@ -611,9 +611,16 @@ static int open_stream(const struct model *m, int n_res)
 		if (!pthread_create(&s->th, NULL, ra_thread, s))
 			s->ra_on = 1;
 	}
-	say("llm: streamed: %u of %u layers kept in memory, %u KB read per streamed layer (%s); "
-	    "checked the file (%u KB) in %.1f s\n", s->n_res, m->info.n_layers, s->lbytes / 1024,
-	    s->direct ? "O_DIRECT" : "page cache, dropped", m->info.file_bytes / 1024, (now_us() - t0) / 1e6);
+	/* a technical line: on the small Chat screen only the serial console
+	 * gets it, so the speed warning stays in view */
+	if (con >= 0)
+		dprintf(con, "llm: streamed: %u of %u layers kept in memory, %u KB read per streamed layer (%s); "
+			"checked the file (%u KB) in %.1f s\n", s->n_res, m->info.n_layers, s->lbytes / 1024,
+			s->direct ? "O_DIRECT" : "page cache, dropped", m->info.file_bytes / 1024, (now_us() - t0) / 1e6);
+	else
+		printf("llm: streamed: %u of %u layers kept in memory, %u KB read per streamed layer (%s); "
+		       "checked the file (%u KB) in %.1f s\n", s->n_res, m->info.n_layers, s->lbytes / 1024,
+		       s->direct ? "O_DIRECT" : "page cache, dropped", m->info.file_bytes / 1024, (now_us() - t0) / 1e6);
 	s->bytes = s->reads = s->us = 0;
 	return 0;
 fail:
@@ -718,7 +725,7 @@ static void answer(const char *prompt, const struct model *m)
 	/* each word is one pass over the streamed layers (the prompt is one
 	 * pass too, and gives the first word) */
 	if (st.fd >= 0 && n0 > 0)
-		say("[streamed from flash: %.2f MB per word, %llu reads, %.2f s of reading per word]\n",
+		say("[streamed from flash: %.2f MB per word, %llu reads, %.4f s of reading per word]\n",
 		    st.bytes / 1048576.0 / n0, st.reads, st.us / 1e6 / n0);
 	st.bytes = st.reads = st.us = 0;
 	if (check)
@@ -730,28 +737,30 @@ static void answer(const char *prompt, const struct model *m)
 /*
  * The speed warning. Every word reads the streamed layers from flash, so
  * the time per word is about (bytes read) / (flash read rate) plus the
- * sums. Neither is measured on a real iPod yet; these are estimates:
- *   read rate: EST_READ_LO..EST_READ_HI MB/s. The only public figure for
- *     the nano 7G is about 15 MB/s read over USB in disk mode (one
- *     USBDeview result, usbspeed.nirsoft.net), which includes USB and
- *     iOS; Linux's driver waits for each 16 KB page and copies it twice,
- *     so the range is wide (see llm110/README.md).
- *   sums: EST_INSN instructions per weight in NanoEmu (-icount), at 1 to
- *     0.5 instructions per clock at 342 MHz.
+ * sums. Neither is measured on a real iPod yet; these are estimates (the
+ * working is in llm110/README.md):
+ *   read rate: EST_READ_LO..EST_READ_HI MB/s through Linux's driver, which
+ *     waits for each 16 KB page and copies it twice. No read rate for the
+ *     nano 7G's flash chip is published; the range comes from a similar
+ *     chip's datasheet timings and the iPod's measured memcpy speed. The
+ *     only public figure for the nano 7G itself, about 15 MB/s read in
+ *     disk mode over USB, is inside it.
+ *   sums: EST_INSN instructions per weight (NanoEmu with -icount, vfp
+ *     engine), at 1 to 0.5 instructions per clock at 342 MHz.
  */
 #define EST_READ_LO 8.0
-#define EST_READ_HI 30.0
-#define EST_INSN 1.9
+#define EST_READ_HI 27.0
+#define EST_INSN 3.0
 static void speed_note(const struct model *m, int n_res)
 {
 	double mb = (double)(m->info.n_layers - (uint32_t)n_res) * m->layer_kb / 1024.0;
 	double sums_lo = m->params * EST_INSN / 342e6, sums_hi = sums_lo * 2;
 
-	printf("Slow: this model reads about %.0f MB from flash for every\n"
-	       "word (%d of its %u layers stay in memory). On the iPod that\n"
-	       "is estimated at %.0f to %.0f seconds per word (an estimate,\n"
-	       "not measured on a real iPod).\n", mb, n_res, m->info.n_layers,
-	       mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi);
+	printf("Slow: this model reads about %.0f MB from flash for every word (%d of its %u layers "
+	       "stay in memory). On the iPod that is estimated at %.0f to %.0f seconds per word (an "
+	       "estimate, not measured on a real iPod). Answers stop after %d words.\n", mb, n_res,
+	       m->info.n_layers, mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi,
+	       max_new >= 0 ? max_new : STREAM_WORDS);
 	if (con >= 0)
 		dprintf(con, "llm: streamed: %.1f MB per word, estimate %.1f to %.1f s per word\n", mb,
 			mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi);
@@ -916,11 +925,11 @@ int main(int argc, char **argv)
 			if (big->stream_kb + SPARE_KB > avail) {
 				printf("\nNot enough memory for the %s model now.\n", size_name(big, name, sizeof(name)));
 			} else {
-				printf("\n");
-				speed_note(big, nr);
-				printf("Checking the model file first (one full read)...\n");
+				printf("\nChecking the %s model file first (one full read)...\n",
+				       size_name(big, name, sizeof(name)));
 				fflush(stdout);
 				if (!open_stream(big, nr)) {
+					speed_note(big, nr);
 					use = big;
 					streamed = 1;
 					say("Now using the %s model. To go back, type: small model\n",
