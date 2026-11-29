@@ -153,9 +153,28 @@ Each one follows what iOS does on the same hardware
   "Headphone Playback Switch"; `/sys/bus/platform/devices/3ca00000.audio/codec_level`
   reads back what the codec really holds.
 
+- `nano7-usb.c`: USB device mode, for the USB serial console below. Off
+  until `nano7_usb.enable` is set to 1 (`usbserial on`, from the Settings
+  tile); until then nothing touches the USB hardware and dwc2 (mainline
+  Linux's driver for this Synopsys controller, at 0x38400000) waits for its
+  PHY. When on, it powers the PHY and the USB clocks with the exact
+  sequence the iOS kernel's driver for this iPod uses (`n31_usb_blk.c` in
+  this repository, `dwc2_hardware_init`; the boot ROM does the same, as
+  NanoOS documents), and stands in for the controller's interrupt, whose
+  number is not known (the sources disagree), by checking the controller
+  every 10 ms, as the iOS driver polls too. dwc2 gets the iOS driver's
+  settings (no DMA, 16-bit UTMI+ PHY, the same FIFO split) through
+  `kernel/0002-usb-dwc2-s5l8740-params.patch`. The PHY stays powered after
+  `usbserial off` until the iPod restarts (how to turn it off is not
+  known); the computer is disconnected.
+
 `kernel/0001-arm-add-mach-nano7.patch` adds the folder to the kernel's ARM
-build. `kernel/nano7.config` is the kernel configuration (on top of
-`allnoconfig`).
+build; `kernel/0002-usb-dwc2-s5l8740-params.patch` adds the dwc2 settings
+for this SoC. `kernel/nano7.config` is the kernel configuration (on top of
+`allnoconfig`). Its USB part is device mode with the serial (ACM) function
+only: `tools/check_usb_gadget.py` fails the build if the kernel could offer
+mass storage or any other USB function (or the interfaces through which a
+program could), so the iPod's storage can never be offered over USB.
 
 ## The initramfs
 
@@ -164,10 +183,10 @@ serial console and the home screen on the iPod's screen (if the home screen
 fails three times in a row, `term` instead).
 
 - `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
-  on the right), with six tiles: Shell, Story, Doom, Music, Paint, Chat. A
-  tap starts the program, and the home screen comes back when it ends
-  (Shell, Story, Chat and Music: Home; Paint: Power; Doom: quit from its
-  menu).
+  on the right), with seven tiles: Shell, Story, Doom, Music on the top
+  row, Paint, Chat, Settings below. A tap starts the program, and the home
+  screen comes back when it ends (Shell, Story, Chat, Music and Settings:
+  Home; Paint: Power; Doom: quit from its menu).
   The top line shows the time since start, free memory, the headphone level
   and whether the iPod's files are there. Like `term`, it hands the screen
   over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,
@@ -221,6 +240,17 @@ fails three times in a row, `term` instead).
   list and Now Playing, Home stops and goes back to the home screen. Songs
   play one after the other with nothing lost in between; a song whose file
   cannot be opened is skipped. `music --list [DIR]` prints the library.
+- `settings` (`initramfs/settings.c`, the Settings tile): the USB serial
+  console switch (off at every start), its status, and a short how-to.
+  Home goes back.
+- `usbserial on|off|status` (`initramfs/usbserial`): turns the USB serial
+  console on or off. On: `nano7_usb.enable=1`, dwc2 started, a configfs
+  gadget (Linux Foundation id 1d6b:0104, "iPod nano Linux console") with
+  the one function `acm.usb0`, and `usbconsole` (`initramfs/usbconsole`)
+  on `/dev/ttyGS0`: the kernel log from the start, then new messages as
+  they come. A line `log` sends the log again from the start; a line
+  `shell` gives a shell there (`exit` goes back to the log). Nothing is
+  written to the iPod.
 - `vol [DB|+|-]`: shows or sets the headphone level.
   `sound/nanosnd.h` is the small ALSA client both use (the kernel's ioctls
   directly, no alsa-lib).
@@ -423,8 +453,8 @@ documented layout (compressed, with a playlist section to skip, an
 accented title and nine songs whose files are missing), and the same
 library as a plain `iTunesDB`. No real music files are used or kept. It
 checks: the home screen comes up; `music --list` reads both libraries in
-the right order; the Shell, Paint, Story and Doom (no WAD) tiles open and
-come back; in Music the list scrolls, a tap plays MP3, M4A and WAV one
+the right order; the Shell, Paint, Story, Doom (no WAD) and Settings (USB
+off) tiles open and come back; in Music the list scrolls, a tap plays MP3, M4A and WAV one
 after the other (right tone, 3.0 s each to 10 ms, no jumps, in NanoEmu's
 capture), the missing ones are skipped, Play pauses (codec muted) and
 plays again, twelve Vol+ presses stop at -20 dB in the codec's registers,
@@ -438,6 +468,25 @@ MHz is capped at 342; `/proc/cpuinfo` lists `vfpv4`; the flash file is
 unchanged. NanoEmu only records the clock (for its display and heat
 model); it does not run faster or slower, so this checks the register
 handling, not the effect.
+
+`make usb-test` (about 3 minutes). NanoEmu has no USB controller (its
+0x38400000 block reads 0xffffffff), so the real build is tested for what
+must hold anyway (`tests/usb_emu.py`): off at start (nothing enabled, dwc2
+not bound, nothing polled); binding dwc2 by hand while off is refused; the
+Settings switch makes dwc2 start, find no USB core ("Bad value for
+GSNPSID") and stop, the tile says so and USB is off again; `usbserial on`
+from the shell fails the same way with exit status 1, and `off` after it is
+safe; in configfs only `acm` can be made (mass_storage, ffs, tcm and the
+others cannot); the flash file is unchanged. Then a test-only kernel, never
+for the iPod, adds a software USB host and controller (`dummy_hcd`) and the
+host's serial driver (`tests/usb_loopback.config`); in it the console is
+used end to end (`tests/usb_loop_emu.py`): the host sees 1d6b:0104 with
+only CDC ACM interfaces, `/dev/ttyACM0` shows the banner and the log from
+"Booting Linux" and new messages, an echoing reader does not start a
+shell, `shell` gives a working shell and `exit` goes back, `usbserial off`
+removes the port; the flash file is unchanged. Last, the Mac helper runs
+against a pseudo terminal under dash and bash in POSIX mode
+(`tests/nano_usb_log_test.py`).
 
 `make chat-speed` (NanoEmu with `-icount`, about 5 minutes, same
 `TLLM_MODELS`): the 42M (4-bit table) and the 15M with each engine, same
@@ -455,6 +504,27 @@ second start still fits the 42M; with 40 MB held in a RAM disk the Chat
 tile shows the "Not enough memory" page (naming the 15M, the nearest to
 fitting), Play chats with the built-in 260K model, Home goes back; the
 flash file is unchanged. Screenshots in `$(OUT)/chat-test/shots`.
+
+## USB serial console (optional, untested on a real iPod)
+
+For debugging on the device: kernel messages over the iPod's normal dock
+cable, with no special serial cable. Off at every start. On the iPod: Linux
+home screen, Settings, tap the switch (On). With the dock cable in a Mac,
+the Mac gets a port `/dev/cu.usbmodem...`. On the Mac:
+
+    sh nano-usb-log.sh            # waits for the port, shows the log and saves it
+
+(`tools/nano-usb-log.sh`; saves to `~/nano7-tests/usb-logs/`, Ctrl-C stops;
+it sends only a Return and the word `log`.) Or by hand:
+`screen /dev/cu.usbmodem...` (type `log` or `shell` and Return; Ctrl-A then
+K then y leaves), or `stty -f /dev/cu.usbmodem... raw -echo igncr; cat
+/dev/cu.usbmodem...`. Only the kernel log is sent; what programs print on
+the serial console (hvc0) is not.
+
+Not tested on hardware: the PHY power-up and the controller under Linux,
+the Mac seeing the device, and the 10 ms polling being fast enough. The
+pieces above it (dwc2 settings, the gadget, the log and shell, the helper)
+are tested in NanoEmu with a software USB controller only.
 
 ## On a real iPod
 

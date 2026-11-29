@@ -382,8 +382,9 @@ launcher-test: $(OUT)/linux-nano7.bin
 # on the real build (NanoEmu has no USB controller: off by default, and a
 # clean failure when turned on), then a test-only kernel with a software
 # USB host and controller (dummy_hcd, cdc-acm) in which the serial console
-# is used end to end (tests/usb_loop_emu.py). That kernel is never for the
-# iPod. Screenshots in $(OUT)/usb-test/shots.
+# is used end to end (tests/usb_loop_emu.py), and the Mac helper against a
+# pseudo terminal (tests/nano_usb_log_test.py). That kernel is never for
+# the iPod. Screenshots in $(OUT)/usb-test/shots.
 USBLOOP := $(OUT)/usb-loop-kernel
 KMAKE_LOOP = $(MAKE) -C $(KSRC) O=$(USBLOOP) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
            KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-handoff \
@@ -399,6 +400,7 @@ usb-test: $(OUT)/linux-nano7.bin
 	python3 pack_linux.py $(OUT)/shim.bin $(USBLOOP)/arch/arm/boot/zImage $(OUT)/nano7.dtb \
 	  $(OUT)/usb-test/linux-nano7-usbloop-TEST.bin
 	python3 tests/usb_loop_emu.py $(OUT)/usb-test/linux-nano7-usbloop-TEST.bin $(QEMU) $(OUT)/usb-test/loop
+	python3 tests/nano_usb_log_test.py $(OUT)/usb-test/helper
 
 # NanoEmu test of the CPU clock driver (tests/cpufreq_emu.py, about 30 s)
 cpufreq-test: $(OUT)/linux-nano7.bin
