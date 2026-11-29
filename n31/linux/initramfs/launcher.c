@@ -46,7 +46,7 @@ static const struct tile tiles[] = {
 	{ "Doom", "Freedoom", 0xffb02e26u, { "doom", NULL } },
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
-	{ "Chat", "bigger Tiny LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
+	{ "Chat", "bigger LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
 	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
 	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
 };
@@ -75,13 +75,21 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: two rows of four (96 wide) */
+/* tiles: two rows of four; the bottom row's widths follow the names
+ * (Settings is the longest at 16 px a letter) */
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
+	static const short bx[4] = { 8, 100, 192, 292 }, bw[4] = { 84, 84, 92, 132 };
+
 	*h = 88;
-	*w = 96;
 	*y = 32 + (i / 4) * (88 + 8);
-	*x = 12 + (i % 4) * (96 + 8);
+	if (i < 4) {
+		*w = 98;
+		*x = 8 + i * (98 + 8);
+	} else {
+		*w = bw[i - 4];
+		*x = bx[i - 4];
+	}
 }
 
 static int tile_at(int x, int y)

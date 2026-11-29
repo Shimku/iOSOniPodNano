@@ -98,7 +98,7 @@ try:
     else:
         bad("bind: %r polls %r" % (r, polls))
 
-    tap(e, 372, 172)                        # the Settings tile
+    tap(e, 358, 172)                        # the Settings tile
     if e.wait("settings: ready", 15):
         time.sleep(1)
         e.shot("01-settings-off")
