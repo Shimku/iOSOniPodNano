@@ -1,0 +1,115 @@
+#!/bin/sh
+# usbserial on|off|status: the USB serial console (Settings tile, or by
+# hand). Off at every start; nothing is written to the iPod's flash.
+#
+# on:  turns the USB controller on (kernel/arch/arm/mach-nano7/nano7-usb.c),
+#      starts dwc2 and offers the computer one serial port (USB ACM; the
+#      kernel is built with no other USB function: no storage). The port
+#      then shows the kernel log, from the start; a line "shell" typed into
+#      it gives a shell there ("exit" goes back to the log).
+# off: stops all of that and disconnects from the computer. The PHY stays
+#      powered until the iPod restarts (how to turn it off is not known).
+EN=/sys/module/nano7_usb/parameters/enable
+DEV=38400000.usb
+DRV=/sys/bus/platform/drivers/dwc2
+CFS=/sys/kernel/config
+G=$CFS/usb_gadget/nano
+PIDF=/tmp/usbconsole.pid
+# Test only (tests/usb_loop_emu.py): another USB device controller, such
+# as dummy_udc.0 in the loopback test kernel; dwc2 is then left alone.
+UDC=${USBSERIAL_UDC:-$DEV}
+
+say() { echo "usbserial: $*"; }
+
+udc_state() {
+    cat /sys/class/udc/$UDC/state 2>/dev/null
+}
+
+running() {
+    [ -d $G ] && [ -e /sys/class/udc/$UDC ]
+}
+
+stop_console() {
+    [ -f $PIDF ] && kill -- -"$(cat $PIDF)" 2>/dev/null
+    rm -f $PIDF
+}
+
+off() {
+    stop_console
+    if [ -d $G ]; then
+        echo "" > $G/UDC 2>/dev/null
+        rm -f $G/configs/c.1/acm.usb0
+        rmdir $G/configs/c.1/strings/0x409 $G/configs/c.1 \
+              $G/functions/acm.usb0 $G/strings/0x409 $G 2>/dev/null
+    fi
+    if [ "$UDC" = $DEV ]; then
+        [ -e $DRV/$DEV ] && echo $DEV > $DRV/unbind
+        [ -w $EN ] && echo 0 > $EN 2>/dev/null
+    fi
+    say "off"
+}
+
+start_dwc2() {
+    if [ ! -w $EN ]; then
+        say "this kernel has no USB serial console"
+        return 1
+    fi
+    echo 1 > $EN || { say "could not turn the USB controller on"; return 1; }
+    [ -e $DRV/$DEV ] || echo $DEV > $DRV/bind 2>/dev/null
+    if [ ! -e $DRV/$DEV ]; then
+        dmesg | grep -e dwc2 -e nano7-usb | tail -2
+        echo 0 > $EN
+        say "the USB controller did not start; USB stays off"
+        return 1
+    fi
+}
+
+on() {
+    if running; then
+        say "already on ($(udc_state))"
+        return 0
+    fi
+    grep -q " $CFS configfs" /proc/mounts || mount -t configfs configfs $CFS || return 1
+    if [ "$UDC" = $DEV ]; then
+        start_dwc2 || return 1
+    fi
+    mkdir -p $G && cd $G || { off; return 1; }
+    # the Linux Foundation's id for a gadget made with configfs
+    echo 0x1d6b > idVendor
+    echo 0x0104 > idProduct
+    echo 0x0100 > bcdDevice
+    echo 0x0200 > bcdUSB
+    mkdir -p strings/0x409 configs/c.1/strings/0x409 functions/acm.usb0
+    echo "iOSOniPodNano" > strings/0x409/manufacturer
+    echo "iPod nano Linux console" > strings/0x409/product
+    echo "nano7-linux" > strings/0x409/serialnumber
+    echo "serial console" > configs/c.1/strings/0x409/configuration
+    echo 100 > configs/c.1/MaxPower
+    ln -s $G/functions/acm.usb0 configs/c.1/acm.usb0
+    if ! echo $UDC > UDC; then
+        cd /
+        off >/dev/null
+        say "could not start the serial port; USB stays off"
+        return 1
+    fi
+    cd /
+    setsid usbconsole </dev/null >/dev/null 2>&1 &
+    echo $! > $PIDF
+    say "on: connect the dock cable to the computer"
+}
+
+case "$1" in
+on) on ;;
+off) off ;;
+status)
+    if running; then
+        s=$(udc_state)
+        case "$s" in
+        configured) say "on, computer connected" ;;
+        *) say "on, waiting for the computer ($s)" ;;
+        esac
+    else
+        say "off"
+    fi ;;
+*) echo "usage: usbserial on|off|status"; exit 2 ;;
+esac

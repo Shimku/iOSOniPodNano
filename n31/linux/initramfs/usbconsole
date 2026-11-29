@@ -1,0 +1,40 @@
+#!/bin/sh
+# The session on the USB serial port (/dev/ttyGS0), started by
+# "usbserial on": the kernel log from the start, then new messages as they
+# come. Lines sent from the computer:
+#   log    the log again from the start (what was sent while nothing was
+#          reading on the computer is lost; nano-usb-log.sh sends this
+#          when it starts)
+#   shell  a shell on the port; "exit" in it goes back to the log
+# Everything else is ignored, such as lines a computer echoes back (a
+# plain cat with echo left on). Echoed text can leave half a line here, so
+# a Return first makes sure the word is read on a line of its own.
+P=/dev/ttyGS0
+for i in 1 2 3 4 5; do [ -c $P ] && break; sleep 1; done
+log() {
+    echo "Linux on the iPod nano 7G: kernel log over USB"
+    echo "(type shell and press Return for a shell, log for the log again)"
+    exec awk -F';' '/^ / { next }
+        { split($1, h, ","); m = $0; sub(/^[^;]*;/, "", m)
+          printf("[%5d.%06d] %s\n", h[3] / 1000000, h[3] % 1000000, m); fflush() }' /dev/kmsg
+}
+while true; do
+    stty -F $P sane -echo 2>/dev/null
+    log >$P 2>&1 &
+    lp=$!
+    while read -r line; do
+        case "$(echo "$line" | tr -d '\r')" in
+        shell) break ;;
+        log)
+            kill $lp 2>/dev/null
+            wait $lp 2>/dev/null
+            log >$P 2>&1 &
+            lp=$! ;;
+        esac
+    done <$P
+    kill $lp 2>/dev/null
+    wait $lp 2>/dev/null
+    [ -c $P ] || exit 0
+    stty -F $P sane 2>/dev/null
+    setsid -c sh -i <$P >$P 2>&1
+done

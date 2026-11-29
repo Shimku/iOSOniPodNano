@@ -297,13 +297,18 @@ $(OUT)/font8x8.h: $(OUT)/.src-linux
 $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
 
+# the Settings tile (the USB serial console switch)
+$(OUT)/settings: initramfs/settings.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -o $@ $<
+
 # the home screen
 $(OUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Isound -o $@ $<
 	$(CROSS)strip $@
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin
-	sed "s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin \
+  $(OUT)/settings initramfs/usbserial initramfs/usbconsole
+	sed "s#@SETTINGS@#$(OUT)/settings#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#; s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
@@ -373,6 +378,28 @@ launcher-test: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/launcher-test
 	python3 tests/launcher_emu.py $< $(QEMU) $(OUT)/launcher-test
 
+# NanoEmu tests of the USB serial console (about 2 min): tests/usb_emu.py
+# on the real build (NanoEmu has no USB controller: off by default, and a
+# clean failure when turned on), then a test-only kernel with a software
+# USB host and controller (dummy_hcd, cdc-acm) in which the serial console
+# is used end to end (tests/usb_loop_emu.py). That kernel is never for the
+# iPod. Screenshots in $(OUT)/usb-test/shots.
+USBLOOP := $(OUT)/usb-loop-kernel
+KMAKE_LOOP = $(MAKE) -C $(KSRC) O=$(USBLOOP) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
+           KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-handoff \
+           KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
+usb-test: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/usb-test
+	python3 tests/usb_emu.py $< $(QEMU) $(OUT)/usb-test
+	mkdir -p $(USBLOOP)
+	cat $(KOUT)/nano7.fragment tests/usb_loopback.config > $(USBLOOP)/nano7.fragment
+	$(KMAKE_LOOP) KCONFIG_ALLCONFIG=$(USBLOOP)/nano7.fragment allnoconfig >/dev/null
+	$(KMAKE_LOOP) zImage >/dev/null
+	python3 tools/check_usb_gadget.py --test $(USBLOOP)/.config
+	python3 pack_linux.py $(OUT)/shim.bin $(USBLOOP)/arch/arm/boot/zImage $(OUT)/nano7.dtb \
+	  $(OUT)/usb-test/linux-nano7-usbloop-TEST.bin
+	python3 tests/usb_loop_emu.py $(OUT)/usb-test/linux-nano7-usbloop-TEST.bin $(QEMU) $(OUT)/usb-test/loop
+
 # NanoEmu test of the CPU clock driver (tests/cpufreq_emu.py, about 30 s)
 cpufreq-test: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/cpufreq-test
@@ -420,5 +447,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: kit kit-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: kit kit-test usb-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

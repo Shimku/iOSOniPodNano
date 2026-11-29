@@ -150,6 +150,8 @@ static enum hrtimer_restart nano7_usb_poll(struct hrtimer *t)
 		u->raised++;
 		generic_handle_domain_irq_safe(u->domain, 0);
 	}
+	if (!u->polling)
+		return HRTIMER_NORESTART;	/* masked from inside the handler */
 	hrtimer_forward_now(t, ns_to_ktime(POLL_NS));
 	return HRTIMER_RESTART;
 }

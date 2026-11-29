@@ -23,14 +23,15 @@ banner() {
     echo "Shell: Vol +/-: history, Play: enter, Power:"
     echo "keyboard on/off, Home: back to the home screen."
     echo "Hold Home 2 s: back to the iPod."
-    echo "story, doom, music, paint, play, vol."
+    echo "story, doom, music, paint, play, vol, usbserial."
     echo "$IPOD_FILES"
 }
 banner > /etc/banner
 echo 'cat /etc/banner' > /etc/profile
 cat /etc/banner > /dev/tty1
 cat /etc/banner
-# The screen: the launcher (home screen: Shell, Story, Doom, Music, Paint).
+# The screen: the launcher (home screen: Shell, Story, Doom, Music, Paint,
+# Chat, Settings).
 # It is started again when it ends; after three quick failures the screen
 # gets term (the on-screen shell) the same way, and after three more the
 # text console, which shows the serial shell below.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * launcher: the home screen of Linux on the iPod nano. Held sideways
- * (Home on the right), six tiles: Shell, Story, Doom, Music, Paint, Chat.
+ * (Home on the right), seven tiles: Shell, Story, Doom, Music, Paint, Chat,
+ * Settings.
  * A tap opens one; each comes back here when it ends:
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
@@ -9,6 +10,7 @@
  *   Music  music (Home goes back)
  *   Paint  paint (Power goes back)
  *   Chat   term running llm (Home goes back)
+ *   Settings  settings: the USB serial console switch (Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
  * Like term, it stops drawing on SIGUSR1 and draws again on SIGUSR2
@@ -37,13 +39,14 @@ struct tile {
 };
 
 static const struct tile tiles[] = {
-	{ "Shell", "type commands", 0xff2d6a4fu, { "term", NULL } },
+	{ "Shell", "commands", 0xff2d6a4fu, { "term", NULL } },
 	{ "Story", "Tiny LLM", 0xff5a4fcfu,
 	  { "term", "sh", "-c", "story; printf '\\nPlay or Home: back\\n'; read x", NULL } },
 	{ "Doom", "Freedoom", 0xffb02e26u, { "doom", NULL } },
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
 	{ "Chat", "bigger Tiny LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
+	{ "Settings", "USB serial", 0xff57606au, { "settings", NULL } },
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
 
@@ -70,13 +73,19 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: two rows of three */
+/* tiles: four on the top row (96 wide), three below (130 wide) */
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
-	*w = 128;
 	*h = 88;
-	*y = i < 3 ? 32 : 32 + 88 + 8;
-	*x = 12 + (i % 3) * (128 + 10);
+	if (i < 4) {
+		*w = 96;
+		*y = 32;
+		*x = 12 + i * (96 + 8);
+	} else {
+		*w = 130;
+		*y = 32 + 88 + 8;
+		*x = 12 + (i - 4) * (130 + 9);
+	}
 }
 
 static int tile_at(int x, int y)
@@ -134,6 +143,10 @@ static void icon(int i, int cx, int cy)
 			ui_rect(cx - 12 + k, cy + 10, 8 - k, 2, w), ui_rect(cx - 12, cy + 10 + k, 8 - k, 1, w);
 		for (int k = 0; k < 3; k++)
 			ui_round(cx - 13 + k * 10, cy - 5, 6, 6, 3, tiles[5].colour);
+		break;
+	case 6:		/* a switch */
+		ui_round(cx - 22, cy - 10, 44, 20, 10, w);
+		ui_round(cx + 2, cy - 7, 14, 14, 7, tiles[6].colour);
 		break;
 	}
 }

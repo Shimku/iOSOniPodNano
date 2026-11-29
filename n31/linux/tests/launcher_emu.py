@@ -7,13 +7,15 @@ AAC in M4A (ffmpeg's own AAC encoder) and WAV, in iPod_Control/Music/F00
 with an iTunesCDB (compressed, as the nano 7G has it) written here in the
 iTunesDB layout libgpod documents. A plain iTunesDB of the same songs is
 on the volume too, for "music --list DIR". Then it boots Linux once:
-  home:     the home screen comes up with its five tiles
+  home:     the home screen comes up with its seven tiles
   library:  "music --list" reads the iTunesCDB (and a copy of the plain
             iTunesDB): titles (one with an accent), artists, albums, paths
   shell:    Shell tile opens term, Home comes back
   paint:    Paint tile, Power comes back
   story:    Story tile runs story in term, Home comes back
   doom:     Doom tile with no WAD: the "No Doom WAD" screen, Play comes back
+  settings: Settings tile shows the USB serial console off (as at every
+            start), Home comes back
   music:    Music tile: the songs list scrolls; a tap on the first song
             plays MP3, M4A (AAC) and WAV one after the other (checked in
             the capture: right tones, lengths, no glitches), skips the
@@ -172,8 +174,8 @@ def wait_n(e, pat, n, t):
     return False
 
 
-TILES = {"Shell": (76, 76), "Story": (214, 76), "Doom": (352, 76), "Music": (76, 172), "Paint": (214, 172),
-         "Chat": (352, 172)}
+TILES = {"Shell": (60, 76), "Story": (164, 76), "Doom": (268, 76), "Music": (372, 76), "Paint": (77, 172),
+         "Chat": (216, 172), "Settings": (355, 172)}
 
 
 def mean(path, box):
@@ -236,6 +238,10 @@ try:
         say("doom: Doom tile, \"No Doom WAD\" screen, Play comes back")
     else:
         bad("doom: no 'No Doom WAD' screen or did not come back")
+    if visit("Settings", "05b-settings", "h") and any("settings: usbserial: off" in l for l in e.lines()):
+        say("settings: Settings tile shows the USB serial console off, Home comes back")
+    else:
+        bad("settings: did not open, show 'off' or come back")
     e.shot("06-home-again")
 
     # music
