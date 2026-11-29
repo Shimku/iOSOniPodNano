@@ -13,7 +13,7 @@ AKOUT   := $(AOUT)/kernel
 AKMAKE  := $(MAKE) -C $(AKSRC) O=$(AKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
            KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-android \
            KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
-ANDROID_ARGS ?= logger_lite.min=4 user_debug=31
+ANDROID_ARGS ?= logger_lite.min=4 user_debug=31 androidboot.selinux=permissive
 REL     ?= 2.3
 
 $(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch \
