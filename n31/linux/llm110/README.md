@@ -158,6 +158,20 @@ second. The warning in Chat shows the same estimate. The real number is
 the tokens/s line `llm` prints after each answer on the iPod; the line
 under it says how much of each word was spent reading.
 
+## Buttons under load (fixed in buttons.c)
+
+In one NanoEmu run Chat closed itself during a long 110M answer. The
+buttons driver's I2C waits are wall-clock timeouts; under the streaming
+load one could run out mid-transfer and the PMU bytes came back shifted
+(register 8's idle 0x02 in register 7's place), which reads as Home and
+Power pressed; two in a row passed the debounce and Chat's terminal quit
+on Home. `buttons.c` now drops samples whose non-button bits are off
+their idle values (a value that persists for 0.5 s becomes the new idle,
+so the buttons can never be locked out), logging `nano7-buttons: ignored
+a garbled PMU read`. The ScummVM test logged 3 such samples (`02 00`).
+`term` now logs why it ended and shows a crashed program's signal for
+3 s before going home. `llm110-test` fails if Chat closes without Home.
+
 ## Files
 
 - `initramfs/tllm-q4stream.patch`: the engine (Tiny LLM's `tllm.c`, MIT,
