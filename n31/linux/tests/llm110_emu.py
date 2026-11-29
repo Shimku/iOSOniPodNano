@@ -22,7 +22,8 @@ Bluetooth off (the larger memory level), one boot:
   chat:    the Chat tile still picks the 42M (4-bit table) by itself and
            offers the 110M; "big model" shows the speed warning and
            switches; an answer is written (stops after 60 words); "small
-           model" goes back; Home
+           model" goes back; "big model" again and Home in the middle of
+           an answer: back to the home screen, all the memory free again
 Bluetooth on with NanoEmu's headphones connected (the smaller memory
 level), a second boot:
   bt:      "llm -l" and a streamed answer: fewer layers kept, still runs
@@ -305,12 +306,28 @@ def main_boot():
                     bad("chat: 'small model' did not go back")
             else:
                 bad("chat: 'big model' did not switch (%d)" % n_s)
+            # the 110M again, and Home in the middle of an answer
+            type_text(e, "big model")
+            e.button("spc")
+            if e.wait_count("Now using the 110M", 300, 2):
+                type_text(e, "a dog")
+                e.button("spc")
+                time.sleep(4)
+            else:
+                bad("chat: 'big model' a second time did not switch")
             n_back = e.count("launcher: back from Chat")
             e.button("h")
             if e.wait_count("launcher: back from Chat", 30, n_back + 1):
-                say("chat: Home goes back to the home screen")
+                say("chat: Home in the middle of a 110M answer goes back to the home screen")
             else:
                 bad("chat: Home did not come back")
+            time.sleep(2)
+            out = e.run("llm -l")
+            say("chat: after Home: " + field(out, "memory available"))
+            m = re.search(r"memory available: (\d+) KB", field(out, "memory available"))
+            m0 = re.search(r"memory available: (\d+) KB", lst)
+            if not (m and m0 and int(m.group(1)) > int(m0.group(1)) - 2048):
+                bad("chat: the memory did not come back after Home")
         w = writes(e)
         if w.split() and all(x == "0" for x in w.split()):
             say("flash: no writes reached the flash driver (diskstats: %s)" % w)

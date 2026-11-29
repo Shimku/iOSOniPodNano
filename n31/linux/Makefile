@@ -492,6 +492,14 @@ extras:
 	test -n "$(EXTRAS_FROM)" || { echo "EXTRAS_FROM=folder with sunday-all and the extra folders"; exit 1; }
 	sh kit/make-extras-all.sh $(EXTRAS_FROM) $(EXTRAS)
 
+# The 110M Chat model streamed from flash as one optional extra folder
+# (kit/llm110-README.txt): this linux.bin and the all-4-bit 110M file.
+# EXTRAS_ALL is the extras-all folder (its licences come along).
+LLM110_EXTRA ?= $(OUT)/llm110-extra
+llm110-extra: $(OUT)/linux-nano7.bin
+	test -n "$(EXTRAS_ALL)" || { echo "EXTRAS_ALL=the extras-all folder"; exit 1; }
+	sh kit/make-llm110-extra.sh $(EXTRAS_ALL) $< $(TLLM_MODELS) $(LLM110_EXTRA)
+
 # Test of kit/copy-extras.sh with kit/copy-to-ipod.sh on a stand-in iPod
 # folder: Sunday kit, extras, undo both, byte for byte (seconds). With
 # EXTRAS_FROM, the real sunday-all and $(EXTRAS) are used.
@@ -510,5 +518,5 @@ clean:
 # Rockbox (optional extra): make rockbox, make rockbox-test
 include rockbox/rockbox.mk
 
-.PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed llm110-test llm110-speed llm110-ppl all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed llm110-test llm110-speed llm110-ppl llm110-extra all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

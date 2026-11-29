@@ -1,0 +1,18 @@
+Where the source code of the files in this folder is
+
+iPod/iOS/linux.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-llm110, folder
+  n31/linux (make; the 110M streaming is in initramfs/llm.c and
+  initramfs/tllm-q4stream.patch, see llm110/README.md). Everything else
+  in it is as in extras-all: see LICENSES/sources/extras-all-SOURCES.txt.
+  Each program keeps its own licence: Linux, busybox, Doom and Quake
+  GPL-2.0; ScummVM GPL-3.0-or-later; the Bluetooth programs as in
+  LICENSES/bluetooth/; musl MIT; Tiny LLM MIT.
+
+iPod/Apps/Data/TinyLLM/tllm110M-q4.bin
+  stories110M.bin of karpathy/tinyllamas
+  (https://huggingface.co/karpathy/tinyllamas, MIT; sha256
+  515267168726a1ed1317a64a408492e6af3b67c1f71c5bd98c01d9d721803a24),
+  with the llama2.c tokenizer.bin, converted by nano7kit's mkmodel.py
+  (--seq 256), then by tools/q4all.py of the same repository (every
+  matrix in 4 bits). LICENSES/LICENSE-models.txt.
