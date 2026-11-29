@@ -418,5 +418,8 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: kit kit-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+# Rockbox (optional extra): make rockbox, make rockbox-test
+include rockbox/rockbox.mk
+
+.PHONY: rockbox rockbox-test kit kit-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

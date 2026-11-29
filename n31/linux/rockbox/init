@@ -1,0 +1,52 @@
+#!/bin/sh
+# First process of the Rockbox bundle (rockbox-nano7.bin), busybox.
+# Rockbox runs read-only: its root folder (/tmp/rbroot, in RAM) holds
+#   .rockbox  settings, database and resume data (RAM, lost at power-off;
+#             the program files are links to /usr/share/rockbox, also RAM)
+#   iPod      the iPod's own files, read-only (the flash driver has no way
+#             to write; the mount is read-only too)
+# and the read-only guard in Rockbox refuses changes anywhere else.
+/bin/busybox --install -s
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+hostname ipod-nano
+mkdir -p /mnt/ipod /tmp/rbroot/.rockbox /tmp/rbroot/iPod
+if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod; then
+    mount --bind /mnt/ipod /tmp/rbroot/iPod && mount -o remount,bind,ro /tmp/rbroot/iPod
+    echo "rockbox-init: iPod files (read-only) in /tmp/rbroot/iPod"
+else
+    echo "rockbox-init: iPod files not available"
+fi
+for f in /usr/share/rockbox/.rockbox/* /usr/share/rockbox/.rockbox/.[!.]*; do
+    [ -e "$f" ] && [ "${f##*/}" != fonts ] && ln -s "$f" /tmp/rbroot/.rockbox/
+done
+# fonts: a RAM folder, so Rockbox can keep its glyph caches next to them
+mkdir -p /tmp/rbroot/.rockbox/fonts
+ln -s /usr/share/rockbox/.rockbox/fonts/* /tmp/rbroot/.rockbox/fonts/
+# Rockbox on the screen. "Power off" (hold Power) ends it and the iPod
+# restarts; if it stops by itself it is started again (three quick
+# failures: the text console and the serial shell stay).
+(
+    n=0
+    while [ $n -lt 3 ]; do
+        t0=$(cut -d. -f1 /proc/uptime)
+        ( cd /tmp/rbroot && exec /usr/bin/rockbox )
+        rc=$?
+        echo "rockbox-init: rockbox ended ($rc)"
+        if [ $rc -eq 0 ]; then
+            sync
+            reboot -f
+        fi
+        [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -lt 5 ] && n=$((n + 1)) || n=0
+        sleep 1
+    done
+    echo "rockbox-init: Rockbox failed three times" > /dev/tty1
+) </dev/null >/dev/hvc0 2>&1 &
+# A shell on the serial console (hvc0), for logs and tests.
+while true; do
+    setsid sh -c 'exec sh -i </dev/hvc0 >/dev/hvc0 2>&1'
+    sleep 1
+done

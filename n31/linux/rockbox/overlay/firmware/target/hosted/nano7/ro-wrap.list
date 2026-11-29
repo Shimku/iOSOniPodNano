@@ -1,0 +1,39 @@
+# C library functions that can create, change or remove a file. Rockbox is
+# linked with -Wl,--wrap=NAME for each, so every call goes through the
+# read-only guard in ro-guard.c (which defines __wrap_NAME for each).
+# Also read by n31/linux/rockbox/check_rockbox_ro.py. The __*time64 names
+# are what musl's headers turn utime(), utimes() and so on into.
+open
+openat
+creat
+fopen
+freopen
+unlink
+remove
+rmdir
+mkdir
+truncate
+chmod
+chown
+lchown
+mknod
+mkfifo
+utime
+utimes
+rename
+link
+symlink
+unlinkat
+mkdirat
+fchmodat
+fchownat
+utimensat
+mknodat
+renameat
+__utime64
+__utimes_time64
+__lutimes_time64
+__utimensat_time64
+__futimesat_time64
+lutimes
+futimesat

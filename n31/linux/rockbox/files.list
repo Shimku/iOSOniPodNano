@@ -1,0 +1,24 @@
+# gen_init_cpio list for the Rockbox bundle; the @NAMES@ are replaced by
+# rockbox.mk, and mklist.sh adds the Rockbox files under /usr/share/rockbox
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+dir /proc 755 0 0
+dir /sys 755 0 0
+dir /tmp 1777 0 0
+dir /root 700 0 0
+dir /etc 755 0 0
+dir /bin 755 0 0
+dir /sbin 755 0 0
+dir /lib 755 0 0
+dir /mnt 755 0 0
+dir /usr 755 0 0
+dir /usr/bin 755 0 0
+dir /usr/sbin 755 0 0
+dir /usr/share 755 0 0
+file /bin/busybox @BUSYBOX@ 755 0 0
+slink /bin/sh busybox 777 0 0
+file /init @INIT@ 755 0 0
+file /lib/ld-musl-arm.so.1 @LIBC@ 755 0 0
+slink /lib/libc.so ld-musl-arm.so.1 777 0 0
+file /usr/bin/rockbox @ROCKBOX@ 755 0 0
+dir /usr/share/rockbox 755 0 0
