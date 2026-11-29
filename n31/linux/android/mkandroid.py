@@ -174,6 +174,25 @@ def main():
             open(os.path.join(egl, "egl.cfg"), "w").write("0 0 android\n")
             notes.append("egl.cfg: 0 0 android (software GL)")
     here = os.path.dirname(os.path.abspath(__file__))
+    # 4.x: no GLES 2.0 here, so hwui must report "not available" (dexpatch.py)
+    if "4" <= rel < "5":
+        fw = os.path.join(sysdir, "framework")
+        odex, jar = os.path.join(fw, "framework.odex"), os.path.join(fw, "framework.jar")
+        args = ["Landroid/view/GLES20Canvas;", "isAvailable", "0"]
+        if os.path.exists(odex):
+            subprocess.run([sys.executable, os.path.join(here, "dexpatch.py"), odex] + args, check=True)
+        else:
+            tmp = os.path.join(work, "classes.dex")
+            with zipfile.ZipFile(jar) as z:
+                open(tmp, "wb").write(z.read("classes.dex"))
+                items = [(i, z.read(i.filename)) for i in z.infolist() if i.filename != "classes.dex"]
+            subprocess.run([sys.executable, os.path.join(here, "dexpatch.py"), tmp] + args, check=True)
+            with zipfile.ZipFile(jar, "w") as z:
+                for i, data in items:
+                    z.writestr(i, data)
+                z.write(tmp, "classes.dex", zipfile.ZIP_DEFLATED)
+            os.unlink(tmp)
+        notes.append("framework: GLES20Canvas.isAvailable() -> false (software drawing, no GLES 2.0)")
     for f, d in (("iPod_nano_buttons.kl", "usr/keylayout"), ("iPod_nano_touch_screen.idc", "usr/idc")):
         os.makedirs(os.path.join(sysdir, d), exist_ok=True)
         shutil.copy(os.path.join(here, "files", f), os.path.join(sysdir, d, f))
@@ -191,6 +210,10 @@ def main():
                 # 2.3 at the Bluetooth-on level thrashed (media ANR, home at 106 s)
                 # with the media/download providers (13 MB process) next to contacts
                 drop = rel == "2.3" and base in ("MediaProvider", "DownloadProvider")
+                # 4.x: 40 MB zram filled and OOM (4.0 run 16:30) with these up at boot
+                drop = drop or (rel >= "4" and base in ("MediaProvider", "DownloadProvider", "Settings",
+                                                        "UserDictionaryProvider", "TelephonyProvider",
+                                                        "Calculator", "WallpaperCropper", "PrintSpooler"))
                 if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider")):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
@@ -203,6 +226,9 @@ def main():
         if not os.path.lexists(os.path.join(root, d)):
             os.makedirs(os.path.join(root, d))
     open(os.path.join(root, "android.release"), "w").write(label + "\n")
+    # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
+    # fill 24 MB of swap before the launcher draws (4.0 run, 16:17)
+    open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "4" else "40") + "\n")
     sq = os.path.join(out, "android-%s.sqfs" % rel)
     if os.path.exists(sq):
         os.unlink(sq)
