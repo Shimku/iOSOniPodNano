@@ -48,6 +48,7 @@
 #include "backends/graphics/graphics.h"
 #include "backends/mixer/mixer.h"
 #include "backends/fs/posix/posix-fs-factory.h"
+#include "backends/audiocd/default/default-audiocd.h"
 #include "audio/mixer_intern.h"
 #include "graphics/surface.h"
 #include "base/main.h"
@@ -511,6 +512,17 @@ private:
 	pthread_t _t;
 };
 
+/* CD music: the freeware games here are the floppy versions (Drascula's
+ * music is a separate download that needs MP3/Ogg/FLAC, left out); say the
+ * tracks are there, so no "rip your CD" message comes up, and play none */
+class N7AudioCD : public DefaultAudioCDManager {
+public:
+	bool existExtractedCDAudioFiles(uint track) override {
+		(void)track;
+		return true;
+	}
+};
+
 /* ---------------- the system ---------------- */
 struct QEv {
 	Common::Event ev;
@@ -550,6 +562,7 @@ public:
 		_graphicsManager = _gfx = new N7Graphics(_fb, _stride);
 		_mixerManager = _mix = new N7Mixer();
 		_mixerManager->init();
+		_audiocdManager = new N7AudioCD();
 		BaseBackend::initBackend();
 	}
 
@@ -621,8 +634,8 @@ public:
 	void report() {
 		double t = now_s() - _start, c = cpu_s() - _cpu0;
 
-		if (_reported++)
-			return;
+		if (_reported++ || !_gfx)
+			return;	/* once, and only after a game (not for --help) */
 		if (_mix)
 			_mix->stop();
 		printf("scummvm: %u pictures in %.1f s, processor time %.2f s (%.0f%%)\n",

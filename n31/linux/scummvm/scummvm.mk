@@ -42,6 +42,8 @@ $(OUT)/.src-scummvm:
 	  --exclude='scummvm-$(SVM_VER)/dists/*' --exclude='scummvm-$(SVM_VER)/po'
 	tar -C $(OUT) -xJf $(DL)/scummvm-$(SVM_VER).tar.xz $(addprefix scummvm-$(SVM_VER)/engines/,$(SVM_ENGINES)) \
 	  $(addprefix scummvm-$(SVM_VER)/dists/engine-data/,$(SVM_EDATA))
+	# every engine's configure.engine: configure expects to know them all
+	tar -C $(OUT) -xJf $(DL)/scummvm-$(SVM_VER).tar.xz --wildcards 'scummvm-$(SVM_VER)/engines/*/configure.engine'
 	touch $@
 
 $(OUT)/scummvm-sound.o: scummvm/nano7_sound.c sound/nanosnd.h $(SYSROOT)/lib/libc.a

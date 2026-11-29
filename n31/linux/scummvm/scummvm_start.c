@@ -301,9 +301,9 @@ static unsigned mem_available_kb(void)
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
 	*w = 196;
-	*h = 74;
+	*h = 68;
 	*x = 14 + (i % 2) * 208;
-	*y = 56 + (i / 2) * 86;
+	*y = 74 + (i / 2) * 76;
 }
 
 static int choose(const int *found, int n)
@@ -327,7 +327,7 @@ static int choose(const int *found, int n)
 			snprintf(t1, sizeof(t1), "%.*s", (int)(sp - g->title), g->title);
 			snprintf(t2, sizeof(t2), "%s", sp + 1);
 		}
-		text(tx + 10, ty + 12, t1, strlen(t1) > 11 ? 1 : 2, 0xffffff);
+		text(tx + 10, ty + 12, t1, 1, 0xffffff);
 		if (t2[0])
 			text(tx + 10, ty + 26, t2, 1, 0xffffff);
 		text(tx + 10, ty + th - 18, g->licence, 1, 0xd0d0d0);
