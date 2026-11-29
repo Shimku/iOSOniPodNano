@@ -91,6 +91,19 @@ Each one follows what iOS does on the same hardware
   text console on it.
 - `buttons.c`: Home, Power, Play/Pause, Volume +/- as key events, polled
   (same reads as nanort). Holding Home for 2 seconds restarts the iPod.
+- `nano7-cpufreq.c`: the CPU clock for cpufreq (CLKCON +0x00: source and
+  divider bits). It always reports the clock (`scaling_cur_freq`); on an
+  iPod running iOS that is 342 MHz (PLL1 684 / 2). It offers 133 and 342
+  MHz, the two clocks iOS's own frequency scaling uses, and changes the
+  clock only after `echo 1 > /sys/module/nano7_cpufreq/parameters/enable`:
+  how iOS makes the switch (from code in its fast internal RAM, maybe
+  touching other dividers too) is not known, so changes are off by default.
+  684 MHz (PLL1 / 1) is offered only with `nano7_cpufreq.max684=1` on the
+  kernel command line: it appears only as a proposed experiment in
+  NanoEmu's research notes, no iOS, NanoApps or nano7kit code uses it. The
+  governor is `userspace`, so nothing changes by itself; the default is the
+  clock iOS left. Sources: NanoEmu's `docs/research/oc.md` (a device
+  snapshot of the clock registers) and `nano7_power.c`.
 - `touch.c`: the touch screen as a touch input device, polled every 10 ms.
   It uses `n31_touch_transport.c` from this repository (MIT), copied into
   the kernel tree at build time.
@@ -413,6 +426,14 @@ capture), the missing ones are skipped, Play pauses (codec muted) and
 plays again, twelve Vol+ presses stop at -20 dB in the codec's registers,
 Home goes back; the flash file is unchanged. Screenshots in
 `$(OUT)/launcher-test/shots`.
+
+`make cpufreq-test` (NanoEmu, about 30 s): the clock driver reports 342
+MHz with changes off and 133/342 MHz offered; a change is refused while
+off; after `enable`, 133 MHz and back, read from the register, and 684
+MHz is capped at 342; `/proc/cpuinfo` lists `vfpv4`; the flash file is
+unchanged. NanoEmu only records the clock (for its display and heat
+model); it does not run faster or slower, so this checks the register
+handling, not the effect.
 
 `make chat-speed` (NanoEmu with `-icount`, about 5 minutes, same
 `TLLM_MODELS`): the 42M (4-bit table) and the 15M with each engine, same

@@ -367,6 +367,11 @@ launcher-test: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/launcher-test
 	python3 tests/launcher_emu.py $< $(QEMU) $(OUT)/launcher-test
 
+# NanoEmu test of the CPU clock driver (tests/cpufreq_emu.py, about 30 s)
+cpufreq-test: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/cpufreq-test
+	python3 tests/cpufreq_emu.py $< $(QEMU) $(OUT)/cpufreq-test
+
 # NanoEmu test of the Chat tile (tests/chat_emu.py). TLLM_MODELS is a
 # folder with the kit's tllm42M.bin and tllm15M.bin (never in this
 # repository). Screenshots in $(OUT)/chat-test/shots. chat-speed runs the
@@ -388,5 +393,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

@@ -17,5 +17,7 @@ menuconfig ARCH_NANO7
 	  refresher for a framebuffer at a fixed address (used with
 	  simple-framebuffer), restart through the watchdog, and (with
 	  CONFIG_BLOCK) a strictly read-only driver for the iPod's flash, and
-	  (with CONFIG_SND) the headphone output as an ALSA card.
-	  No USB or power management.
+	  (with CONFIG_SND) the headphone output as an ALSA card, and (with
+	  CONFIG_CPU_FREQ) the CPU clock, reported always, changed only when
+	  allowed at run time (nano7-cpufreq.c says why). No USB or other
+	  power management.

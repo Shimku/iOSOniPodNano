@@ -97,6 +97,12 @@
 			reg = <0x3c800000 0x1000>;
 		};
 
+		cpufreq@3c500000 {
+			compatible = "apple,s5l8740-cpufreq";
+			/* CLKCON: CPU clock word and the PLL settings (read) */
+			reg = <0x3c500000 0x100>;
+		};
+
 		buttons@3c900000 {
 			compatible = "apple,s5l8740-buttons";
 			/* I2C1 (PMU), CLKCON, GPIO */

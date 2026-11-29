@@ -2,6 +2,7 @@
 obj-y += timer.o console.o lcd.o buttons.o touch.o n31_touch_transport.o
 obj-$(CONFIG_BLOCK) += nand.o
 obj-$(CONFIG_SND) += audio.o
+obj-$(CONFIG_CPU_FREQ) += nano7-cpufreq.o
 
 # n31_touch_transport.c and IOS7LeoTouchTransport.h are copied in at build
 # time, unchanged, from the iOS kernel tree of this repository (MIT); the N31
