@@ -643,14 +643,18 @@ public:
 		{
 			FILE *st = fopen("/proc/self/status", "r");
 			char k[64];
-			unsigned long v, hwm = 0;
+			unsigned long v, hwm = 0, code = 0;
 
-			while (st && fscanf(st, "%63s", k) == 1)
+			while (st && fscanf(st, "%63s", k) == 1) {
 				if (!strcmp(k, "VmHWM:") && fscanf(st, "%lu", &v) == 1)
 					hwm = v;
+				if (!strcmp(k, "RssShmem:") && fscanf(st, "%lu", &v) == 1)
+					code = v;	/* the program, in /tmp */
+			}
 			if (st)
 				fclose(st);
-			printf("scummvm: peak memory %lu KB\n", hwm);
+			printf("scummvm: peak memory %lu KB, of which the program's code %lu KB, the game %lu KB\n",
+			       hwm, code, hwm - code);
 		}
 		printf("scummvm: used: taps %u, long presses %u, slides %u, buttons %u\n", _taps, _longs,
 		       _slides, _buttons);

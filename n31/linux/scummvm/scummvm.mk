@@ -15,9 +15,10 @@ SVM_SHA256 := cd660b34104da7f85ed0a11b7c6c2320c629bb87ee297935711ebc1e09731f12
 SVM_DIR    := $(OUT)/scummvm-$(SVM_VER)
 SVM_ENGINES := sky queen lure drascula
 SVM_EDATA  := sky.cpt queen.tbl lure.dat drascula.dat
-# the games' own memory (MB), measured in NanoEmu (tests/scummvm_emu.py
-# prints ScummVM's peak); the tile adds the program and BASE_MB
-SVM_MEM    := -DSKY_MB=5 -DQUEEN_MB=5 -DLURE_MB=5 -DDRASCULA_MB=6
+# the games' own memory (MB): ScummVM's peak in NanoEmu less its code
+# (tests/scummvm_emu.py prints both): Sky 4.2, Queen 2.8, Lure 3.2,
+# Drascula 9.6 MB; about 1 MB added. The tile adds the program and BASE_MB.
+SVM_MEM    := -DSKY_MB=5 -DQUEEN_MB=4 -DLURE_MB=4 -DDRASCULA_MB=11
 
 # everything off but what the four games need (AdLib music is built in)
 SVM_CONFIGURE := --host=arm-linux-gnueabi --backend=null --disable-all-engines \

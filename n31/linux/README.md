@@ -35,6 +35,7 @@ in this repository:
 | FAAD2 (`libfaad` only) | 2.11.4 release tag, GPL-2.0-or-later | AAC decoding (fixed point) in `play` and `music` |
 | zlib (the inflate part) | 1.3.1 release, zlib licence | unpacking the iPod's compressed `iTunesCDB` in `music` |
 | Chocolate Doom | 3.1.1 release tag, GPL-2.0 (only `i_oplmusic.c`, `midifile.c`, and the Nuked OPL3 emulator `opl3.c` with `opl_queue.c`) | Doom's music |
+| ScummVM | 2026.4.0 release, GPL-3.0-or-later (only the Sky, Queen, Lure and Drascula engines and what they need) | the `scummvm` tile (packed with xz, unpacked into RAM while a game runs) |
 
 Licences: the programs that use FAAD2 (`play`, `music`) are GPL-2.0-or-later
 as a whole, like the kernel and Doom parts already are; FAAD2's README
@@ -51,7 +52,10 @@ for byte, and the tests and the kit use the same file.
 `LINUX_DL=/some/folder` reuses tarballs that are already downloaded. The
 whole build (musl, busybox, kernel) takes a few minutes; the kernel alone
 about 45 seconds. `tools/musl-cc` turns the bare-metal compiler into a
-Linux one for musl (no separate Linux toolchain is needed).
+Linux one for musl (no separate Linux toolchain is needed); `tools/musl-c++`
+does the same for C++ (ScummVM), with GCC's own `libsupc++` for `new`,
+`delete` and the other run-time support, and `tools/musl-cxxrt.c` for the two
+things that library expects from a C library besides musl.
 
 ## What is in the bundle
 
@@ -183,10 +187,11 @@ serial console and the home screen on the iPod's screen (if the home screen
 fails three times in a row, `term` instead).
 
 - `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
-  on the right), with eight tiles: Shell, Story, Doom, Music on the top
-  row, Paint, Chat, Quake, Settings below. A tap starts the program, and
+  on the right), with nine tiles in three rows: Shell, Story, Doom; Music,
+  Paint, Chat; Quake, ScummVM, Settings. A tap starts the program, and
   the home screen comes back when it ends (Shell, Story, Chat, Music and
-  Settings: Home; Paint: Power; Doom and Quake: quit from their menus).
+  Settings: Home; Paint: Power; Doom and Quake: quit from their menus;
+  ScummVM: Quit in its menu, on Power).
   The top line shows the time since start, free memory, the headphone level
   and whether the iPod's files are there. Like `term`, it hands the screen
   over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,
@@ -548,6 +553,24 @@ kit. Settings and saved games go to `/tmp/quake` (RAM). Needs 22 MB free
 (fits with Bluetooth on or off); otherwise a "Not enough memory" page.
 Details, the controls, the test (`make quake-test`) and the speed numbers:
 `quake/README.md`.
+
+## ScummVM (freeware games optional, untested on a real iPod)
+
+The ScummVM tile runs `scummvm` (`scummvm/`): ScummVM 2026.4.0 (GPL-3.0,
+downloaded and checked at build time) built with only four engines and
+none of the optional libraries, with our own backend for the iPod's screen,
+touch panel, buttons and sound. It plays the four freeware adventures that
+scummvm.org distributes (Beneath a Steel Sky, Flight of the Amazon Queen,
+Lure of the Temptress, Drascula; `make scummvm-games`), which stay on the
+iPod in `Apps/Data/ScummVM/` and are only read; they are not in this
+repository. Touch is the mouse (tap: walk or use; press and hold: right
+click; slide: move the pointer); Power opens ScummVM's menu (save, load,
+quit). Saved games and settings go to `/tmp/scummvm` (RAM). The program is
+kept packed in the RAM disk (1.1 MB) and unpacked into RAM only while a
+game runs, so Chat's 42M model still fits with Bluetooth off. Each game
+needs 11 to 18 MB free (fits with Bluetooth on or off); otherwise a "Not
+enough memory" page. Details, the test (`make scummvm-test`) and the speed
+numbers: `scummvm/README.md`.
 
 ## On a real iPod
 
