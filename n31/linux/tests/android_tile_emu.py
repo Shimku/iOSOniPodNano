@@ -288,8 +288,16 @@ try:
     out = e.run("ls -l /dev/eac", 30) or []
     step("sound_bridge", marks["eacpipe"] and any("/eac" in l for l in out),
          " | ".join(l.strip() for l in out if l.strip())[:120])
-    pw = e.run("dumpsys power", 60) or []
-    pw = " ".join(l.strip() for l in pw if "mStayOnConditions" in l or "mLastScreenOnTime" in l)
+    # stage 1's helper sets stay-on once Android reports boot completed:
+    # check for up to 2 minutes
+    t_pw = e.t()
+    while True:
+        pw = e.run("dumpsys power", 60) or []
+        pw = " ".join(l.strip() for l in pw if "mStayOnConditions" in l or "mLastScreenOnTime" in l)
+        if ("mStayOnConditions=" in pw and "mStayOnConditions=0" not in pw) or e.t() - t_pw > 120:
+            break
+        time.sleep(10)
+    R["screen_on_after_home_s"] = round(e.t() - t_home)
     step("screen_on", "mLastScreenOnTime=0" not in pw and "mStayOnConditions=0" not in pw, pw[:120])
     # the click stage 1 plays once Android is ready (2.2 and up)
     # it comes after "svc power stayon" takes (tried every 5 s), so wait up to 90 s for it

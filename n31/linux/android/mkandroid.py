@@ -381,7 +381,9 @@ def main():
     # research (7.0): SELinux labels from the image's file_contexts as
     # squashfs xattrs; the images for the tile are made without
     labels_on = "--selinux-labels" in sys.argv
-    lean = "--lean" in sys.argv
+    # 4.0 is always lean since run 22:14 (home 58 s instead of 157 s, apps
+    # open, swap not full at home); --lean is kept for trying it elsewhere
+    lean = "--lean" in sys.argv or rel == "4.0"
     url, sha1, inner, fmt, label = RELS[rel]
     z = fetch(url, sha1, os.path.join(dl, "android-sdk"))
     work = os.path.join(out, "work-" + rel)
@@ -509,7 +511,7 @@ def main():
                 drop = drop or (rel >= "4" and base in ("MediaProvider", "DownloadProvider",
                                                         "UserDictionaryProvider", "TelephonyProvider",
                                                         "WallpaperCropper", "PrintSpooler"))
-                # --lean (4.0 experiment, 21:50): also no keyboard, no status
+                # lean (4.0, 21:50): also no keyboard, no status
                 # bar, no backup/search helpers, for memory at home
                 drop = drop or (lean and base in ("LatinIME", "SystemUI", "ApplicationsProvider",
                                                   "SharedStorageBackup", "BackupRestoreConfirmation"))

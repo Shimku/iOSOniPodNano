@@ -18,6 +18,19 @@ against the sha1 that Google lists for each file. By downloading them
 you accept Google's Android SDK licence, as with Android Studio. Do not
 share the image files you make.
 
+WHICH VERSION (emulator results, 64 MB, Bluetooth off)
+- 2.3.7 Gingerbread: try this one first. Home in about 55 s; buttons,
+  touch, sound, Calculator, Settings, Browser (offline) and Clock work.
+- 1.6 Donut: home in about 25 s; buttons, touch and the apps work until
+  memory runs out (the Clock did not open after the Browser). No sound
+  test (there is no sound file in 1.6).
+- 2.2 Froyo: home in about 35 s in most starts; one emulator start of
+  three stopped before the home screen. After the first app it can get
+  very slow.
+- 4.0.4 Ice Cream Sandwich: slow. Home in about 60 s; apps take 10 to
+  25 s to open. To fit, this image has no on-screen keyboard and no
+  status bar.
+
 WHAT IS IN THIS FOLDER
 - copy-android.sh: puts the files on the iPod (plain file copies,
   nothing else), keeps a copy on the Mac of anything it replaces, and
@@ -92,7 +105,7 @@ window as step 0, still in the android-extra folder)
 
 It downloads about 310 MB from Google (into dl/, kept for next time),
 checks each file's sha1, and writes the four images into
-images/iPod/Android/ (about 245 MB together). It needs about 1 GB of
+images/iPod/Android/ (about 240 MB together). It needs about 1 GB of
 free space while it runs (an estimate) and takes a few minutes. The last line should
 be ANDROID_IMAGES_OK. For each image it says whether it is the same
 file as the one tested in the emulator (if it differs, it was still
