@@ -715,9 +715,11 @@ static void answer(const char *prompt, const struct model *m)
 	s = first ? (double)(now_us() - first) / 1e6 : 0;
 	say("\n[%d tokens, %.1f tokens/s; first word after %.1f s]\n", n0,
 	       s > 0 && n0 > 1 ? (n0 - 1) / s : 0.0, first ? (double)(first - t0) / 1e6 : 0.0);
-	if (st.fd >= 0 && t.pos > 0)
-		say("[streamed from flash: %.2f MB per position, %llu reads, %.1f s of reading]\n",
-		    st.bytes / 1048576.0 / t.pos, st.reads, st.us / 1e6);
+	/* each word is one pass over the streamed layers (the prompt is one
+	 * pass too, and gives the first word) */
+	if (st.fd >= 0 && n0 > 0)
+		say("[streamed from flash: %.2f MB per word, %llu reads, %.2f s of reading per word]\n",
+		    st.bytes / 1048576.0 / n0, st.reads, st.us / 1e6 / n0);
 	st.bytes = st.reads = st.us = 0;
 	if (check)
 		say("llm: check %08x tokens %08x (engine %s, %u positions)\n", (unsigned)crc, (unsigned)t.chk,
@@ -856,10 +858,12 @@ int main(int argc, char **argv)
 		use = &builtin;
 	}
 	/* Chat never picks a streamed model by itself; it offers the biggest
-	 * one that fits streamed, if it is bigger than the one in use */
+	 * one that fits streamed, if it is bigger than the one in use (of two
+	 * files of the same model, the one with less to read per word) */
 	for (int i = 0; i < n && !want; i++)
 		if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
-		    ms[i].params > use->params && (!big || ms[i].params > big->params))
+		    ms[i].params > use->params && (!big || ms[i].params > big->params ||
+		    (ms[i].params == big->params && ms[i].layer_kb < big->layer_kb)))
 			big = &ms[i];
 	if (streamed) {
 		speed_note(use, stream_res(use, avail, res_cap));
@@ -919,8 +923,8 @@ int main(int argc, char **argv)
 				if (!open_stream(big, nr)) {
 					use = big;
 					streamed = 1;
-					printf("Now using the %s model. To go back, type: small model\n",
-					       size_name(big, name, sizeof(name)));
+					say("Now using the %s model. To go back, type: small model\n",
+					    size_name(big, name, sizeof(name)));
 					continue;
 				}
 			}
@@ -935,7 +939,7 @@ int main(int argc, char **argv)
 			use = small;
 			if (open_model(small))
 				return 1;
-			printf("\nBack to the %s model.\n", size_name(small, name, sizeof(name)));
+			say("\nBack to the %s model.\n", size_name(small, name, sizeof(name)));
 			continue;
 		}
 		answer(line, use);

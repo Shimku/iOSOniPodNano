@@ -432,6 +432,37 @@ chat-speed: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/chat-speed
 	python3 tests/chat_emu.py $< $(QEMU) $(OUT)/chat-speed $(TLLM_MODELS) --speed
 
+# NanoEmu test of the 110M streamed from flash (tests/llm110_emu.py, both
+# memory levels); TLLM_MODELS also needs tllm110M.bin (mkmodel.py --seq 256
+# of tinyllamas stories110M.bin). llm110-speed: instructions per word with
+# -icount. llm110-ppl: perplexity of the model files on the computer
+# (tools/tllm_ppl.c, the same engine; TINYSTORIES is TinyStories-valid.txt).
+llm110-test: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/llm110-test
+	python3 tests/llm110_emu.py $< $(QEMU) $(OUT)/llm110-test $(TLLM_MODELS)
+
+llm110-speed: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/llm110-speed
+	python3 tests/llm110_emu.py $< $(QEMU) $(OUT)/llm110-speed $(TLLM_MODELS) --speed
+
+TINYSTORIES ?= TinyStories-valid.txt
+PPL_STORIES ?= 200
+llm110-ppl: $(OUT)/tinyllm-emb4/tllm.c
+	rm -rf $(OUT)/llm110-ppl && mkdir -p $(OUT)/llm110-ppl
+	cc -O2 -Wall -Wextra -DTLLM_MAX_PROMPT=1024 -I$(OUT)/tinyllm-emb4 -o $(OUT)/llm110-ppl/tllm_ppl \
+	  tools/tllm_ppl.c $(OUT)/tinyllm-emb4/tllm.c -lm
+	python3 tools/q4all.py $(TLLM_MODELS)/tllm110M.bin $(OUT)/llm110-ppl/tllm110M-q4.bin
+	python3 tools/emb4.py $(TLLM_MODELS)/tllm110M.bin $(OUT)/llm110-ppl/tllm110M-4bit.bin
+	python3 tools/q4all.py $(TLLM_MODELS)/tllm42M.bin $(OUT)/llm110-ppl/tllm42M-q4.bin
+	python3 tools/emb4.py $(TLLM_MODELS)/tllm42M.bin $(OUT)/llm110-ppl/tllm42M-4bit.bin
+	for f in $(OUT)/llm110-ppl/tllm110M-q4.bin $(OUT)/llm110-ppl/tllm42M-q4.bin; do \
+	  $(OUT)/llm110-ppl/tllm_ppl same $$f || exit 1; done
+	for f in $(TLLM_MODELS)/tllm110M.bin $(OUT)/llm110-ppl/tllm110M-4bit.bin $(OUT)/llm110-ppl/tllm110M-q4.bin \
+	  $(TLLM_MODELS)/tllm42M.bin $(OUT)/llm110-ppl/tllm42M-4bit.bin $(OUT)/llm110-ppl/tllm42M-q4.bin \
+	  $(TLLM_MODELS)/tllm15M.bin; do \
+	  $(OUT)/llm110-ppl/tllm_ppl ppl $$f $(TINYSTORIES) $(PPL_STORIES) & done; wait
+	rm -f $(OUT)/llm110-ppl/*.bin
+
 # The Linux part of the Sunday kit (kit/README.md): linux.bin, the Doom WAD
 # (Freedoom, BSD) and the 4-bit 42M Tiny LLM model (tinyllamas, MIT) in the
 # iPod's folder layout under $(KIT)/iPod, their licence texts, and the copy
@@ -479,5 +510,5 @@ clean:
 # Rockbox (optional extra): make rockbox, make rockbox-test
 include rockbox/rockbox.mk
 
-.PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed llm110-test llm110-speed llm110-ppl all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:
