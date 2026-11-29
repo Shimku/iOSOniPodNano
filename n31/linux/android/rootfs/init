@@ -32,11 +32,11 @@ if [ "$ZRAM" -gt 0 ] 2>/dev/null && [ -e /sys/block/zram0 ]; then
 fi
 say "$(cat /lower/android.release 2>/dev/null) from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
 say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
-# Android 1.x draws RGB565 whatever the panel format: swap the 32-bit fb0
+# Android 1.x-2.2 draw RGB565 whatever the panel format: swap the 32-bit fb0
 # for the RAM-backed RGB565 one (kernel/fb565_lite.c), which copies to it.
-case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*)
+case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2.1"*|"Android 2.2"*)
     echo be00000.framebuffer > /sys/bus/platform/drivers/simple-framebuffer/unbind 2>/dev/null
-    echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer for Android 1.x" ;;
+    echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
 umount /proc /sys 2>/dev/null
