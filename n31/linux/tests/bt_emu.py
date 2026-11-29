@@ -265,10 +265,13 @@ try:
         out = e.run("bt on; bt off")
         none_msg = any("no iOS image with the chip patch" in l for l in out)
         e.run("mkdir -p /tmp/iostest /tmp/hm && cp '/mnt/ipod/iOS/iOS 0.0 test.img' /tmp/iostest/iOS-test.img"
-              " && mount -t hfsplus -o loop /tmp/iostest/iOS-test.img /tmp/hm"
+              # a writable loop mount fails while mount itself holds the loop
+              # device open for writing (newer kernels), so attach it first
+              " && L=$(losetup -f) && losetup $L /tmp/iostest/iOS-test.img"
+              " && mount -t hfsplus $L /tmp/hm"
               " && mkdir -p /tmp/hm/usr/share/firmware/bluetooth"
               " && cp /mnt/ipod/Test/standin.hcd /tmp/hm/usr/share/firmware/bluetooth/bcm2076b1_patchram.hcd"
-              " && umount /tmp/hm")
+              " && umount /tmp/hm && losetup -d $L")
         mark = len(e.all())
         out = e.run("BT_IOS_DIR=/tmp/iostest bt on")
         launched = wait_log(e, "patchram: %d Write_RAM records, %d bytes, launched" % (n_rec, n_bytes), 10)
