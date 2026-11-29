@@ -274,6 +274,13 @@ try:
     R["marks"] = marks
     step("android_home", home, "home %.0f s after Start (%.0f s after power on)" % (t_home - t_start, t_home))
     if not home:
+        # what is everything waiting on (2.2 run 20:15 stalled on
+        # "MountService: Waiting too long for mReady", vold not answering)
+        out = e.run("for p in /proc/[0-9]*; do echo \"ps: ${p#/proc/} $(cat $p/cmdline) $(cat $p/wchan) $(cat $p/stat)\"; done", 90) or []
+        R["stall_ps"] = [l.strip()[:200] for l in out if l.startswith("ps: ")]
+        for l in R["stall_ps"]:
+            if any(k in l for k in ("vold", "system_server", "zygote", "servicemanager", "mediaserver")):
+                print("  stall:", l[:160])
         raise SystemExit
     time.sleep(20)
     e.shot("05-android-home")

@@ -381,6 +381,7 @@ def main():
     # research (7.0): SELinux labels from the image's file_contexts as
     # squashfs xattrs; the images for the tile are made without
     labels_on = "--selinux-labels" in sys.argv
+    lean = "--lean" in sys.argv
     url, sha1, inner, fmt, label = RELS[rel]
     z = fetch(url, sha1, os.path.join(dl, "android-sdk"))
     work = os.path.join(out, "work-" + rel)
@@ -508,6 +509,10 @@ def main():
                 drop = drop or (rel >= "4" and base in ("MediaProvider", "DownloadProvider",
                                                         "UserDictionaryProvider", "TelephonyProvider",
                                                         "WallpaperCropper", "PrintSpooler"))
+                # --lean (4.0 experiment, 21:50): also no keyboard, no status
+                # bar, no backup/search helpers, for memory at home
+                drop = drop or (lean and base in ("LatinIME", "SystemUI", "ApplicationsProvider",
+                                                  "SharedStorageBackup", "BackupRestoreConfirmation"))
                 if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider")):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
@@ -542,12 +547,20 @@ def main():
             # here (7.0 run 21:17: only ueventd, healthd and the console ran)
             open(os.path.join(root, "init.genericdtbasedsystem.rc"), "a").write(
                 "\nimport /system/etc/init\n")
+        if rel >= "7":
+            # 7.0 init sets ro.hardware "unknown" here and imports
+            # /init.unknown.rc (run 21:17: "could not import file
+            # '/init.unknown.rc'"), so the same file under that name too
+            shutil.copy(os.path.join(root, "init.genericdtbasedsystem.rc"), os.path.join(root, "init.unknown.rc"))
+            # research: init's own messages (service starts, exits, parse errors)
+            # on the console; 7.0 prints nothing at its default level
+            open(os.path.join(root, "init.unknown.rc"), "a").write("\non early-init\n    loglevel 7\n")
         notes.append("added /init.genericdtbasedsystem.rc (EXTERNAL_STORAGE)")
     # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
     # fill 24 MB of swap before the launcher draws (4.0 run, 16:17); 2.3 and
     # 2.2 in the tile too (2.3 home 55 s with swap full; 2.2 at home: swap
     # 0 of 24 MB free, 3.4 MB available, run 20:05)
-    open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "2.2" else "40") + "\n")
+    open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "2.2" else "56" if lean else "40") + "\n")
     sq = os.path.join(out, "android-%s.sqfs" % rel)
     if os.path.exists(sq):
         os.unlink(sq)
