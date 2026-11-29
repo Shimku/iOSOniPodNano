@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * RGB565 fb0 for Android 1.5/1.6, whose SurfaceFlinger (EGLDisplaySurface)
- * always draws 16-bit pixels, in front of the nano's 32-bit (x8r8g8b8)
+ * RGB565 fb0 for Android 1.5 to 2.2, whose SurfaceFlinger / gralloc
+ * draw 16-bit pixels, in front of the nano's 32-bit (x8r8g8b8)
  * simple-framebuffer. Off until "1" is written to
  * /sys/module/fb565_lite/parameters/enable (Android stage 1 does it for
  * those releases after unbinding simple-framebuffer, so this becomes fb0).

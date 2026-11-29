@@ -52,7 +52,7 @@ diff -ru a/drivers/android/Kconfig b/drivers/android/Kconfig
 +	depends on FB && OF
 +	select FB_SYSMEM_HELPERS
 +	help
-+	  Android 1.5/1.6 SurfaceFlinger draws RGB565 whatever the panel
++	  Android 1.5 to 2.2 SurfaceFlinger draws RGB565 whatever the panel
 +	  format. Writing 1 to /sys/module/fb565_lite/parameters/enable
 +	  (Android stage 1 does it for those releases, after unbinding
 +	  simple-framebuffer) registers an RGB565 fb0 in RAM that a kernel

@@ -187,7 +187,8 @@ def main():
             for f in sorted(os.listdir(appdir)):
                 base = f.rsplit(".", 1)[0]
                 p = os.path.join(appdir, f)
-                if base not in KEEP_APPS:
+                # 2.1/2.2 LatinIME dies without the contacts provider (2.3 checks)
+                if base not in KEEP_APPS and not (rel in ("2.1", "2.2") and base == "ContactsProvider"):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
                         gone.append(sub + "/" + base)
