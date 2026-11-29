@@ -1,0 +1,31 @@
+#!/bin/sh
+# C compiler for Rockbox on the iPod nano Linux: the bare-metal arm-none-eabi
+# GCC plus musl built as a shared library into $RBSYS (ARMv7-A, soft float).
+# Rockbox as a Linux program loads its codecs with dlopen(), so the program
+# is linked against musl's libc.so (/lib/ld-musl-arm.so.1 on the iPod) and
+# the codecs are shared objects.
+CROSS=${CROSS:-arm-none-eabi-}
+: "${RBSYS:?RBSYS (the shared musl sysroot) is not set}"
+ARCHF="-march=armv7-a -marm -mfloat-abi=soft -D__linux__ -D__linux -D__unix__ -D__unix"
+GCCINC=$(${CROSS}gcc $ARCHF -print-file-name=include)
+LIBGCC=$(${CROSS}gcc $ARCHF -print-libgcc-file-name)
+link=1
+shared=0
+for a in "$@"; do
+    case "$a" in
+        -c|-S|-E|-M|-MM|-r|-nostdlib) link=0 ;;
+        -shared) shared=1 ;;
+        -print-*|-dumpversion|-dumpfullversion|-dumpmachine|-v|--version)
+            exec ${CROSS}gcc $ARCHF "$@" ;;
+    esac
+done
+CC="${CROSS}gcc $ARCHF -nostdinc -isystem $RBSYS/include -isystem $GCCINC"
+if [ $link = 1 ] && [ $shared = 1 ]; then
+    exec $CC -nostdlib "$@" -L"$RBSYS/lib" -lc "$LIBGCC"
+fi
+if [ $link = 1 ]; then
+    exec $CC -nostdlib -Wl,-dynamic-linker,/lib/ld-musl-arm.so.1 -Wl,-Ttext-segment=0x10000 \
+        -Wl,-z,noexecstack "$RBSYS/lib/crt1.o" "$RBSYS/lib/crti.o" "$@" \
+        -L"$RBSYS/lib" -Wl,--start-group -lc "$LIBGCC" -Wl,--end-group "$RBSYS/lib/crtn.o"
+fi
+exec $CC "$@"
