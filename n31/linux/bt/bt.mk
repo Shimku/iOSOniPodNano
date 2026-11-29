@@ -24,3 +24,12 @@ $(OUT)/btscan: bt/btscan.c $(OUT)/bt-built
 
 # the lines for initramfs.list
 BT_LIST = sed "s|@BT@|$(CURDIR)/bt|g; s|@OUT@|$(OUT)|g; s|@ROOT@|$(BT_ROOT)|g" bt/files.list
+
+# NanoEmu test (tests/bt_emu.py): Settings, scan, pair, sound and its
+# ceiling, wired fallback, off, a stand-in patch file, and Rockbox playing to
+# the headphones. Screenshots in $(OUT)/bt-test/shots.
+bt-test: $(OUT)/linux-nano7.bin $(OUT)/rockbox-nano7.bin
+	rm -rf $(OUT)/bt-test
+	python3 tests/bt_emu.py $(OUT)/linux-nano7.bin $(QEMU) $(OUT)/bt-test $(OUT)/rockbox-nano7.bin
+
+.PHONY: bt-test

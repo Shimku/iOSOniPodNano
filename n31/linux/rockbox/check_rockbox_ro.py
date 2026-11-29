@@ -26,12 +26,13 @@ import sys
 # C library functions Rockbox may use directly: memory, strings, threads,
 # time, signals, reading files and folders, and fd-level calls on files
 # that were opened through the guard (write, ftruncate, fsync) or on the
-# framebuffer, sound and input devices (ioctl, mmap).
+# framebuffer, sound and input devices (ioctl, mmap); access and fcntl
+# (F_SETFL) for the Bluetooth sound FIFO in nanosnd.h.
 ALLOWED = set("""
 __dlsym_time64 __errno_location __fstat_time64 __gmtime64_r __libc_start_main
 __localtime64_r __lstat_time64 __mktime64 __stat_time64 __time64
-__timer_settime64 _exit atoi atol calloc close closedir dirfd div dlclose
-dlopen fclose fflush fgets fprintf free fscanf fsync ftruncate get_nprocs
+__timer_settime64 _exit access atoi atol calloc close closedir dirfd div dlclose
+dlopen fcntl fclose fflush fgets fprintf free fscanf fsync ftruncate get_nprocs
 ioctl ispunct isxdigit longjmp lseek malloc memccpy memchr memcmp memcpy
 memmove memset mmap opendir printf pthread_cond_signal pthread_cond_wait
 pthread_create pthread_kill pthread_mutex_lock pthread_mutex_unlock

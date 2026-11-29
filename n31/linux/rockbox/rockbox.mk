@@ -89,12 +89,13 @@ $(RBROOT)/.stamp: $(RBBUILD)/.built
 	touch $@
 
 $(OUT)/rockbox-initramfs.list: rockbox/files.list rockbox/init rockbox/mklist.sh $(RBROOT)/.stamp \
-		$(BBSRC)/busybox $(RBSYS)/lib/libc.so
+		$(BBSRC)/busybox $(RBSYS)/lib/libc.so $(BT_DEPS)
 	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/rockbox/init#; \
 	  s#@LIBC@#$(RBSYS)/lib/libc.so#; s#@ROCKBOX@#$(RBROOT)/rockbox#" rockbox/files.list > $@.tmp
 	sh rockbox/mklist.sh $(RBROOT)/.rockbox /usr/share/rockbox/.rockbox > $@.rb
 	echo "dir /usr/share/rockbox/.rockbox 755 0 0" >> $@.tmp
-	cat $@.rb >> $@.tmp && rm $@.rb && mv $@.tmp $@
+	cat $@.rb >> $@.tmp && rm $@.rb
+	$(BT_LIST) >> $@.tmp && mv $@.tmp $@
 
 # the same kernel and settings as linux-nano7.bin, with this file system
 $(RBKOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/rockbox-initramfs.list

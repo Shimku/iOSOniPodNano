@@ -26,6 +26,22 @@ done
 # fonts: a RAM folder, so Rockbox can keep its glyph caches next to them
 mkdir -p /tmp/rbroot/.rockbox/fonts
 ln -s /usr/share/rockbox/.rockbox/fonts/* /tmp/rbroot/.rockbox/fonts/
+# Bluetooth headphones (n31/linux/bt), off unless the iPod has the file
+# iOS/rockbox-bluetooth.txt (made on the computer) with the headphones'
+# address on its first line: then they are paired and connected (put them
+# in pairing mode) before Rockbox starts, and Rockbox plays there. Nothing
+# is written to the iPod; the pairing is in RAM only.
+BTFILE=/mnt/ipod/iOS/rockbox-bluetooth.txt
+if [ -f $BTFILE ]; then
+    BTADDR=$(head -1 $BTFILE | tr -d ' \r' | grep -E -x '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}')
+    if [ -n "$BTADDR" ]; then
+        echo "Bluetooth: connecting to $BTADDR ..." > /dev/tty1
+        { bt on && bt pair $BTADDR; } </dev/null >/dev/hvc0 2>&1 ||
+            echo "rockbox-init: Bluetooth headphones not connected; wired output" >/dev/hvc0
+    else
+        echo "rockbox-init: $BTFILE has no address on its first line" >/dev/hvc0
+    fi
+fi
 # Rockbox on the screen. "Power off" (hold Power) ends it and the iPod
 # restarts; if it stops by itself it is started again (three quick
 # failures: the text console and the serial shell stay).

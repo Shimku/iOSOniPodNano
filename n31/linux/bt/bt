@@ -20,6 +20,9 @@ FWP=/sys/module/firmware_class/parameters/path
 FWDIR=/tmp/btfw
 IMG=/tmp/btfw/ios
 HCD=usr/share/firmware/bluetooth/bcm2076b1_patchram.hcd
+# Test only (tests/bt_emu.py): another folder of iOS images, as the test
+# volume cannot hold one with the patch file.
+IOSDIR=${BT_IOS_DIR:-/mnt/ipod/iOS}
 RUN=/tmp/bt
 HCI=/org/bluez/hci0
 
@@ -34,6 +37,22 @@ prop() {    # prop PATH IFACE NAME TYPE:VALUE
 }
 devpath() { echo "$HCI/dev_$(echo "$1" | tr ':a-f' '_A-F')"; }
 
+# bluetoothd knows a device only after a scan saw it (pairings are in RAM)
+known() {
+    DTIMEOUT=5000 dsend org.bluez "$(devpath "$1")" org.freedesktop.DBus.Properties.Get \
+        string:org.bluez.Device1 string:Address >/dev/null 2>&1
+}
+find_dev() {
+    known "$1" && return 0
+    say "looking for $1 ..."
+    for s in 6 10; do
+        btscan $s >/dev/null 2>&1
+        known "$1" && return 0
+    done
+    say "$1 not found (switched on, in pairing mode, close by?)"
+    return 1
+}
+
 running() { [ -f $RUN/on ]; }
 
 fw_release() {
@@ -45,7 +64,7 @@ fw_release() {
 fw_find() {
     mkdir -p $FWDIR/brcm $IMG
     fw_release
-    for img in /mnt/ipod/iOS/*.img; do
+    for img in "$IOSDIR"/*.img; do
         [ -f "$img" ] || continue
         mount -t hfsplus -o ro,loop "$img" $IMG 2>/dev/null || continue
         if [ -f $IMG/$HCD ]; then
@@ -214,6 +233,7 @@ devices) need_on; devices ;;
 pair)
     need_on
     [ -n "$2" ] || { echo "usage: bt pair ADDRESS"; exit 2; }
+    find_dev "$2" || exit 1
     d=$(devpath "$2")
     if ! out=$(dsend org.bluez "$d" org.bluez.Device1.Pair 2>&1) && \
        ! echo "$out" | grep -q AlreadyExists; then
@@ -229,6 +249,7 @@ pair)
 connect)
     need_on
     [ -n "$2" ] || { echo "usage: bt connect ADDRESS"; exit 2; }
+    find_dev "$2" || exit 1
     if ! out=$(dsend org.bluez "$(devpath "$2")" org.bluez.Device1.Connect 2>&1); then
         say "connecting to $2 failed: $(echo "$out" | tail -1)"
         exit 1

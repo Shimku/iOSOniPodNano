@@ -58,6 +58,10 @@ static const char *const rw_devices[] = {
     "/dev/fb0", "/dev/tty1", "/dev/snd/pcmC0D0p", "/dev/snd/controlC0", NULL
 };
 
+/* the Bluetooth headphones' sound FIFO (n31/linux/bt/btpcm.c, through
+ * nanosnd.h): this exact name, write-only, and only when it is a FIFO */
+static const char bt_fifo[] = "/tmp/bt/pcm";
+
 unsigned long nano7_ro_refused;
 
 static void refused(const char *what, const char *path)
@@ -137,11 +141,22 @@ static int open_writes(int flags)
     return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND));
 }
 
+static int bt_fifo_ok(const char *path, int flags)
+{
+    struct stat st;
+
+    return path && !strcmp(path, bt_fifo) && (flags & O_ACCMODE) == O_WRONLY &&
+           !(flags & (O_CREAT | O_TRUNC | O_APPEND)) && lstat(path, &st) == 0 &&
+           S_ISFIFO(st.st_mode);
+}
+
 static int open_ok(const char *path, int flags)
 {
     if (!open_writes(flags))
         return 1;
     if (path && !(flags & (O_CREAT | O_TRUNC | O_APPEND)) && device_ok(path))
+        return 1;
+    if (bt_fifo_ok(path, flags))
         return 1;
     return path_ok(path);
 }
@@ -159,7 +174,17 @@ int __wrap_open(const char *path, int flags, ...)
         refused("open", path);
         return -1;
     }
-    return __real_open(path, flags, mode);
+    int fd = __real_open(path, flags, mode);
+    if (fd >= 0 && path && !strcmp(path, bt_fifo) && open_writes(flags)) {
+        /* still the FIFO once open (not swapped for a file meanwhile) */
+        struct stat st;
+        if (fstat(fd, &st) < 0 || !S_ISFIFO(st.st_mode)) {
+            close(fd);
+            refused("open", path);
+            return -1;
+        }
+    }
+    return fd;
 }
 
 int __real_openat(int dirfd, const char *path, int flags, ...);

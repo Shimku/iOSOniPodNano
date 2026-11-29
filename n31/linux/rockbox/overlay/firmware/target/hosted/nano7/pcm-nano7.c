@@ -22,7 +22,9 @@
  * n31/linux/kernel/arch/arm/mach-nano7/audio.c) with the small ALSA client
  * nanosnd.h from n31/linux/sound (copied next to this file at build time).
  * A thread takes Rockbox's buffers and writes them to the card, in the
- * style of pcm-ibasso.c.
+ * style of pcm-ibasso.c. When Bluetooth headphones were connected before
+ * Rockbox started (rockbox/init), nanosnd.h sends the sound there instead
+ * (n31/linux/bt), and back to the card if they go away.
  */
 #include <pthread.h>
 #include <signal.h>
@@ -85,6 +87,17 @@ static void *pcm_thread_run(void *unused)
         pcm_play_dma_status_callback(PCM_DMAST_STARTED);
 
         if (nsnd_write(&snd, pcm_buf, pcm_buf_size / 4) < 0) {
+            /* Bluetooth headphones gone ("bt" removed the route): back
+             * to the wired card (an exact device name, so the read-only
+             * guard needs no folder lookup on this thread) */
+            if (snd.bt && access(NSND_BT_ROUTE, F_OK)) {
+                pthread_mutex_lock(&dma_mtx);
+                unsigned int rate = snd_rate;
+                nsnd_close(&snd, 0);
+                if (nsnd_open(&snd, rate, PERIOD_FRAMES, PERIODS) < 0)
+                    snd.fd = -1;
+                pthread_mutex_unlock(&dma_mtx);
+            }
             usleep(10000);
             continue;
         }
