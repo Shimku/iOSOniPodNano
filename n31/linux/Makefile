@@ -152,6 +152,11 @@ $(TLLM_DIR)/model-260K.bin: $(OUT)/.src-tinyllm
 $(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(TLLM_DIR) -o $@ $< $(TLLM_DIR)/tllm.c
 
+# llm: Tiny LLM with a prompt (the Chat tile)
+$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/.src-tinyllm $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(TLLM_DIR) -I$(OUT) -Iinitramfs -o $@ $< $(TLLM_DIR)/tllm.c
+	$(CROSS)strip $@
+
 # ---- Doom (doomgeneric + doom/doom_nano7.c) ----
 $(OUT)/.src-doomgeneric:
 	$(call fetch,$(DOOMGEN_URL),$(DOOMGEN_SHA256))
@@ -268,8 +273,8 @@ $(OUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Isound -o $@ $<
 	$(CROSS)strip $@
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(OUT)/music $(TLLM_DIR)/model-260K.bin
-	sed "s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin
+	sed "s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list

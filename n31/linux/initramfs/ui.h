@@ -30,7 +30,7 @@ static uint32_t *ui_fb, *ui_back;
 static int ui_stride;
 static size_t ui_len;
 
-static int ui_open(void)
+static __attribute__((unused)) int ui_open(void)
 {
 	struct fb_var_screeninfo v;
 	struct fb_fix_screeninfo f;
@@ -49,7 +49,7 @@ static int ui_open(void)
 	return ui_back ? 0 : -1;
 }
 
-static void ui_flush(void)
+static __attribute__((unused)) void ui_flush(void)
 {
 	memcpy(ui_fb, ui_back, (size_t)ui_stride * 4 * 432);
 }
@@ -60,7 +60,7 @@ static inline void ui_px(int x, int y, uint32_t c)
 		ui_back[x * ui_stride + (239 - y)] = c;
 }
 
-static void ui_rect(int x, int y, int w, int h, uint32_t c)
+static __attribute__((unused)) void ui_rect(int x, int y, int w, int h, uint32_t c)
 {
 	for (int i = x < 0 ? 0 : x; i < x + w && i < VW; i++) {
 		uint32_t *col = ui_back + i * ui_stride;
@@ -71,7 +71,7 @@ static void ui_rect(int x, int y, int w, int h, uint32_t c)
 }
 
 /* a filled rectangle with rounded corners (radius r) */
-static void ui_round(int x, int y, int w, int h, int r, uint32_t c)
+static __attribute__((unused)) void ui_round(int x, int y, int w, int h, int r, uint32_t c)
 {
 	for (int j = 0; j < h; j++) {
 		int in = 0, dy = j < r ? r - j : j >= h - r ? j - (h - r - 1) : 0;
@@ -84,7 +84,7 @@ static void ui_round(int x, int y, int w, int h, int r, uint32_t c)
 	}
 }
 
-static void ui_glyph(int x, int y, unsigned char ch, int s, uint32_t fg)
+static __attribute__((unused)) void ui_glyph(int x, int y, unsigned char ch, int s, uint32_t fg)
 {
 	const unsigned char *g = font8x8 + ch * 8;
 
@@ -122,7 +122,7 @@ static const char *ui_next(const char *s, unsigned char *out)
 }
 
 /* text at scale s, cut to max_w pixels (with ".." when cut); returns width */
-static int ui_text(int x, int y, const char *s, int sc, uint32_t fg, int max_w)
+static __attribute__((unused)) int ui_text(int x, int y, const char *s, int sc, uint32_t fg, int max_w)
 {
 	int x0 = x, cw = 8 * sc;
 
@@ -142,7 +142,7 @@ static int ui_text(int x, int y, const char *s, int sc, uint32_t fg, int max_w)
 	return x - x0;
 }
 
-static int ui_text_w(const char *s, int sc)
+static __attribute__((unused)) int ui_text_w(const char *s, int sc)
 {
 	int n = 0;
 	unsigned char c;
@@ -154,12 +154,12 @@ static int ui_text_w(const char *s, int sc)
 	return n * 8 * sc;
 }
 
-static void ui_text_c(int cx, int y, const char *s, int sc, uint32_t fg)
+static __attribute__((unused)) void ui_text_c(int cx, int y, const char *s, int sc, uint32_t fg)
 {
 	ui_text(cx - ui_text_w(s, sc) / 2, y, s, sc, fg, 0);
 }
 
-static int ui_input(const char *want)
+static __attribute__((unused)) int ui_input(const char *want)
 {
 	char path[32], name[64];
 
@@ -179,7 +179,7 @@ static int ui_input(const char *want)
 	return -1;
 }
 
-static void ui_drain(int fd)
+static __attribute__((unused)) void ui_drain(int fd)
 {
 	struct input_event e;
 
@@ -194,7 +194,7 @@ struct ui_touch {
 };
 
 /* feeds one event; returns 1 on a SYN (x, y, down and was are then valid) */
-static int ui_touch_event(struct ui_touch *t, const struct input_event *e)
+static __attribute__((unused)) int ui_touch_event(struct ui_touch *t, const struct input_event *e)
 {
 	if (e->type == EV_ABS && e->code == ABS_X)
 		t->tx = e->value;
@@ -209,7 +209,7 @@ static int ui_touch_event(struct ui_touch *t, const struct input_event *e)
 	return 1;
 }
 
-static unsigned long ui_ms(void)
+static __attribute__((unused)) unsigned long ui_ms(void)
 {
 	struct timespec ts;
 

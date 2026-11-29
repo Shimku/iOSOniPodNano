@@ -172,7 +172,8 @@ def wait_n(e, pat, n, t):
     return False
 
 
-TILES = {"Shell": (76, 76), "Story": (214, 76), "Doom": (352, 76), "Music": (145, 172), "Paint": (283, 172)}
+TILES = {"Shell": (76, 76), "Story": (214, 76), "Doom": (352, 76), "Music": (76, 172), "Paint": (214, 172),
+         "Chat": (352, 172)}
 
 
 def mean(path, box):

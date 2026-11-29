@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: MIT
+/*
+ * llm: type a prompt on the on-screen keyboard, Tiny LLM writes on from
+ * it, word by word, with the speed shown after each answer. Runs in term
+ * (the Chat tile on the home screen starts "term llm"; busybox already
+ * has a "chat" command, for modems).
+ *
+ * The models are TinyStories models (karpathy/tinyllamas, MIT): they write
+ * children's stories, so "chat" here means the model carries on from what
+ * you typed; it does not follow instructions or remember earlier turns.
+ *
+ * Which model: the biggest Tiny LLM model file in /mnt/ipod/Apps/Data/TinyLLM/
+ * (the Tiny LLM app's folder on the iPod, read-only) that fits in memory,
+ * else the small 260K model built into Linux. "Fits" is the low-memory
+ * rule Doom uses: the model file, its work memory and 6 MB to spare must
+ * all be inside MemAvailable before it is opened. Models that do not fit
+ * are named and skipped. When a model was asked for (llm -m FILE), or the
+ * iPod has models and none fits, a full-screen "Not enough memory" page
+ * says what was needed and what is free; Play then uses the built-in model,
+ * Home goes back.
+ *
+ *   llm                  pick as above
+ *   llm -m FILE         this model only
+ *   llm -l               list the models found and whether they fit
+ *   llm -p TEXT          one answer to TEXT, no keyboard (tests, serial shell)
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "tllm.h"
+#include "ui.h"
+
+#define BUILTIN   "/usr/share/tinyllm/model.bin"
+#define IPOD_DIR  "/mnt/ipod/Apps/Data/TinyLLM"
+#define SPARE_KB  (6u * 1024u)	/* the low-memory rule: 6 MB left over */
+#define MAXM      16
+
+struct model {
+	char path[300];
+	TllmInfo info;
+	unsigned long need_kb;		/* file + work */
+	double params;
+};
+
+static unsigned long mem_available_kb(void)
+{
+	FILE *f = fopen("/proc/meminfo", "r");
+	char k[64];
+	unsigned long v = 0, kb = 0;
+
+	if (!f)
+		return 0;
+	while (fscanf(f, "%63s %lu kB", k, &v) == 2)
+		if (!strcmp(k, "MemAvailable:")) {
+			kb = v;
+			break;
+		}
+	fclose(f);
+	return kb;
+}
+
+/* reads and checks the 64-byte header only */
+static int probe(const char *path, struct model *m)
+{
+	uint8_t h[TLLM_HEADER];
+	struct stat st;
+	int fd = open(path, O_RDONLY), ok;
+
+	if (fd < 0)
+		return -1;
+	ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && read(fd, h, sizeof(h)) == (ssize_t)sizeof(h) &&
+	     tllm_check(h, (uint32_t)st.st_size, &m->info) == TLLM_OK;
+	close(fd);
+	if (!ok)
+		return -1;
+	snprintf(m->path, sizeof(m->path), "%s", path);
+	m->need_kb = ((unsigned long)m->info.file_bytes + m->info.work_bytes + 1023) / 1024;
+	m->params = (double)m->info.vocab * m->info.dim + (double)m->info.n_layers *
+		    (2.0 * m->info.dim * m->info.dim +
+		     2.0 * m->info.dim * (m->info.dim * m->info.n_kv_heads / m->info.n_heads) +
+		     3.0 * m->info.dim * m->info.hidden);
+	return 0;
+}
+
+static const char *size_name(const struct model *m, char *b, size_t n)
+{
+	if (m->params >= 1e6)
+		snprintf(b, n, "%.0fM", m->params / 1e6);
+	else
+		snprintf(b, n, "%.0fK", m->params / 1e3);
+	return b;
+}
+
+static int by_need_desc(const void *a, const void *b)
+{
+	const struct model *x = a, *y = b;
+
+	return x->need_kb < y->need_kb ? 1 : x->need_kb > y->need_kb ? -1 : 0;
+}
+
+static int find_models(struct model *ms)
+{
+	DIR *d = opendir(IPOD_DIR);
+	struct dirent *e;
+	int n = 0;
+
+	while (d && (e = readdir(d)) && n < MAXM) {
+		char p[300];
+
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(p, sizeof(p), "%s/%s", IPOD_DIR, e->d_name);
+		if (!probe(p, &ms[n]))
+			n++;
+	}
+	if (d)
+		closedir(d);
+	qsort(ms, n, sizeof(*ms), by_need_desc);
+	return n;
+}
+
+/* ---- the "Not enough memory" page (term hands over the screen) ---- */
+static int term_pid;
+
+static void term_signal(int s)
+{
+	if (term_pid > 0)
+		kill(term_pid, s);
+}
+
+/* returns 1 for Play (use the built-in model), 0 for Home or Power */
+static int no_memory_page(const struct model *m, unsigned long avail_kb)
+{
+	char a[96], b[96], c[96], name[16];
+	FILE *pf = fopen("/tmp/term.pid", "r");
+	int bt, r = 0;
+
+	printf("llm: not enough memory for %s (needs %lu KB + %u KB to spare, %lu KB available)\n",
+	       m->path, m->need_kb, SPARE_KB, avail_kb);
+	fflush(stdout);
+	if (pf) {
+		if (fscanf(pf, "%d", &term_pid) != 1)
+			term_pid = 0;
+		fclose(pf);
+	}
+	if (ui_open() < 0)
+		return 0;
+	bt = ui_input("buttons");
+	term_signal(SIGUSR1);
+	usleep(100000);
+	ui_rect(0, 0, VW, VH, 0xff101010u);
+	ui_rect(0, 0, VW, 6, 0xffffb000u);
+	ui_text(16, 24, "Not enough memory", 2, 0xffffb000u, 0);
+	snprintf(a, sizeof(a), "The %s Tiny LLM model needs %.1f MB", size_name(m, name, sizeof(name)),
+		 m->need_kb / 1024.0);
+	snprintf(b, sizeof(b), "plus %u MB to spare. Free now: %.1f MB.", SPARE_KB / 1024, avail_kb / 1024.0);
+	snprintf(c, sizeof(c), "Short by %.1f MB.", ((double)m->need_kb + SPARE_KB - avail_kb) / 1024.0);
+	ui_text(16, 64, a, 1, 0xffe6edf3u, VW - 32);
+	ui_text(16, 80, b, 1, 0xffe6edf3u, VW - 32);
+	ui_text(16, 96, c, 1, 0xffe6edf3u, VW - 32);
+	ui_text(16, 124, "Nothing was loaded. Closing other programs or", 1, 0xff8b949eu, VW - 32);
+	ui_text(16, 140, "restarting Linux can free memory.", 1, 0xff8b949eu, VW - 32);
+	ui_text(16, 184, "Play: chat with the small built-in model", 1, 0xffe6edf3u, VW - 32);
+	ui_text(16, 200, "Home: back", 1, 0xffe6edf3u, VW - 32);
+	ui_flush();
+	for (;;) {
+		struct pollfd p = { bt, POLLIN, 0 };
+		struct input_event e;
+
+		if (bt < 0 || poll(&p, 1, -1) < 0)
+			break;
+		if (read(bt, &e, sizeof(e)) != sizeof(e) || e.type != EV_KEY || e.value != 1)
+			continue;
+		if (e.code == KEY_PLAYPAUSE) {
+			r = 1;
+			break;
+		}
+		if (e.code == KEY_HOME || e.code == KEY_POWER)
+			break;
+	}
+	ui_rect(0, 0, VW, VH, 0xff000000u);
+	ui_flush();
+	term_signal(SIGUSR2);
+	printf("llm: %s\n", r ? "using the built-in model" : "back");
+	fflush(stdout);
+	return r;
+}
+
+/* ---- the model ---- */
+static Tllm t;
+
+static int open_model(const struct model *m)
+{
+	int fd = open(m->path, O_RDONLY);
+	const uint8_t *file;
+	uint8_t *work;
+	int rc;
+
+	if (fd < 0)
+		return -1;
+	file = mmap(0, m->info.file_bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (file == MAP_FAILED)
+		return -1;
+	work = malloc(m->info.work_bytes);
+	rc = work ? tllm_open_split(&t, file, m->info.file_bytes, work, m->info.work_bytes) : TLLM_E_ARENA;
+	if (rc) {
+		printf("llm: %s cannot be used (code %d)\n", m->path, rc);
+		free(work);
+		munmap((void *)file, m->info.file_bytes);
+		return -1;
+	}
+	return 0;
+}
+
+static uint64_t now_us(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+static void answer(const char *prompt, const struct model *m)
+{
+	uint64_t t0, first = 0;
+	double s;
+	int r, n0;
+
+	tllm_begin(&t, prompt, (now_us() << 16) ^ (uint64_t)getpid(), 0.8f, 0.9f, (int)m->info.seq_len);
+	t0 = now_us();
+	while ((r = tllm_step(&t)) != TLLM_DONE)
+		if (r == TLLM_TOKEN) {
+			if (!t.is_prompt && !first)
+				first = now_us();
+			if (!t.is_prompt) {
+				fputs(t.piece, stdout);
+				fflush(stdout);
+			}
+		}
+	n0 = t.generated;
+	s = first ? (double)(now_us() - first) / 1e6 : 0;
+	printf("\n[%d tokens, %.1f tokens/s; first word after %.1f s]\n", n0,
+	       s > 0 && n0 > 1 ? (n0 - 1) / s : 0.0, first ? (double)(first - t0) / 1e6 : 0.0);
+	fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+	struct model ms[MAXM], builtin, *use = NULL;
+	const char *want = NULL, *once = NULL;
+	unsigned long avail;
+	char name[16], line[400];
+	int n, list = 0;
+
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "-m") && i + 1 < argc)
+			want = argv[++i];
+		else if (!strcmp(argv[i], "-p") && i + 1 < argc)
+			once = argv[++i];
+		else if (!strcmp(argv[i], "-l"))
+			list = 1;
+		else {
+			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT]\n");
+			return 2;
+		}
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	avail = mem_available_kb();
+	if (probe(BUILTIN, &builtin))
+		builtin.path[0] = 0;
+	if (want) {
+		if (probe(want, &ms[0])) {
+			printf("llm: %s is not a Tiny LLM model file\n", want);
+			return 1;
+		}
+		n = 1;
+	} else {
+		n = find_models(ms);
+	}
+	if (list) {
+		printf("memory available: %lu KB; rule: model + work + %u KB\n", avail, SPARE_KB);
+		for (int i = 0; i < n; i++)
+			printf("%-5s %s: file %u KB + work %u KB = %lu KB: %s\n", size_name(&ms[i], name, sizeof(name)),
+			       ms[i].path, ms[i].info.file_bytes / 1024, ms[i].info.work_bytes / 1024, ms[i].need_kb,
+			       ms[i].need_kb + SPARE_KB <= avail ? "fits" : "does not fit");
+		return 0;
+	}
+	for (int i = 0; i < n && !use; i++) {
+		if (ms[i].need_kb + SPARE_KB <= avail)
+			use = &ms[i];
+		else if (!want)
+			printf("llm: skipping the %s model %s: needs %lu KB + %u KB, %lu KB available\n",
+			       size_name(&ms[i], name, sizeof(name)), ms[i].path, ms[i].need_kb, SPARE_KB, avail);
+	}
+	if (!use && n) {
+		if (once || !no_memory_page(&ms[0], avail))
+			return 3;
+	}
+	if (!use) {
+		if (!builtin.path[0])
+			return 1;
+		use = &builtin;
+	}
+	if (open_model(use))
+		return 1;
+	printf("llm: Tiny LLM %s (%u x %u layers, %s), %lu KB available before loading\n",
+	       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path, avail);
+	printf("llm: memory available now %lu KB\n", mem_available_kb());
+	if (once) {
+		printf("%s", once);
+		answer(once, use);
+		return 0;
+	}
+	printf("\nTiny LLM %s. These models write children's stories:\n"
+	       "type a beginning, Play/Enter, and it writes on.\n"
+	       "Empty line: a story from nothing. Home: back.\n", size_name(use, name, sizeof(name)));
+	for (;;) {
+		size_t k;
+
+		printf("\n> ");
+		fflush(stdout);
+		if (!fgets(line, sizeof(line), stdin))
+			break;
+		k = strlen(line);
+		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r'))
+			line[--k] = 0;
+		printf("%s", line);
+		answer(line, use);
+	}
+	return 0;
+}

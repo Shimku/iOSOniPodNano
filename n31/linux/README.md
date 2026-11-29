@@ -147,9 +147,10 @@ serial console and the home screen on the iPod's screen (if the home screen
 fails three times in a row, `term` instead).
 
 - `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
-  on the right), with five tiles: Shell, Story, Doom, Music, Paint. A tap
-  starts the program, and the home screen comes back when it ends (Shell
-  and Story: Home; Paint: Power; Music: Home; Doom: quit from its menu).
+  on the right), with six tiles: Shell, Story, Doom, Music, Paint, Chat. A
+  tap starts the program, and the home screen comes back when it ends
+  (Shell, Story, Chat and Music: Home; Paint: Power; Doom: quit from its
+  menu).
   The top line shows the time since start, free memory, the headphone level
   and whether the iPod's files are there. Like `term`, it hands the screen
   over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,
@@ -168,6 +169,20 @@ fails three times in a row, `term` instead).
   (`/Apps/Data/TinyLLM/model.bin`, read through `/mnt/ipod`) when it is
   there and fits in memory, otherwise the small 260K model built in.
   `story -m FILE` picks a model file.
+- `llm` (`initramfs/llm.c`, the Chat tile, runs in `term`): type a
+  beginning on the on-screen keyboard, Play/Enter, and Tiny LLM writes on
+  from it word by word; each answer ends with its tokens per second. It
+  uses the biggest Tiny LLM model file in `Apps/Data/TinyLLM/` on the iPod
+  (read-only) that fits the low-memory rule (model file + its work memory
+  + 6 MB to spare, all inside MemAvailable before loading, the same spare
+  as Doom), names the ones it skips, and otherwise the 260K model built
+  in. If a model was asked for (`llm -m FILE`) or none of the iPod's fits,
+  a full-screen "Not enough memory" page gives the numbers (Play: use the
+  built-in model, Home: back). `llm -l` lists the models and whether they
+  fit; `llm -p TEXT` gives one answer without the keyboard. The models are
+  TinyStories models: they continue a story, they do not follow
+  instructions or remember earlier turns. (Busybox already has a `chat`
+  command, for modems, hence the name.)
 - `play FILE` (`sound/play.c`): plays a WAV (8, 16, 24 or 32-bit PCM, any
   rate, mono or stereo), an MP3 (minimp3) or AAC in an M4A/MP4 file
   (minimp4 and FAAD2; tested with AAC-LC) through the headphones. A name
