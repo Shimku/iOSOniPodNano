@@ -312,6 +312,11 @@ try:
     step("ready_click", (clicked and peak0 > 200) or (REL < "2.2" and not clicked),
          "%s; capture so far %.1f s, peak %d" % ("ready click played %.0f s after home" % (e.t() - t_home) if clicked else "no ready click" + (" (no sound file in 1.6)" if REL < "2.2" else ""),
                                                  n0 / 44100.0, peak0))
+    # the helper's processes (sh /nano-boot.sh, svc's app_process, stagefright)
+    psl = e.run("ps", 40) or []
+    R["helper_ps"] = [l.strip() for l in psl if any(k in l for k in ("/system/bin/sh", " sh", "app_process", "stagefright", "svc"))]
+    for l in R["helper_ps"][:6]:
+        print("  ps:", l[:120])
     nl = [l.strip() for l in (e.run("logcat -d -s nano7:*", 30) or []) if "nano7" in l]
     R["nano7_log"] = nl
     for l in nl[-4:]:

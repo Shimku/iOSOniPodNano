@@ -514,8 +514,10 @@ def main():
                 # lean (4.0, 21:50): also no keyboard, no status
                 # bar, no backup/search helpers, for memory at home
                 drop = drop or (lean and base in ("LatinIME", "SystemUI", "ApplicationsProvider",
-                                                  "SharedStorageBackup", "BackupRestoreConfirmation"))
-                if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider")):
+                                                  "SharedStorageBackup", "BackupRestoreConfirmation",
+                                                  "MediaProvider", "DownloadProvider", "TelephonyProvider",
+                                                  "UserDictionaryProvider", "Term"))
+                if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider" and not lean)):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
                         gone.append(sub + "/" + base)
