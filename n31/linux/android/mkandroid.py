@@ -255,6 +255,11 @@ def main():
             "    export EXTERNAL_STORAGE /storage/sdcard\n"
             "    symlink /storage/sdcard /sdcard\n"
             "    symlink /storage/sdcard /mnt/sdcard\n")
+        if rel >= "5":
+            # 5.0+: zygote (class main) starts on "nonencrypted", which init
+            # triggers after mount_all; there is no mount_all here
+            open(os.path.join(root, "init.genericdtbasedsystem.rc"), "a").write(
+                "\non boot\n    trigger nonencrypted\n")
         notes.append("added /init.genericdtbasedsystem.rc (EXTERNAL_STORAGE)")
     # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
     # fill 24 MB of swap before the launcher draws (4.0 run, 16:17)
