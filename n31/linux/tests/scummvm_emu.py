@@ -489,6 +489,10 @@ def case_games():
         e.tap(216, 100, 0.9)                 # long press
         time.sleep(4)
         s2 = e.shot("2%d-%s-later" % (2 * i + 2, g))
+        if brightness(s2) <= 8:              # caught in a fade between rooms: once more
+            say("games: %s: the picture was black (a fade between rooms?), again in 3 s" % g)
+            time.sleep(3)
+            s2 = e.shot("2%d-%s-later" % (2 * i + 2, g))
         quit_ok = gmm_quit(e) and e.count("launcher: back from ScummVM") == n0 + 1
         rep = report_lines(e)
         errs = [l for l in e.lines() if "ScummVM stopped" in l or "Not enough" in l]
