@@ -69,4 +69,5 @@ Step 4. Taking it off (when you are done, and always before
     extras-all/iPod/iOS/linux.bin into the iPod's iOS folder (Replace)
     and delete Apps/Data/TinyLLM/tllm110M-q4.bin from the iPod. Then
       sh /path/to/extras-all/copy-extras.sh --check
-    should show every extras file as the same as extras-all's. Eject.
+    should list the extras with every line ending in "same as the
+    extras" (the line for iOS/linux.bin too). Eject.
