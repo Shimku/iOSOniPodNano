@@ -1,8 +1,11 @@
 # iPod nano 7G buttons (kernel/arch/arm/mach-nano7/buttons.c) for Android.
-# Android 2.x-4.x need Back and Menu, which the iPod does not have:
-# Play/Pause is Back and Volume + is Menu.
+# The iPod has no Back or Menu button: Power is Back and Play/Pause is
+# Menu. Volume +/- are Android's volume keys (they scale Android's sound
+# below the kernel's ear-safe level, -36 dB at start, -20 dB ceiling).
+# Holding Home for 2 s restarts the iPod (the kernel does that, whatever
+# Android is doing): the way back to the iPod software.
 key 102   HOME              WAKE
-key 116   POWER             WAKE
-key 164   BACK              WAKE
-key 115   MENU              WAKE_DROPPED
+key 116   BACK              WAKE
+key 164   MENU              WAKE_DROPPED
+key 115   VOLUME_UP
 key 114   VOLUME_DOWN

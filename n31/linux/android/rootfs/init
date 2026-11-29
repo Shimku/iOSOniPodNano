@@ -1,23 +1,27 @@
 #!/bin/sh
-# Stage 1 of the Android test bundle (busybox). Nothing is written to the
+# Stage 1 of Android on the nano (busybox). Nothing is written to the
 # iPod: its FAT volume is mounted read-only (the flash driver cannot write
 # anyway), the Android image on it is a read-only squashfs file, and every
 # write Android makes goes to a RAM overlay that is gone at the next start.
-#   android.img=PATH   image on the iPod (default Android/android.sqfs)
+# Two ways in: /init of the Android test bundle (make android), or
+# /bin/android-boot IMAGE from PID 1 of the Linux with the Android tile
+# (android/tile/init), after the Linux programs have stopped.
+#   android.img=PATH   image on the iPod (default Android/android.sqfs; the argument wins)
 #   android.zram=MB    compressed swap in RAM (default: android.zram in the image, else 24; 0 = none)
 #   android.stop=1     stay in this shell instead of starting Android
-/bin/busybox --install -s
-mount -t proc proc /proc
-mount -t sysfs sysfs /sys
-mount -t devtmpfs devtmpfs /dev 2>/dev/null
+#   android.sound=0    no sound bridge (tile/eacpipe.c)
+[ -e /bin/ls ] || /bin/busybox --install -s
+[ -e /proc/self ] || mount -t proc proc /proc
+[ -e /sys/kernel ] || mount -t sysfs sysfs /sys
+[ -e /dev/null ] || mount -t devtmpfs devtmpfs /dev 2>/dev/null
 arg() { for a in $(cat /proc/cmdline); do case "$a" in "$1="*) echo "${a#*=}";; esac; done; }
-IMG=$(arg android.img); IMG=${IMG:-Android/android.sqfs}
+IMG=${1:-$(arg android.img)}; IMG=${IMG:-Android/android.sqfs}
 ZRAM=$(arg android.zram)
 say() { echo "android-stage1: $*"; echo "android-stage1: $*" > /dev/tty1 2>/dev/null; }
 fail() { say "$*"; say "staying in the stage-1 shell"; exec sh; }
 mkdir -p /mnt/ipod /lower /ram /newroot
 [ -b /dev/nanda ] || fail "no iPod storage (no map from the iOS app)"
-mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod || fail "cannot mount the iPod volume"
+grep -q " /mnt/ipod " /proc/mounts || mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod || fail "cannot mount the iPod volume"
 [ -f "/mnt/ipod/$IMG" ] || fail "no /mnt/ipod/$IMG"
 losetup -r /dev/loop0 "/mnt/ipod/$IMG" || fail "losetup failed"
 mount -t squashfs -o ro /dev/loop0 /lower || fail "not a squashfs image: $IMG"
@@ -47,6 +51,40 @@ esac
 case "$(cat /lower/android.release 2>/dev/null)" in "Android 4.4"*|"Android "[5-9]*|"Android 1"[0-9]*)
     mount -t tmpfs -o mode=0771 tmpfs /newroot/data && say "/data on tmpfs" ;;
 esac
+REL=$(cat /lower/android.release 2>/dev/null)
+# the iPod's buttons for Android (the copy in this linux.bin wins over the
+# one in the image): Home = Home, Power = Back, Play = Menu, Volume +/-
+for f in /usr/share/android/*.kl; do
+    [ -f "$f" ] && mkdir -p /newroot/system/usr/keylayout && cp "$f" /newroot/system/usr/keylayout/
+done
+# sound: Android writes 44.1 kHz stereo PCM to /dev/eac (the emulator's
+# sound device); here that is a FIFO read by eacpipe, which plays it on
+# the nano's ALSA card at the kernel's ear-safe level (starts at -36 dB,
+# ceiling -20 dB). 4.x loads the HAL for ro.hardware, which is not
+# "goldfish" here: the goldfish HAL (it only writes /dev/eac) is used as
+# the default one.
+if [ "$(arg android.sound)" != 0 ] && [ -x /bin/eacpipe ] && [ -e /dev/snd/pcmC0D0p ]; then
+    mkfifo -m 666 /newroot/eac && mkdir -p /ram/eacroot/dev && mount --bind /dev /ram/eacroot/dev && \
+        printf '\non init\n    symlink /eac /dev/eac\n' >> /newroot/init.rc && \
+        { /bin/eacpipe /newroot/eac /ram/eacroot </dev/null >/dev/console 2>&1 & } && say "sound: /dev/eac -> ALSA"
+    hw=/newroot/system/lib/hw
+    [ -f $hw/audio.primary.goldfish.so ] && [ ! -e $hw/audio.primary.default.so ] && \
+        cp $hw/audio.primary.goldfish.so $hw/audio.primary.default.so
+fi
+# keep the screen on: no lights or suspend here, so after Android's screen
+# timeout (60 s) SurfaceFlinger stops drawing and the iPod's keys only
+# "wake" a screen that never went dark (each press is dropped). "svc power
+# stayon true" (Stay awake while charging; the kernel's test power supply
+# says AC) once Android has booted, from a one-shot service in RAM.
+cat > /newroot/nano-boot.sh <<'EOS'
+n=0
+while [ -z "$(getprop sys.boot_completed)$(getprop dev.bootcomplete)" ] && [ $n -lt 90 ]; do
+    sleep 2; n=$((n + 1))
+done
+sleep 5
+svc power stayon true && log -p w -t nano7 "screen stays on (svc power stayon true)"
+EOS
+printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n' >> /newroot/init.rc
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
 # kernel messages on the panel would draw over Android (4.0 does not set
 # KD_GRAPHICS): detach the framebuffer console, the serial console stays
@@ -54,5 +92,5 @@ for v in /sys/class/vtconsole/vtcon*; do
     grep -q "frame buffer" $v/name 2>/dev/null && echo 0 > $v/bind
 done
 umount /proc /sys 2>/dev/null
-umount /dev 2>/dev/null
+umount -l /dev 2>/dev/null
 exec switch_root /newroot /init

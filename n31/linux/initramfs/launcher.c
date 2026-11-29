@@ -14,6 +14,8 @@
  *   ScummVM  scummvm (quit from ScummVM's menu: Power)
  *   GBA    gba, the Game Boy Advance (Quit in its menu: Power)
  *   Settings  settings: the USB serial console switch (Home goes back)
+ *   Android   android (android-extra's linux.bin only, built with
+ *             -DANDROID_TILE: android/tile/android.c; Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
  * Like term, it stops drawing on SIGUSR1 and draws again on SIGUSR2
@@ -53,6 +55,9 @@ static const struct tile tiles[] = {
 	{ "ScummVM", "adventures", 0xff2c5d8au, { "scummvm", NULL } },
 	{ "GBA", "Game Boy Adv.", 0xff6a3fa0u, { "gba", NULL } },
 	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
+#ifdef ANDROID_TILE
+	{ "Android", "from the iPod", 0xff2f7d4fu, { "android", NULL } },
+#endif
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
 
@@ -172,6 +177,16 @@ static void icon(int i, int cx, int cy)
 		ui_round(cx + H(-22), cy + H(-10), HS(44), HS(20), HS(10), w);
 		ui_round(cx + H(2), cy + H(-7), HS(14), HS(14), HS(7), tiles[9].colour);
 		break;
+#ifdef ANDROID_TILE
+	case 10:	/* a robot head: a half dome with two eyes and antennae */
+		ui_round(cx + H(-18), cy + H(-12), HS(36), HS(32), HS(16), 0xff3ddc84u);
+		ui_rect(cx + H(-18), cy + H(4), HS(36), HS(16), tiles[10].colour);
+		ui_round(cx + H(-9), cy + H(-4), HS(6), HS(6), HS(3), tiles[10].colour);
+		ui_round(cx + H(4), cy + H(-4), HS(6), HS(6), HS(3), tiles[10].colour);
+		ui_rect(cx + H(-14), cy + H(-20), HS(3), HS(8), 0xff3ddc84u);
+		ui_rect(cx + H(11), cy + H(-20), HS(3), HS(8), 0xff3ddc84u);
+		break;
+#endif
 	}
 }
 

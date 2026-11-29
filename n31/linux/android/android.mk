@@ -14,6 +14,7 @@ AKMAKE  := $(MAKE) -C $(AKSRC) O=$(AKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JO
            KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-android \
            KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
 ANDROID_ARGS ?= logger_lite.min=4 user_debug=31 androidboot.selinux=permissive
+TILE_ARGS ?= logger_lite.min=4
 REL     ?= 2.3
 
 $(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch \
@@ -33,9 +34,9 @@ $(AOUT)/initramfs.list: android/rootfs/files.list android/rootfs/init $(BBSRC)/b
 	mkdir -p $(AOUT)
 	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/android/rootfs/init#" android/rootfs/files.list > $@
 
-$(AKOUT)/.config: $(AOUT)/.src kernel/nano7.config android/kernel/android.config $(AOUT)/initramfs.list
+$(AKOUT)/.config: $(AOUT)/.src kernel/nano7.config android/kernel/android.config android/kernel/android-selinux.config $(AOUT)/initramfs.list
 	mkdir -p $(AKOUT)
-	cat kernel/nano7.config android/kernel/android.config > $(AKOUT)/android.fragment
+	cat kernel/nano7.config android/kernel/android.config android/kernel/android-selinux.config > $(AKOUT)/android.fragment
 	echo 'CONFIG_INITRAMFS_SOURCE="$(AOUT)/initramfs.list"' >> $(AKOUT)/android.fragment
 	echo 'CONFIG_INITRAMFS_COMPRESSION_NONE=y' >> $(AKOUT)/android.fragment
 	$(AKMAKE) KCONFIG_ALLCONFIG=$(AKOUT)/android.fragment allnoconfig >/dev/null
@@ -66,4 +67,76 @@ android-image:
 android-test: android
 	python3 tests/android_emu.py $(REL) $(AOUT) $(QEMU)
 
-.PHONY: android android-image android-test
+# ---- the Linux with the Android tile: android-extra's iOS/linux.bin ----
+# Everything of the normal linux.bin ($(OUT)/initramfs.list: launcher,
+# Doom, Chat, GBA, ...) plus the Android tile (launcher built with
+# -DANDROID_TILE, android/tile/android.c), stage 1 as /bin/android-boot,
+# the sound bridge (android/tile/eacpipe.c) and Android's kernel parts
+# (android.config, no SELinux). PID 1 is android/tile/init, which runs the
+# normal initramfs/init as /init.linux.
+#   make android-tile        -> $(AOUT)/linux-tile.bin (= android-extra/iPod/iOS/linux.bin)
+#                               $(AOUT)/linux-tile-bt.bin (58 MB, test only: Bluetooth-on level)
+#   make android-tile-test REL=2.3 -> tests/android_tile_emu.py
+TOUT    := $(AOUT)/tile
+TKOUT   := $(TOUT)/kernel
+TKMAKE  := $(MAKE) -C $(AKSRC) O=$(TKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS) \
+           KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-android \
+           KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
+
+$(TOUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	mkdir -p $(TOUT)
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -DANDROID_TILE -I$(OUT) -Isound -o $@ $<
+	$(CROSS)strip $@
+$(TOUT)/android: android/tile/android.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	mkdir -p $(TOUT)
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Iinitramfs -o $@ $<
+	$(CROSS)strip $@
+$(TOUT)/eacpipe: android/tile/eacpipe.c sound/nanosnd.h $(SYSROOT)/lib/libc.a
+	mkdir -p $(TOUT)
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -Isound -o $@ $<
+	$(CROSS)strip $@
+
+$(TOUT)/initramfs.list: $(OUT)/initramfs.list $(TOUT)/launcher $(TOUT)/android $(TOUT)/eacpipe \
+  android/tile/init android/rootfs/init android/files/iPod_nano_buttons.kl
+	sed -e "s#^file /bin/launcher .*#file /bin/launcher $(TOUT)/launcher 755 0 0#" \
+	    -e "s#^file /init .*#file /init $(CURDIR)/android/tile/init 755 0 0#" $(OUT)/initramfs.list > $@.tmp
+	grep -q "^file /bin/launcher $(TOUT)/launcher " $@.tmp && grep -q "^file /init $(CURDIR)/android/tile/init " $@.tmp
+	printf '%s\n' "file /init.linux $(CURDIR)/initramfs/init 755 0 0" \
+	  "file /bin/android $(TOUT)/android 755 0 0" "file /bin/eacpipe $(TOUT)/eacpipe 755 0 0" \
+	  "file /bin/android-boot $(CURDIR)/android/rootfs/init 755 0 0" "dir /usr/share/android 755 0 0" \
+	  "file /usr/share/android/iPod_nano_buttons.kl $(CURDIR)/android/files/iPod_nano_buttons.kl 644 0 0" >> $@.tmp
+	mv $@.tmp $@
+
+$(TKOUT)/.config: $(AOUT)/.src kernel/nano7.config android/kernel/android.config $(TOUT)/initramfs.list
+	mkdir -p $(TKOUT)
+	cat kernel/nano7.config android/kernel/android.config > $(TKOUT)/tile.fragment
+	echo 'CONFIG_INITRAMFS_SOURCE="$(TOUT)/initramfs.list"' >> $(TKOUT)/tile.fragment
+	echo 'CONFIG_INITRAMFS_COMPRESSION_NONE=y' >> $(TKOUT)/tile.fragment
+	$(TKMAKE) KCONFIG_ALLCONFIG=$(TKOUT)/tile.fragment allnoconfig >/dev/null
+	python3 android/check_config.py $(TKOUT)/.config android/kernel/android.config
+
+$(TKOUT)/arch/arm/boot/zImage: $(TKOUT)/.config $(wildcard kernel/arch/arm/mach-nano7/* android/kernel/*) $(TOUT)/initramfs.list
+	python3 tools/check_nand_ro.py kernel/arch/arm/mach-nano7/nand.c
+	cp -r kernel/arch $(AKSRC)/
+	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(AKSRC)/arch/arm/mach-nano7/
+	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c $(AKSRC)/drivers/android/
+	$(TKMAKE) zImage
+	python3 tools/check_usb_gadget.py $(TKOUT)/.config
+
+$(AOUT)/tile-%.dtb: nano7.dts $(TKOUT)/arch/arm/boot/zImage
+	sed -e 's#rdinit=/init panic=10 oops=panic#rdinit=/init panic=10 oops=panic $(TILE_ARGS)#' \
+	    -e 's#reg = <0x08000000 0x03e00000>#reg = <0x08000000 $(if $(filter bt,$*),0x03a00000,0x03e00000)>#' nano7.dts > $(AOUT)/tile-$*.dts
+	grep -q "$(TILE_ARGS)" $(AOUT)/tile-$*.dts
+	$(TKOUT)/scripts/dtc/dtc -I dts -O dtb -o $@ $(AOUT)/tile-$*.dts
+
+$(AOUT)/linux-tile.bin: $(OUT)/shim.bin $(TKOUT)/arch/arm/boot/zImage $(AOUT)/tile-off.dtb pack_linux.py
+	python3 pack_linux.py $(OUT)/shim.bin $(TKOUT)/arch/arm/boot/zImage $(AOUT)/tile-off.dtb $@
+$(AOUT)/linux-tile-bt.bin: $(OUT)/shim.bin $(TKOUT)/arch/arm/boot/zImage $(AOUT)/tile-bt.dtb pack_linux.py
+	python3 pack_linux.py $(OUT)/shim.bin $(TKOUT)/arch/arm/boot/zImage $(AOUT)/tile-bt.dtb $@
+
+android-tile: $(AOUT)/linux-tile.bin $(AOUT)/linux-tile-bt.bin
+
+android-tile-test: android-tile
+	python3 tests/android_tile_emu.py $(REL) $(AOUT) $(QEMU)
+
+.PHONY: android android-image android-test android-tile android-tile-test

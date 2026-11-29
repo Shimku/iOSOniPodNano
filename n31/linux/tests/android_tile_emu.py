@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Android from the launcher tile, in NanoEmu, and what a person can do
+with it: android-extra's linux.bin (make android-tile) with the images
+in Android/ on a test flash volume.
+
+  tests/android_tile_emu.py REL AOUT QEMU [--level off|bt] [--imgs DIR] [--minutes N] [--quick]
+
+Steps (screenshots in AOUT/tile-test-REL-LEVEL/shots, results in result.json):
+ 1 Linux's home screen with the Android tile (11 tiles); tap Android:
+   the list of images; tap REL; Start.
+ 2 Android boots from the image (times, free memory as in android_emu.py).
+ 3 Buttons: Play = Menu (a menu opens), Power = Back (it closes),
+   Volume + (Android's volume panel and its beep through /dev/eac ->
+   eacpipe -> ALSA: the emulator's audio capture must get sound),
+   Home = Home.
+ 4 Apps, each opened by tapping its icon is not scripted (icon places
+   differ per release): opened with "am start" from the serial shell, then
+   used by touch: Calculator (taps 7 + 8 =), Settings (a swipe), Browser
+   (a local page in RAM, no network), the clock app.
+ 5 Hold Home 2.5 s: the kernel restarts the iPod (the way back).
+The flash file must be unchanged afterwards (checked). Pass/fail per step
+is printed; screenshots are for a person to look at.
+CPU: cortex-a7 with neon=off,vfp-d32=off, as android_emu.py.
+"""
+import hashlib, json, os, re, socket, struct, subprocess, sys, time, wave
+
+REL, AOUT, Q = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+LV = opt("--level", "off")
+IMGS = os.path.abspath(opt("--imgs", AOUT))
+MINUTES = float(opt("--minutes", "6"))
+QUICK = "--quick" in sys.argv
+T = os.path.dirname(os.path.abspath(__file__))
+W = os.path.join(AOUT, "tile-test-%s-%s" % (REL, LV))
+SHOTS = os.path.join(W, "shots")
+os.makedirs(SHOTS, exist_ok=True)
+CPU = "cortex-a7,neon=off,vfp-d32=off"
+R = {"rel": REL, "level": LV, "steps": {}, "mem": []}
+# what each release calls its apps (all in the stock SDK images, kept by mkandroid.py)
+APPS = {
+    "calc": "com.android.calculator2/.Calculator",
+    "settings": "com.android.settings/.Settings",
+    "browser": "com.android.browser/.BrowserActivity",
+    "clock": "com.android.alarmclock/.AlarmClock" if REL < "2" else "com.android.deskclock/.DeskClock",
+}
+
+# Calculator taps (Android's 240 x 432 view): 7, +, 8, =
+CALC = {
+    "1": [(30, 250), (210, 250), (90, 250), (210, 400)],
+    "2": [(30, 250), (210, 250), (90, 250), (210, 400)],
+    "4": [(30, 250), (210, 250), (90, 250), (210, 400)],
+}
+
+
+def say(m):
+    print("  " + m, flush=True)
+
+
+def step(k, ok, note=""):
+    R["steps"][k] = {"ok": bool(ok), "note": note}
+    say("%s %s %s" % ("PASS" if ok else "FAIL", k, note))
+
+
+imgs = sorted(f for f in os.listdir(IMGS) if re.match(r"android-[0-9.]+\.sqfs$", f))
+if "android-%s.sqfs" % REL not in imgs:
+    sys.exit("no android-%s.sqfs in %s" % (REL, IMGS))
+d = os.path.join(W, "vol")
+mb = int(sum(os.path.getsize(os.path.join(IMGS, f)) for f in imgs) / 1e6) + 40
+adds = []
+for f in imgs:
+    adds += ["--add", os.path.join(IMGS, f) + "=Android/" + f]
+subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)] + adds,
+               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+os.unlink(os.path.join(d, "volume.img"))
+store = os.path.join(d, "store.bin")
+sha_before = hashlib.sha256(open(store, "rb").read()).hexdigest()
+WAV = os.path.join(W, "audio.wav")
+
+
+class Emu:
+    def __init__(self, bundle):
+        self.n = 0
+        self.inp, self.log, self.qmp = (os.path.join(W, x) for x in ("in.txt", "log.txt", "qmp.sock"))
+        open(self.inp, "w").close()
+        if os.path.exists(self.qmp):
+            os.unlink(self.qmp)
+        env = dict(os.environ, NANO7_CTL_FILE=self.inp)
+        m = "nano7,entry=0x0a000000,cpsr=0xd3,nand-store=%s,audio-out=%s" % (store, WAV)
+        self.t0 = time.time()
+        self.p = subprocess.Popen(
+            [Q, "-M", m, "-cpu", CPU, "-device", "loader,file=%s,addr=0x0a000000,force-raw=on" % bundle,
+             "-device", "loader,file=%s/map.bin,addr=0x0be80000,force-raw=on" % d,
+             "-display", "none", "-qmp", "unix:%s,server,nowait" % self.qmp],
+            cwd=W, env=env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        for _ in range(100):
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(self.qmp)
+                break
+            except OSError:
+                time.sleep(0.2)
+        self.f = self.s.makefile("rw")
+        self.f.readline()
+        self.cmd("qmp_capabilities")
+
+    def cmd(self, ex, **a):
+        self.f.write(json.dumps({"execute": ex, "arguments": a} if a else {"execute": ex}) + "\n")
+        self.f.flush()
+        while True:
+            r = json.loads(self.f.readline())
+            if "return" in r or "error" in r:
+                return r
+
+    def text(self):
+        return open(self.log, errors="replace").read()
+
+    def t(self):
+        return round(time.time() - self.t0, 1)
+
+    def wait(self, pat, sec):
+        end = time.time() + sec
+        while time.time() < end and self.p.poll() is None:
+            if re.search(pat, self.text()):
+                return True
+            time.sleep(0.5)
+        return False
+
+    def run(self, line, t=60):
+        self.n += 1
+        mark = "ZZ%dQ" % self.n
+        start = len(self.text())
+        with open(self.inp, "a") as f:
+            f.write("%s%s echo %s\n" % (line, "" if line.rstrip().endswith("&") else ";", mark.replace("Q", "\"\"Q")))
+        end = time.time() + t
+        while time.time() < end:
+            out = self.text()[start:]
+            if re.search(r"^%s" % mark, out, re.M):
+                return [l for l in out.splitlines() if mark not in l and "ZZ%d" % self.n not in l]
+            time.sleep(0.5)
+        return None
+
+    def shot(self, name):
+        from PIL import Image
+        ppm = os.path.join(W, "s.ppm")
+        self.cmd("screendump", filename=ppm)
+        path = os.path.join(SHOTS, name + ".png")
+        Image.open(ppm).save(path)
+        os.unlink(ppm)
+        return path
+
+    # Linux's view: 432 x 240 sideways (launcher_emu.py's touch())
+    def touch(self, vx, vy, down):
+        ev = [{"type": "abs", "data": {"axis": "x", "value": int((239 - vy) * 32767 / 239)}},
+              {"type": "abs", "data": {"axis": "y", "value": int(vx * 32767 / 431)}}]
+        if down is not None:
+            ev.append({"type": "btn", "data": {"down": down, "button": "left"}})
+        self.cmd("input-send-event", events=ev)
+
+    def tap(self, vx, vy):
+        self.touch(vx, vy, True)
+        time.sleep(0.2)
+        self.touch(vx, vy, False)
+        time.sleep(0.5)
+
+    # Android's view: 240 x 432 upright (the panel's own coordinates)
+    def ptap(self, px, py, hold=0.15):
+        self.touch(py, 239 - px, True)
+        time.sleep(hold)
+        self.touch(py, 239 - px, False)
+        time.sleep(0.6)
+
+    def pswipe(self, x0, y0, x1, y1):
+        self.touch(y0, 239 - x0, True)
+        time.sleep(0.1)
+        for k in range(1, 9):
+            self.touch(y0 + (y1 - y0) * k // 8, 239 - (x0 + (x1 - x0) * k // 8), None)
+            time.sleep(0.05)
+        self.touch(y1, 239 - x1, False)
+        time.sleep(0.8)
+
+    def key(self, k, hold=0.15):
+        self.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": k}}}])
+        time.sleep(hold)
+        self.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": k}}}])
+        time.sleep(0.6)
+
+
+def mem(e, tag):
+    out = e.run("cat /proc/meminfo", 40) or []
+    keep = ("MemFree", "MemAvailable", "SwapTotal", "SwapFree")
+    v = " ".join(re.sub(r"\s+", " ", l.strip()) for l in out if l.strip().startswith(keep))
+    R["mem"].append((tag, e.t(), v))
+    say("%s at %.0f s: %s" % (tag, e.t(), v))
+    return v
+
+
+def wav_frames():
+    try:
+        with wave.open(WAV) as w:
+            return w.getnframes()
+    except Exception:
+        return 0
+
+
+def wav_peak(f0):
+    """loudest sample after frame f0 (left and right)"""
+    import numpy as np
+    try:
+        with wave.open(WAV) as w:
+            n = w.getnframes()
+            if n <= f0:
+                return 0, 0
+            w.setpos(f0)
+            a = np.frombuffer(w.readframes(n - f0), dtype="<i2")
+            return int(np.abs(a).max()) if len(a) else 0, n - f0
+    except Exception:
+        return 0, 0
+
+
+def fg(e):
+    """the activity on top"""
+    out = e.run("dumpsys activity 2>/dev/null | grep -m 2 -E 'mFocusedActivity|mResumedActivity|HistoryRecord'", 60) or []
+    return " ".join(l.strip() for l in out)[:160]
+
+
+bundle = os.path.join(AOUT, "linux-tile.bin" if LV == "off" else "linux-tile-bt.bin")
+e = Emu(bundle)
+try:
+    ok = e.wait(r"launcher: ready", 60)
+    time.sleep(2)
+    e.shot("01-linux-home")
+    step("linux_home", ok, "launcher ready at %.0f s" % e.t())
+    v = e.run("grep MemAvailable /proc/meminfo", 20) or []
+    R["linux_free"] = " ".join(l.strip() for l in v if "MemAvailable" in l)
+    say("Linux launcher: " + R["linux_free"])
+    e.tap(149 + 67, 176 + 24)                     # the Android tile (4th row, middle)
+    ok = e.wait(r"android: \d+ image", 15)
+    time.sleep(1)
+    e.shot("02-android-list")
+    m = re.search(r"android: (\d+) image", e.text())
+    step("tile_list", ok and m and int(m.group(1)) == len(imgs), "%s image(s) listed, %d on the volume" % (m.group(1) if m else "?", len(imgs)))
+    i = imgs.index("android-%s.sqfs" % REL)
+    e.tap(200, 30 + i * 26 + 12)
+    time.sleep(1)
+    e.shot("03-selected")
+    e.tap(292 + 66, 190 + 20)                     # Start
+    t_start = e.t()
+    ok = e.wait(r"android-tile: Android/android-%s\.sqfs" % re.escape(REL), 15)
+    time.sleep(0.5)
+    e.shot("04-starting")
+    step("tile_start", ok, "PID 1 got the image at %.0f s" % e.t())
+    home = e.wait(r"Displayed (activity )?com\.android\.launcher", MINUTES * 60)
+    t_home = e.t()
+    marks = {}
+    txt = e.text()
+    for k, pat in (("stage1", "android-stage1: free before"), ("sound", "android-stage1: sound"),
+                   ("eacpipe", "eacpipe: ready"), ("system_server", "SystemServer")):
+        marks[k] = k in txt or pat in txt
+    R["marks"] = marks
+    step("android_home", home, "home %.0f s after Start (%.0f s after power on)" % (t_home - t_start, t_home))
+    if not home:
+        raise SystemExit
+    time.sleep(20)
+    e.shot("05-android-home")
+    mem(e, "home")
+    out = e.run("ls -l /dev/eac; ps | grep -c eacpipe", 30) or []
+    step("sound_bridge", marks["eacpipe"] and any("/eac" in l for l in out),
+         " | ".join(l.strip() for l in out if l.strip())[:120])
+    # buttons
+    e.key("spc")                                  # Play = Menu
+    time.sleep(2)
+    e.shot("06-play-menu")
+    e.key("p")                                    # Power = Back
+    time.sleep(2)
+    e.shot("07-power-back")
+    f0 = wav_frames()
+    for _ in range(3):
+        e.key("up")                               # Volume +
+        time.sleep(0.8)
+    time.sleep(1)
+    e.shot("08-volume-up")
+    time.sleep(2)
+    peak, n = wav_peak(f0)
+    R["sound_peak"] = peak
+    step("sound_out", peak > 200, "audio capture after Volume +: %d new frames, peak %d of 32767" % (n, peak))
+    vol = e.run("cat /proc/asound/card0/pcm0p/sub0/status 2>/dev/null | head -3; ls /sys/module/nano7_audio/parameters/ 2>/dev/null", 20)
+    keys = re.findall(r"KeyEvent|keycode", e.text())
+    e.key("home")
+    time.sleep(2)
+    if QUICK:
+        raise SystemExit
+    # apps
+    page = "<html><body><h1>iPod nano</h1><p>Android %s, Browser, offline. This page is in RAM.</p><p><a href='#x'>a link</a></p></body></html>" % REL
+    e.run("mkdir -p /data/local/tmp; echo \"%s\" > /data/local/tmp/nano.html; chmod 644 /data/local/tmp/nano.html; chmod 755 /data/local /data/local/tmp" % page, 20)
+    for name in ("calc", "settings", "browser", "clock"):
+        t0 = e.t()
+        if name == "browser":
+            e.run("am start -a android.intent.action.VIEW -d file:///data/local/tmp/nano.html -n %s" % APPS[name], 60)
+        else:
+            e.run("am start -n %s" % APPS[name], 60)
+        time.sleep(25 if REL >= "4" else 15)
+        e.shot("10-%s" % name)
+        top = fg(e)
+        crashed = re.search(r"FATAL EXCEPTION|has stopped|ANR in com\.android\.(calculator2|settings|browser|deskclock|alarmclock)", e.text()[-20000:])
+        if name == "calc":
+            # 7 + 8 = on the ldpi keypad (bottom part of the screen): positions found
+            # from the screenshot of the first run; the result is in the next shot
+            for x, y in CALC.get(REL[0], CALC["2"]):
+                e.ptap(x, y)
+            time.sleep(2)
+            e.shot("11-calc-7+8")
+        elif name == "settings":
+            e.pswipe(120, 360, 120, 120)
+            time.sleep(2)
+            e.shot("11-settings-swiped")
+        elif name == "browser":
+            time.sleep(10)
+            e.shot("11-browser-later")
+        else:
+            time.sleep(3)
+            e.shot("11-clock-later")
+        v = mem(e, name)
+        step("app_" + name, not crashed and top != "", "top: %s%s (opened in %.0f s)" % (top, " CRASH/ANR in log" if crashed else "", e.t() - t0))
+        e.key("home")
+        time.sleep(3)
+    e.shot("12-home-again")
+finally:
+    if e.p.poll() is None:
+        e.key("home", hold=2.6)                   # the way back to the iPod
+        ok = e.wait(r"Home held for 2 seconds", 10)
+        step("hold_home_restart", ok, "kernel: 'Home held for 2 seconds, restarting the iPod'")
+        time.sleep(2)
+        e.p.kill()
+    e.p.wait()
+    R["flash_unchanged"] = hashlib.sha256(open(store, "rb").read()).hexdigest() == sha_before
+    step("flash_unchanged", R["flash_unchanged"])
+    R["tail"] = [l for l in e.text().splitlines() if not l.startswith("[nano7")][-80:]
+    json.dump(R, open(os.path.join(W, "result.json"), "w"), indent=1)
+    fails = [k for k, v in R["steps"].items() if not v["ok"]]
+    say("%s %s: %s" % (REL, LV, "PASS" if not fails else "FAIL " + " ".join(fails)))

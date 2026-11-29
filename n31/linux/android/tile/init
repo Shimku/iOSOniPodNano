@@ -1,0 +1,27 @@
+#!/bin/sh
+# PID 1 of the Linux with the Android tile (android-extra's linux.bin).
+# The normal start (initramfs/init, here /init.linux: launcher, serial
+# shell) runs as a child, unchanged. When the Android tile (android.c)
+# writes an image path to /tmp/android.go, this stops every Linux program
+# and runs Android's stage 1 (/bin/android-boot, android/rootfs/init),
+# which stays PID 1 and hands over to Android's init with switch_root.
+# Nothing is written to the iPod. Back to the iPod from Android: hold Home
+# for 2 s (the kernel restarts the iPod).
+/bin/busybox --install -s
+mount -t devtmpfs devtmpfs /dev 2>/dev/null   # for the & below (/dev/null); /init.linux mounts it again, harmlessly
+trap 'reboot -f' TERM
+trap 'poweroff -f' USR2
+/init.linux &
+while :; do
+    sleep 1
+    [ -s /tmp/android.go ] && IMG=$(cat /tmp/android.go) && [ -n "$IMG" ] && break
+done
+echo "android-tile: $IMG: stopping Linux programs" > /dev/hvc0
+kill -TERM -1 2>/dev/null
+sleep 1
+kill -KILL -1 2>/dev/null
+sleep 1
+swapoff -a 2>/dev/null
+umount /dev/pts 2>/dev/null
+umount /tmp 2>/dev/null
+exec /bin/android-boot "$IMG" </dev/console >/dev/console 2>&1
