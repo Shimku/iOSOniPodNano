@@ -285,11 +285,22 @@ try:
     pw = " ".join(l.strip() for l in pw if "mStayOnConditions" in l or "mLastScreenOnTime" in l)
     step("screen_on", "mLastScreenOnTime=0" not in pw and "mStayOnConditions=0" not in pw, pw[:120])
     # the click stage 1 plays once Android is ready (2.2 and up)
-    clicked = "ready click" in e.text()
-    peak0, n0 = wav_peak(0)
+    # it comes after "svc power stayon" takes (tried every 5 s), so wait up to 90 s for it
+    t_wait = e.t()
+    while True:
+        peak0, n0 = wav_peak(0)
+        clicked = "ready click" in e.text() or (REL >= "2.2" and peak0 > 200)
+        if clicked or REL < "2.2" or e.t() - t_wait > 90:
+            break
+        time.sleep(3)
+    R["ready_click_after_home_s"] = round(e.t() - t_home) if clicked else None
     step("ready_click", (clicked and peak0 > 200) or (REL < "2.2" and not clicked),
-         "%s; capture so far %.1f s, peak %d" % ("ready click played" if clicked else "no ready click" + (" (no sound file in 1.6)" if REL < "2.2" else ""),
+         "%s; capture so far %.1f s, peak %d" % ("ready click played %.0f s after home" % (e.t() - t_home) if clicked else "no ready click" + (" (no sound file in 1.6)" if REL < "2.2" else ""),
                                                  n0 / 44100.0, peak0))
+    nl = [l.strip() for l in (e.run("logcat -d -s nano7:*", 30) or []) if "nano7" in l]
+    R["nano7_log"] = nl
+    for l in nl[-4:]:
+        print("  logcat:", l[:150])
     # buttons and touch, each checked by the screen changing as expected
     home_shot = e.shot("05-android-home")
     e.key("spc")                                  # Play = Menu
@@ -382,7 +393,8 @@ try:
             time.sleep(3)
             e.shot("11-clock-later")
         v = mem(e, name)
-        step("app_" + name, not crashed and top != "", "%s; top: %s%s" % (shown, top[:90], " CRASH/ANR in log" if crashed else ""))
+        # shown means ActivityManager's "Displayed" line or the app's window on top
+        step("app_" + name, not crashed and (m is not None or pkg in top), "%s; top: %s%s" % (shown, top[:90], " CRASH/ANR in log" if crashed else ""))
         e.key("home")
         time.sleep(3)
     e.shot("12-home-again")

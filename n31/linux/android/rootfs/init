@@ -28,7 +28,23 @@ mount -t squashfs -o ro /dev/loop0 /lower || fail "not a squashfs image: $IMG"
 mount -t tmpfs -o mode=0755 tmpfs /ram
 mkdir -p /ram/u /ram/w
 [ -n "$ZRAM" ] || ZRAM=$(cat /lower/android.zram 2>/dev/null); ZRAM=${ZRAM:-24}
-mount -t overlay overlay -o lowerdir=/lower,upperdir=/ram/u,workdir=/ram/w /newroot || fail "overlay failed"
+if [ -f /lower/file_contexts.bin ]; then
+    # SELinux releases (7.0): init relabels / and fails with EOPNOTSUPP on an
+    # overlay root (7.0's policy has no labelling rule for overlay, run 20:47).
+    # The root is a RAM copy instead (tmpfs can be labelled) and only /system
+    # is an overlay on the read-only image.
+    mount -t tmpfs -o mode=0755 tmpfs /newroot || fail "tmpfs root failed"
+    for f in /lower/* /lower/.[!.]*; do
+        [ -e "$f" ] || continue
+        case "${f##*/}" in system) mkdir /newroot/system ;; *) cp -a "$f" /newroot/ ;; esac
+    done
+    k=$(du -sk /newroot 2>/dev/null | cut -f1)
+    mkdir -p /ram/su /ram/sw
+    mount -t overlay overlay -o lowerdir=/lower/system,upperdir=/ram/su,workdir=/ram/sw /newroot/system || fail "system overlay failed"
+    say "SELinux layout: / in RAM ($k kB copied), /system overlay"
+else
+    mount -t overlay overlay -o lowerdir=/lower,upperdir=/ram/u,workdir=/ram/w /newroot || fail "overlay failed"
+fi
 if [ "$ZRAM" -gt 0 ] 2>/dev/null && [ -e /sys/block/zram0 ]; then
     echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null
     echo $((ZRAM * 1024 * 1024)) > /sys/block/zram0/disksize && mkswap /dev/zram0 >/dev/null && swapon /dev/zram0 && \
