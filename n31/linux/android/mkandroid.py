@@ -173,6 +173,13 @@ def main():
         if os.path.exists(os.path.join(egl, "egl.cfg")) or rel < "5":
             open(os.path.join(egl, "egl.cfg"), "w").write("0 0 android\n")
             notes.append("egl.cfg: 0 0 android (software GL)")
+        # 4.4 and up: the EGL loader always skips a file named libGLES_android.so
+        # unless it detects the emulator without GPU (Loader.cpp); the same
+        # library under another libGLES_*.so name is loaded as the driver
+        sw = os.path.join(egl, "libGLES_android.so")
+        if rel >= "4.4" and os.path.exists(sw):
+            os.rename(sw, os.path.join(egl, "libGLES_swagl.so"))
+            notes.append("renamed /system/lib/egl/libGLES_android.so -> libGLES_swagl.so")
     here = os.path.dirname(os.path.abspath(__file__))
     # 4.x: no GLES 2.0 here, so hwui must report "not available" (dexpatch.py)
     if "4" <= rel < "5":
@@ -226,6 +233,18 @@ def main():
         if not os.path.lexists(os.path.join(root, d)):
             os.makedirs(os.path.join(root, d))
     open(os.path.join(root, "android.release"), "w").write(label + "\n")
+    # 4.4 and up import /init.${ro.hardware}.rc for the storage setup; the
+    # nano's kernel reports "Generic DT based system". Without
+    # EXTERNAL_STORAGE, android.os.Debug's static init throws and zygote dies.
+    if rel >= "4.4":
+        open(os.path.join(root, "init.genericdtbasedsystem.rc"), "w").write(
+            "# nano: storage part of init.goldfish.rc (RAM only)\n"
+            "on init\n"
+            "    mkdir /storage/sdcard 0775 system system\n"
+            "    export EXTERNAL_STORAGE /storage/sdcard\n"
+            "    symlink /storage/sdcard /sdcard\n"
+            "    symlink /storage/sdcard /mnt/sdcard\n")
+        notes.append("added /init.genericdtbasedsystem.rc (EXTERNAL_STORAGE)")
     # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
     # fill 24 MB of swap before the launcher draws (4.0 run, 16:17)
     open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "4" else "40") + "\n")
