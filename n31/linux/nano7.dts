@@ -150,6 +150,31 @@
 			phy-names = "usb2-phy";
 		};
 
+		/*
+		 * Bluetooth: UART1 and the BCM2076B1's power, off until turned
+		 * on at run time (mach-nano7/nano7-bt.c, nano7_bt.enable=1);
+		 * only then is ttyBT0 offered, with the node below, to hci_bcm.
+		 * The driver is also a 2-line GPIO controller: 0 = the chip's
+		 * power (supplies on, reset released, through the PMU), 1 =
+		 * the wake pin. 750,000 baud: exact on the 24 MHz UART clock,
+		 * the speed the iOS BlueTool uses.
+		 */
+		btuart: serial@3db00000 {
+			compatible = "apple,s5l8740-bt-uart";
+			/* UART1, CLKCON, GPIO, DMA engine 1 */
+			reg = <0x3db00000 0x1000>, <0x3c500000 0x1000>,
+			      <0x3cf00000 0x1000>, <0x38200000 0x1000>;
+			gpio-controller;
+			#gpio-cells = <2>;
+
+			bluetooth {
+				compatible = "brcm,bcm4330-bt";
+				max-speed = <750000>;
+				shutdown-gpios = <&btuart 0 0>;
+				device-wakeup-gpios = <&btuart 1 0>;
+			};
+		};
+
 		lcd@38900000 {
 			compatible = "apple,s5l8740-lcd-refresh";
 			reg = <0x38900000 0x1000>, <0x38300000 0x1000>, <0x3d800000 0x1000>;

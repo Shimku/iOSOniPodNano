@@ -14,10 +14,13 @@
 #include <linux/input.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
 #include <linux/workqueue.h>
+
+#include "nano7-pmu.h"
 
 #define PMU_ADDR	0x73
 #define BYTE_DONE	0x100
@@ -32,6 +35,10 @@ struct nano7_btn {
 	u32 pmu, pending, pending_cnt, reported, stops_lost;
 	unsigned long home_since;
 };
+
+/* one user of I2C1 at a time: the poll below and nano7_pmu_set_verify() */
+static DEFINE_MUTEX(pmu_mutex);
+static struct nano7_btn *pmu_btn;
 
 static u32 r32(struct nano7_btn *b, u32 off)
 {
@@ -207,6 +214,7 @@ static void nano7_btn_poll(struct work_struct *w)
 		cur |= BIT(3);
 	if (!(v & 2))
 		cur |= BIT(4);
+	mutex_lock(&pmu_mutex);
 	if (pmu_read(b, 7, r, 2)) {
 		u32 next = 0;
 
@@ -229,6 +237,7 @@ static void nano7_btn_poll(struct work_struct *w)
 			b->pmu = next;
 		}
 	}
+	mutex_unlock(&pmu_mutex);
 	cur |= b->pmu;
 
 	changed = cur ^ b->reported;
@@ -251,6 +260,24 @@ static void nano7_btn_poll(struct work_struct *w)
 	}
 	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
 }
+
+bool nano7_pmu_set_verify(u8 reg, u8 val)
+{
+	bool ok = false;
+	u8 rd;
+	int i;
+
+	for (i = 0; i < 8 && !ok; i++) {
+		if (i)
+			msleep(2);
+		mutex_lock(&pmu_mutex);
+		if (pmu_btn && pmu_write(pmu_btn, reg, val) && pmu_read(pmu_btn, reg, &rd, 1))
+			ok = rd == val;
+		mutex_unlock(&pmu_mutex);
+	}
+	return ok;
+}
+EXPORT_SYMBOL_GPL(nano7_pmu_set_verify);
 
 static int nano7_btn_probe(struct platform_device *pdev)
 {
@@ -309,6 +336,9 @@ static int nano7_btn_probe(struct platform_device *pdev)
 	ret = input_register_device(b->input);
 	if (ret)
 		return ret;
+	mutex_lock(&pmu_mutex);
+	pmu_btn = b;
+	mutex_unlock(&pmu_mutex);
 	INIT_DELAYED_WORK(&b->work, nano7_btn_poll);
 	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
 	dev_info(dev, "buttons ready (idle r7=%02x r8=%02x%s); hold Home 2 s to restart\n",

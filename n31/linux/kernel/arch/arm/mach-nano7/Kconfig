@@ -21,7 +21,8 @@ menuconfig ARCH_NANO7
 	  CONFIG_CPU_FREQ) the CPU clock, reported always, changed only when
 	  allowed at run time (nano7-cpufreq.c says why), and (with
 	  NANO7_USB) USB device mode for a serial console, off until turned
-	  on at run time. No other power management.
+	  on at run time, and (with NANO7_BT) the Bluetooth chip's UART and
+	  power, also off until turned on. No other power management.
 
 config NANO7_USB
 	bool "USB device mode (dwc2) for a serial console, off by default"
@@ -33,3 +34,13 @@ config NANO7_USB
 	  PHY and clock power-up the iOS kernel uses, and a polled interrupt
 	  (the controller's interrupt line is not known). Nothing is touched
 	  until nano7_usb.enable is set to 1 (see nano7-usb.c).
+
+config NANO7_BT
+	bool "Bluetooth UART1 and chip power (BCM2076B1), off by default"
+	depends on ARCH_NANO7 && SERIAL_CORE && GPIOLIB && HAS_DMA
+	help
+	  UART1 and the power of the Broadcom BCM2076B1 Bluetooth chip, for
+	  mainline hci_uart + hci_bcm (serdev). The power-up sequence and the
+	  UART set-up are the iOS kernel's for this iPod; sending is by DMA,
+	  as RetailOS does it. Nothing is touched until nano7_bt.enable is
+	  set to 1 (see nano7-bt.c).

@@ -1,0 +1,24 @@
+Bluetooth: btbcm: do not stop set-up when Read Controller Features fails
+
+The answer is only printed. The BCM2076B1 behind UART1 of the iPod nano 7G,
+as NanoEmu models it from the iOS traces, does not answer 0xfc6e in the
+form btbcm expects; whether the real chip does is not known. Carry on with
+a warning instead of failing the whole set-up.
+
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -603,9 +603,13 @@
+ 	}
+ 
+ 	if (!use_autobaud_mode) {
++		/* Only printed; a controller that does not answer this
++		 * vendor command (as the BCM2076B1 behind the iPod nano 7G
++		 * UART in NanoEmu) can still be set up.
++		 */
+ 		err = btbcm_print_controller_features(hdev);
+ 		if (err)
+-			return err;
++			bt_dev_warn(hdev, "BCM: no controller features (%d)", err);
+ 
+ 		err = btbcm_print_local_name(hdev);
+ 		if (err)

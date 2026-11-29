@@ -101,13 +101,15 @@ define fetch
 	echo "$(2)  $(DL)/$(or $(3),$(notdir $(1)))" | sha256sum -c -
 endef
 
-$(OUT)/.src-linux: kernel/0001-arm-add-mach-nano7.patch kernel/0002-usb-dwc2-s5l8740-params.patch
+$(OUT)/.src-linux: kernel/0001-arm-add-mach-nano7.patch kernel/0002-usb-dwc2-s5l8740-params.patch \
+  kernel/0003-bluetooth-btbcm-features-optional.patch
 	$(call fetch,$(LINUX_URL),$(LINUX_SHA256))
 	rm -rf $(KSRC) && tar -C $(OUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
 	cp -r kernel/arch $(KSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	patch -d $(KSRC) -p1 < kernel/0001-arm-add-mach-nano7.patch
 	patch -d $(KSRC) -p1 < kernel/0002-usb-dwc2-s5l8740-params.patch
+	patch -d $(KSRC) -p1 < kernel/0003-bluetooth-btbcm-features-optional.patch
 	touch $@
 
 $(OUT)/.src-busybox:
