@@ -1,0 +1,66 @@
+diff -ru a/arch/arm/include/asm/tls.h b/arch/arm/include/asm/tls.h
+--- a/arch/arm/include/asm/tls.h
++++ b/arch/arm/include/asm/tls.h
+@@ -92,6 +92,13 @@
+ 	 */
+ 	barrier();
+ 
++#ifdef CONFIG_ANDROID_ARMV5_TLS_MIRROR
++	{	/* drivers/android/tls_mirror.c */
++		extern void *vectors_page;
++		((unsigned int *)vectors_page)[0xff0 / 4] = val;
++	}
++#endif
++
+ 	if (!tls_emu) {
+ 		if (has_tls_reg && !defer_tls_reg_update) {
+ 			asm("mcr p15, 0, %0, c13, c0, 3"
+diff -ru a/drivers/android/Kconfig b/drivers/android/Kconfig
+--- a/drivers/android/Kconfig
++++ b/drivers/android/Kconfig
+@@ -51,6 +51,31 @@
+ 	  created. Each binder device has its own context manager, and is
+ 	  therefore logically separated from the other devices.
+ 
++config ANDROID_BINDER_IPC_32BIT
++	bool "Old (Android 4.4 and earlier) 32-bit binder API"
++	depends on ANDROID_BINDER_IPC && !64BIT
++	help
++	  Binder protocol 7 (32-bit binder_size_t and pointers), as before
++	  Linux 4.18 (commit 1190b4e38f97 removed this option). 32-bit
++	  Android user space up to 4.4, and the 32-bit SDK images up to
++	  7.1, speak only this protocol. Newer user space breaks with it.
++
++config ANDROID_LOW_RAM_SHIMS
++	bool "ashmem, logger and alarm devices for old Android user space"
++	depends on SHMEM
++	help
++	  /dev/ashmem (shmem backed, never purged), /dev/alarm and /dev/log/* (to the
++	  kernel log), for Android user space from before memfd and logd.
++
++config ANDROID_ARMV5_TLS_MIRROR
++	bool "Thread pointer at 0xffff0ff0 for ARMv5 (armeabi) Android"
++	depends on ARM && KUSER_HELPERS && !SMP
++	help
++	  Keep the kuser TLS word at 0xffff0ff0 equal to the running
++	  thread's TLS value on CPUs with a TLS register, for the ARMv5
++	  bionic of the Android 1.5 to 2.2 SDK images, which reads it
++	  directly.
++
+ config ANDROID_BINDER_ALLOC_KUNIT_TEST
+ 	tristate "KUnit Tests for Android Binder Alloc" if !KUNIT_ALL_TESTS
+ 	depends on ANDROID_BINDER_IPC && KUNIT
+diff -ru a/drivers/android/Makefile b/drivers/android/Makefile
+--- a/drivers/android/Makefile
++++ b/drivers/android/Makefile
+@@ -1,7 +1,10 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ ccflags-y += -I$(src)			# needed for trace events
++ccflags-$(CONFIG_ANDROID_BINDER_IPC_32BIT) += -DBINDER_IPC_32BIT=1
+ 
+ obj-$(CONFIG_ANDROID_BINDERFS)		+= binderfs.o
+ obj-$(CONFIG_ANDROID_BINDER_IPC)	+= binder.o binder_alloc.o binder_netlink.o
+ obj-$(CONFIG_ANDROID_BINDER_ALLOC_KUNIT_TEST)	+= tests/
+ obj-$(CONFIG_ANDROID_BINDER_IPC_RUST)	+= binder/
++obj-$(CONFIG_ANDROID_LOW_RAM_SHIMS)	+= ashmem_lite.o logger_lite.o alarm_lite.o
++obj-$(CONFIG_ANDROID_ARMV5_TLS_MIRROR)	+= tls_mirror.o
