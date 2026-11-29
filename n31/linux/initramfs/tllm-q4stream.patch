@@ -1,0 +1,472 @@
+--- a/tllm.h
++++ b/tllm.h
+@@ -21,10 +21,15 @@
+  * a version 1 file). It saves about 7.5 MB on the 42M model. */
+ #define TLLM_VERSION_EMB4 2u
+ #define TLLM_EMB4_GROUP 32u
++/* Version 3 is version 2 with every layer matrix in the same 4-bit form
++ * (q4all.py makes it). Row lengths must be multiples of 32. */
++#define TLLM_VERSION_Q4 3u
+ #define TLLM_HEADER  64u
+ 
+-#define TLLM_MAX_LAYERS 8
++#define TLLM_MAX_LAYERS 12
++#ifndef TLLM_MAX_PROMPT
+ #define TLLM_MAX_PROMPT 96   /* prompt tokens, BOS included */
++#endif
+ #define TLLM_PIECE_MAX  32
+ 
+ /* tllm_check / tllm_open results */
+@@ -44,21 +49,27 @@
+     TLLM_BUSY = 0,        /* part of a token was computed */
+     TLLM_TOKEN = 1,       /* a token finished; see piece / is_prompt */
+     TLLM_DONE = 2,        /* the story ended (BOS) or reached the context */
++    TLLM_ERROR = 3,       /* streaming: a layer's weights could not be read */
+ };
+ 
+ typedef struct {
+     uint32_t dim, hidden, n_layers, n_heads, n_kv_heads, vocab, seq_len, max_tok_len;
+     uint32_t payload, crc, tok_bytes;
+-    uint32_t version;       /* 1, or 2 (4-bit embedding table) */
++    uint32_t version;       /* 1, 2 (4-bit embedding table) or 3 (all 4-bit) */
+     uint32_t file_bytes;    /* header + payload */
+     uint32_t work_bytes;    /* run state, caches and tokenizer index */
+ } TllmInfo;
+ 
+ typedef struct {
+     const float *s;         /* one scale per row */
+-    const int8_t *q;        /* rows * cols */
++    const int8_t *q;        /* rows * cols (4-bit: rows * cols / 2 bytes) */
++    const uint8_t *m;       /* 4-bit only: group multipliers; 0 for int8 */
+ } TllmMat;
+ 
++/* Streaming: returns the bytes of one layer (tllm_layer_span), 4-byte
++ * aligned, valid until the next call; 0 if they could not be read. */
++typedef const uint8_t *(*TllmFetch)(void *ctx, uint32_t layer);
++
+ typedef struct {
+     TllmInfo info;
+     uint32_t head_size, kv_dim, kv_mul;
+@@ -95,6 +106,10 @@
+     int is_prompt;
+     int generated;          /* tokens sampled, prompt not counted */
+     uint32_t chk;           /* rolling checksum of emitted tokens (tests) */
++    /* streaming (tllm_open_stream) */
++    TllmFetch fetch;
++    void *fetch_ctx;
++    int score;              /* tests: logits for prompt positions too */
+ } Tllm;
+ 
+ /* Check a 64-byte header against the file length. Fills *info. */
+@@ -120,6 +135,18 @@
+ /* Do one slice of work (one layer, or the classifier and sampler). */
+ int tllm_step(Tllm *t);
+ 
++/* Where layer l's weights are in the file: *off from the file start and
++ * *bytes long. l == n_layers gives the part after the layers (the
++ * tokenizer); every layer has the same size. */
++void tllm_layer_span(const TllmInfo *info, uint32_t l, uint32_t *off, uint32_t *bytes);
++
++/* Open with the layers streamed: pre is the file from its start up to
++ * layer 0, post the part after the last layer (tllm_layer_span); before
++ * each layer of each token tllm_step calls fetch for that layer's bytes.
++ * The caller checks the CRC (tllm_crc32 over the payload, in pieces). */
++int tllm_open_stream(Tllm *t, const uint8_t *pre, const uint8_t *post, uint32_t file_bytes,
++                     uint8_t *work, uint32_t work_bytes, TllmFetch fetch, void *ctx);
++
+ uint32_t tllm_crc32(const uint8_t *p, uint32_t n, uint32_t crc);
+ 
+ #endif
+--- a/tllm.c
++++ b/tllm.c
+@@ -185,6 +185,28 @@
+     return rows * 4u + emb4_m_bytes(rows, cols) + rows * cols / 2u;
+ }
+ 
++/* one layer matrix, int8 (versions 1, 2) or 4-bit (version 3) */
++static uint32_t wbytes(const TllmInfo *in, uint32_t rows, uint32_t cols)
++{
++    return in->version == TLLM_VERSION_Q4 ? emb4_bytes(rows, cols) : mat_bytes(rows, cols);
++}
++
++static uint32_t layer_bytes(const TllmInfo *in)
++{
++    uint32_t kv = in->dim / in->n_heads * in->n_kv_heads;
++    return 2u * wbytes(in, in->dim, in->dim) + 2u * wbytes(in, kv, in->dim) +
++           2u * wbytes(in, in->hidden, in->dim) + wbytes(in, in->dim, in->hidden);
++}
++
++void tllm_layer_span(const TllmInfo *in, uint32_t l, uint32_t *off, uint32_t *bytes)
++{
++    uint32_t hs = in->dim / in->n_heads;
++    uint32_t pre = TLLM_HEADER + (2u * in->n_layers + 1u) * in->dim * 4u + 2u * in->seq_len * (hs / 2u) * 4u;
++    pre += in->version == TLLM_VERSION ? mat_bytes(in->vocab, in->dim) : emb4_bytes(in->vocab, in->dim);
++    *off = pre + l * layer_bytes(in);
++    *bytes = l < in->n_layers ? layer_bytes(in) : in->file_bytes - *off;
++}
++
+ int tllm_check(const void *header, uint32_t file_bytes, TllmInfo *in)
+ {
+     const uint8_t *h = (const uint8_t *)header;
+@@ -192,7 +214,8 @@
+     Layout L;
+     if (rd32(h) != TLLM_MAGIC) return TLLM_E_MAGIC;
+     in->version = rd32(h + 4);
+-    if (in->version != TLLM_VERSION && in->version != TLLM_VERSION_EMB4) return TLLM_E_VERSION;
++    if (in->version != TLLM_VERSION && in->version != TLLM_VERSION_EMB4 &&
++        in->version != TLLM_VERSION_Q4) return TLLM_E_VERSION;
+     in->dim = rd32(h + 8);
+     in->hidden = rd32(h + 12);
+     in->n_layers = rd32(h + 16);
+@@ -215,16 +238,16 @@
+     if ((hs & 1) || hs > 64 || (in->dim & 3) || (in->hidden & 3) || (kv & 3)) return TLLM_E_SHAPE;
+     need = (2u * in->n_layers + 1u) * in->dim * 4u;
+     need += 2u * in->seq_len * (hs / 2u) * 4u;
+-    if (in->version == TLLM_VERSION_EMB4) {
++    if (in->version == TLLM_VERSION_Q4 &&
++        ((in->hidden % TLLM_EMB4_GROUP) || (kv % TLLM_EMB4_GROUP))) return TLLM_E_SHAPE;
++    if (in->version != TLLM_VERSION) {
+         if (in->dim % TLLM_EMB4_GROUP) return TLLM_E_SHAPE;
+         need += emb4_bytes(in->vocab, in->dim);
+     } else {
+         need += mat_bytes(in->vocab, in->dim);
+     }
+-    for (l = 0; l < in->n_layers; l++) {
+-        need += 2u * mat_bytes(in->dim, in->dim) + 2u * mat_bytes(kv, in->dim);
+-        need += 2u * mat_bytes(in->hidden, in->dim) + mat_bytes(in->dim, in->hidden);
+-    }
++    for (l = 0; l < in->n_layers; l++)
++        need += layer_bytes(in);
+     need += in->tok_bytes;
+     if (in->payload != need) return TLLM_E_SHAPE;
+     in->file_bytes = TLLM_HEADER + need;
+@@ -370,57 +393,79 @@
+                            arena_bytes - al8(in.file_bytes));
+ }
+ 
+-int tllm_open_split(Tllm *t, const uint8_t *file, uint32_t file_bytes,
+-                    uint8_t *w, uint32_t work_bytes)
++static const uint8_t *take_mat(const TllmInfo *in, TllmMat *m, const uint8_t *p,
++                               uint32_t rows, uint32_t cols)
+ {
+-    TllmInfo in;
++    m->s = (const float *)p;
++    p += rows * 4u;
++    if (in->version == TLLM_VERSION_Q4) {
++        m->m = p;
++        p += emb4_m_bytes(rows, cols);
++        m->q = (const int8_t *)p;
++        return p + rows * cols / 2u;
++    }
++    m->m = 0;
++    m->q = (const int8_t *)p;
++    return p + rows * cols;
++}
++
++static void take_layer(Tllm *t, uint32_t l, const uint8_t *p)
++{
++    const TllmInfo *in = &t->info;
++    uint32_t kv = t->kv_dim;
++    p = take_mat(in, &t->wq[l], p, in->dim, in->dim);
++    p = take_mat(in, &t->wk[l], p, kv, in->dim);
++    p = take_mat(in, &t->wv[l], p, kv, in->dim);
++    p = take_mat(in, &t->wo[l], p, in->dim, in->dim);
++    p = take_mat(in, &t->w1[l], p, in->hidden, in->dim);
++    p = take_mat(in, &t->w2[l], p, in->dim, in->hidden);
++    (void)take_mat(in, &t->w3[l], p, in->hidden, in->dim);
++}
++
++/* everything but the layers: pre is the file from its start, post the
++ * part after the layers */
++static int open_parts(Tllm *t, const TllmInfo *inp, const uint8_t *pre, const uint8_t *post,
++                      uint8_t *w, uint32_t work_bytes)
++{
++    TllmInfo in = *inp;
+     Layout L;
+     const uint8_t *p;
+-    uint32_t l, kv, hs, i;
+-    int rc = tllm_check(file, file_bytes, &in);
+-    if (rc) return rc;
++    uint32_t kv, hs, i;
++    int rc;
+     if (work_bytes < in.work_bytes) return TLLM_E_ARENA;
+-    if (tllm_crc32(file + TLLM_HEADER, in.payload, 0) != in.crc) return TLLM_E_CRC;
+     t->info = in;
+     hs = in.dim / in.n_heads;
+     kv = hs * in.n_kv_heads;
+     t->head_size = hs;
+     t->kv_dim = kv;
+     t->kv_mul = in.n_heads / in.n_kv_heads;
++    t->fetch = 0;
++    t->fetch_ctx = 0;
++    t->score = 0;
+ 
+-    p = file + TLLM_HEADER;
++    p = pre + TLLM_HEADER;
+ #define TAKE_F(dst, count) do { dst = (const float *)p; p += (count) * 4u; } while (0)
+-#define TAKE_M(m, rows, cols) do { (m).s = (const float *)p; p += (rows) * 4u; \
+-        (m).q = (const int8_t *)p; p += (rows) * (cols); } while (0)
+     TAKE_F(t->rms_att, in.n_layers * in.dim);
+     TAKE_F(t->rms_ffn, in.n_layers * in.dim);
+     TAKE_F(t->rms_final, in.dim);
+     TAKE_F(t->rope_cos, in.seq_len * hs / 2u);
+     TAKE_F(t->rope_sin, in.seq_len * hs / 2u);
+-    if (in.version == TLLM_VERSION_EMB4) {
++    if (in.version != TLLM_VERSION) {
+         t->emb.s = (const float *)p;
+         p += in.vocab * 4u;
+         t->emb_m = p;
+         p += emb4_m_bytes(in.vocab, in.dim);
+         t->emb.q = (const int8_t *)p;
+-        p += in.vocab * in.dim / 2u;
+     } else {
+-        TAKE_M(t->emb, in.vocab, in.dim);
++        t->emb.s = (const float *)p;
++        t->emb.q = (const int8_t *)(p + in.vocab * 4u);
+         t->emb_m = 0;
+     }
+-    for (l = 0; l < in.n_layers; l++) {
+-        TAKE_M(t->wq[l], in.dim, in.dim);
+-        TAKE_M(t->wk[l], kv, in.dim);
+-        TAKE_M(t->wv[l], kv, in.dim);
+-        TAKE_M(t->wo[l], in.dim, in.dim);
+-        TAKE_M(t->w1[l], in.hidden, in.dim);
+-        TAKE_M(t->w2[l], in.dim, in.hidden);
+-        TAKE_M(t->w3[l], in.hidden, in.dim);
+-    }
++    t->emb.m = 0;
++    p = post;
+     TAKE_F(t->tok_score, in.vocab);
+     t->tok_blob = p;
+ #undef TAKE_F
+-#undef TAKE_M
+ 
+     layout(&in, &L);
+     t->tok_off = (uint32_t *)(w + L.tok_off);
+@@ -450,6 +495,39 @@
+     return TLLM_OK;
+ }
+ 
++int tllm_open_split(Tllm *t, const uint8_t *file, uint32_t file_bytes,
++                    uint8_t *w, uint32_t work_bytes)
++{
++    TllmInfo in;
++    uint32_t l, off, n;
++    int rc = tllm_check(file, file_bytes, &in);
++    if (rc) return rc;
++    if (work_bytes < in.work_bytes) return TLLM_E_ARENA;
++    if (tllm_crc32(file + TLLM_HEADER, in.payload, 0) != in.crc) return TLLM_E_CRC;
++    tllm_layer_span(&in, in.n_layers, &off, &n);
++    rc = open_parts(t, &in, file, file + off, w, work_bytes);
++    if (rc) return rc;
++    for (l = 0; l < in.n_layers; l++) {
++        tllm_layer_span(&in, l, &off, &n);
++        take_layer(t, l, file + off);
++    }
++    return TLLM_OK;
++}
++
++int tllm_open_stream(Tllm *t, const uint8_t *pre, const uint8_t *post, uint32_t file_bytes,
++                     uint8_t *w, uint32_t work_bytes, TllmFetch fetch, void *ctx)
++{
++    TllmInfo in;
++    int rc = tllm_check(pre, file_bytes, &in);
++    if (rc) return rc;
++    if (!fetch) return TLLM_E_ARENA;
++    rc = open_parts(t, &in, pre, post, w, work_bytes);
++    if (rc) return rc;
++    t->fetch = fetch;
++    t->fetch_ctx = ctx;
++    return TLLM_OK;
++}
++
+ /* ---------- maths ---------- */
+ 
+ /* b is always an activation vector (-127..127), so with NEON two products
+@@ -590,10 +668,16 @@
+ }
+ 
+ /* out[rows] = W[rows x cols] . x, with x already in t->xq at scale xs. */
++static void matvec4(float *out, const TllmMat *w, const int8_t *xq, float xs, uint32_t rows, uint32_t cols);
++
+ static void matvec(float *out, const TllmMat *m, const int8_t *xq, float xs, uint32_t rows, uint32_t cols)
+ {
+     uint32_t i;
+     const int8_t *row = m->q;
++    if (m->m) {
++        matvec4(out, m, xq, xs, rows, cols);
++        return;
++    }
+ #ifdef TLLM_XH
+     expand(s_xh, xq, cols);
+     for (i = 0; i < rows; i++, row += cols)
+@@ -610,6 +694,10 @@
+ {
+     uint32_t i;
+     const int8_t *row = m->q;
++    if (m->m) {
++        matvec4(out, m, xq, 1.0f, rows, cols);
++        return;
++    }
+ #ifdef TLLM_XH
+     expand(s_xh, xq, cols);
+     for (i = 0; i < rows; i++, row += cols)
+@@ -635,17 +723,30 @@
+ /* xq split into its even and odd positions (split_x, once per token before
+  * the classifier), so a 4-bit row's low nibbles (even positions) and high
+  * nibbles (odd positions) can each be used in place, without unpacking. */
+-static int8_t s_xe[512] __attribute__((aligned(16)));
+-static int8_t s_xo[512] __attribute__((aligned(16)));
++static int8_t s_xe[2048] __attribute__((aligned(16)));
++static int8_t s_xo[2048] __attribute__((aligned(16)));
+ 
+ #ifdef TLLM_XH
+-static int16_t s_xeh[512] __attribute__((aligned(8)));
+-static int16_t s_xoh[512] __attribute__((aligned(8)));
++static int16_t s_xeh[2048] __attribute__((aligned(8)));
++static int16_t s_xoh[2048] __attribute__((aligned(8)));
+ #endif
+ 
+-static void split_x(const Tllm *t, const int8_t *xq)
++/* xq[n] into s_xe / s_xo (and their expanded forms) */
++static void split_n(const int8_t *xq, uint32_t n)
+ {
+     uint32_t j;
++    for (j = 0; j < n / 2u; j++) {
++        s_xe[j] = xq[2u * j];
++        s_xo[j] = xq[2u * j + 1u];
++    }
++#ifdef TLLM_XH
++    expand(s_xeh, s_xe, n / 2u);
++    expand(s_xoh, s_xo, n / 2u);
++#endif
++}
++
++static void split_x(const Tllm *t, const int8_t *xq)
++{
+ #ifdef TLLM_XH
+     if (!t->emb_m) {
+         expand(s_xh, xq, t->info.dim);
+@@ -654,36 +755,23 @@
+ #else
+     if (!t->emb_m) return;
+ #endif
+-    for (j = 0; j < t->info.dim / 2u; j++) {
+-        s_xe[j] = xq[2u * j];
+-        s_xo[j] = xq[2u * j + 1u];
+-    }
+-#ifdef TLLM_XH
+-    expand(s_xeh, s_xe, t->info.dim / 2u);
+-    expand(s_xoh, s_xo, t->info.dim / 2u);
+-#endif
++    split_n(xq, t->info.dim);
+ }
+ 
+ /* Row r of the classifier . xq, before the row scale: an integer sum over
+  * the groups, each group's dot product times its multiplier. For 4-bit
+  * rows, split_x must have been called for this xq. All three ways below
+  * give the same integer. */
+-static int32_t emb_dot(const Tllm *t, uint32_t r, const int8_t *xq)
++/* One 4-bit row (ng groups of 32: nibbles b, multipliers m) . xq, before
++ * the row scale; split_n must have been called for this xq. */
++static int32_t dot4(const uint8_t *b, const uint8_t *m, uint32_t ng, const int8_t *xq)
+ {
+-    uint32_t n = t->info.dim, g, ng;
+-    const uint8_t *m, *b;
+-#ifdef TLLM_XH
+-    if (!t->emb_m) return dot_i8x(t->emb.q + r * n, s_xh, n);
+-#else
+-    if (!t->emb_m) return dot_i8(t->emb.q + r * n, xq, n);
+-#endif
+-    ng = n / TLLM_EMB4_GROUP;
+-    m = t->emb_m + r * ng;
+-    b = (const uint8_t *)t->emb.q + r * (n / 2u);
++    uint32_t g;
+ #if defined(TLLM_NEON)
+     {
+         int32x4_t acc = vdupq_n_s32(0);
+         int32x2_t h;
++        (void)xq;
+         for (g = 0; g < ng; g++) {
+             int8x16_t w = vld1q_s8((const int8_t *)b + g * 16u);
+             int8x16_t lo = vshrq_n_s8(vshlq_n_s8(w, 4), 4), hi = vshrq_n_s8(w, 4);
+@@ -722,17 +810,46 @@
+     }
+ #else
+     {
+-        int8_t q[1024] __attribute__((aligned(4)));
++        int8_t q[TLLM_EMB4_GROUP] __attribute__((aligned(4)));
+         int32_t acc = 0;
+-        (void)b;
+-        emb4_row(t, r, q);
+-        for (g = 0; g < ng; g++)
+-            acc += dot_i8(q + g * TLLM_EMB4_GROUP, xq + g * TLLM_EMB4_GROUP, TLLM_EMB4_GROUP) * (int32_t)m[g];
++        uint32_t j;
++        for (g = 0; g < ng; g++, b += TLLM_EMB4_GROUP / 2u) {
++            for (j = 0; j < TLLM_EMB4_GROUP / 2u; j++) {
++                q[2u * j] = (int8_t)((int8_t)(b[j] << 4) >> 4);
++                q[2u * j + 1u] = (int8_t)((int8_t)b[j] >> 4);
++            }
++            acc += dot_i8(q, xq + g * TLLM_EMB4_GROUP, TLLM_EMB4_GROUP) * (int32_t)m[g];
++        }
+         return acc;
+     }
+ #endif
+ }
+ 
++/* Row r of the classifier . xq, before the row scale: an integer sum over
++ * the groups, each group's dot product times its multiplier. For 4-bit
++ * rows, split_x must have been called for this xq. All three ways give
++ * the same integer. */
++static int32_t emb_dot(const Tllm *t, uint32_t r, const int8_t *xq)
++{
++    uint32_t n = t->info.dim, ng = n / TLLM_EMB4_GROUP;
++#ifdef TLLM_XH
++    if (!t->emb_m) return dot_i8x(t->emb.q + r * n, s_xh, n);
++#else
++    if (!t->emb_m) return dot_i8(t->emb.q + r * n, xq, n);
++#endif
++    return dot4((const uint8_t *)t->emb.q + r * (n / 2u), t->emb_m + r * ng, ng, xq);
++}
++
++/* out[rows] = W . x for a 4-bit matrix, times s[row] * xs */
++static void matvec4(float *out, const TllmMat *w, const int8_t *xq, float xs, uint32_t rows, uint32_t cols)
++{
++    uint32_t i, ng = cols / TLLM_EMB4_GROUP;
++    const uint8_t *b = (const uint8_t *)w->q, *m = w->m;
++    split_n(xq, cols);
++    for (i = 0; i < rows; i++, b += cols / 2u, m += ng)
++        out[i] = (float)dot4(b, m, ng, xq) * (w->s[i] * xs);
++}
++
+ static void rmsnorm(float *o, const float *x, const float *w, uint32_t n)
+ {
+     float ss = 0.0f, r;
+@@ -953,10 +1070,27 @@
+         }
+     }
+     if (t->stage < (int)in->n_layers) {
++        if (t->fetch) {
++            const uint8_t *b = t->fetch(t->fetch_ctx, (uint32_t)t->stage);
++            if (!b) {
++                t->stage = -1;
++                return TLLM_ERROR;
++            }
++            take_layer(t, (uint32_t)t->stage, b);
++        }
+         layer(t, (uint32_t)t->stage, t->pos);
+         t->stage++;
+         return TLLM_BUSY;
+     }
++    if (t->score && t->pos + 1 < t->n_prompt) {
++        /* tests: the logits a prompt token would have had */
++        float xs;
++        rmsnorm(t->xb, t->x, t->rms_final, in->dim);
++        xs = quant(t->xq, t->xb, in->dim);
++        split_x(t, t->xq);
++        for (j = 0; j < in->vocab; j++)
++            t->logits[j] = (float)emb_dot(t, j, t->xq) * (t->emb.s[j] * xs);
++    }
+     if (t->pos + 1 < t->n_prompt) {
+         next = t->prompt[t->pos + 1];
+         t->is_prompt = 1;

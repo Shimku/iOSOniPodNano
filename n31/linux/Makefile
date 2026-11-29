@@ -162,11 +162,14 @@ $(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
 # llm: Tiny LLM with a prompt (the Chat tile). Its engine is nano7kit's
 # tllm.c with initramfs/tllm-emb4.patch, which adds model files whose
 # embedding table is in 4 bits (tools/emb4.py makes them).
-$(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch initramfs/tllm-fast.patch
+# initramfs/tllm-q4stream.patch adds up to 12 layers, model files with
+# every matrix in 4 bits (tools/q4all.py) and layers streamed from flash.
+$(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch initramfs/tllm-fast.patch initramfs/tllm-q4stream.patch
 	rm -rf $(OUT)/tinyllm-emb4 && mkdir -p $(OUT)/tinyllm-emb4
 	cp $(TLLM_DIR)/tllm.c $(TLLM_DIR)/tllm.h $(OUT)/tinyllm-emb4/
 	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-emb4.patch
 	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-fast.patch
+	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-q4stream.patch
 
 # The engine three times, picked at run time from the CPU's features (the
 # kernel's HWCAP): plain (soft float, ARMv6 SIMD), vfp (VFPv4 for the float
@@ -175,7 +178,8 @@ $(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch initra
 # the same results bit for bit (llm -k checks this).
 TLLM_RENAME = -Dtllm_open_split=tllm_$(1)_open_split -Dtllm_begin=tllm_$(1)_begin \
   -Dtllm_step=tllm_$(1)_step -Dtllm_open=tllm_$(1)_open -Dtllm_check=tllm_$(1)_check \
-  -Dtllm_arena_bytes=tllm_$(1)_arena_bytes -Dtllm_crc32=tllm_$(1)_crc32
+  -Dtllm_arena_bytes=tllm_$(1)_arena_bytes -Dtllm_crc32=tllm_$(1)_crc32 \
+  -Dtllm_open_stream=tllm_$(1)_open_stream -Dtllm_layer_span=tllm_$(1)_layer_span
 TLLM_FLAGS_plain :=
 TLLM_FLAGS_vfp   := -mfloat-abi=softfp -mfpu=vfpv4-d16
 TLLM_FLAGS_neon  := -mfloat-abi=softfp -mfpu=neon-vfpv4
