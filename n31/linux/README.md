@@ -526,6 +526,15 @@ the Mac seeing the device, and the 10 ms polling being fast enough. The
 pieces above it (dwc2 settings, the gadget, the log and shell, the helper)
 are tested in NanoEmu with a software USB controller only.
 
+## Bluetooth headphones (optional, untested on a real iPod)
+
+Settings has a Bluetooth card (off at every start): switch, Scan, tap a
+device to pair and connect. While headphones are connected, programs play
+to them (same volume, same ear-safety ceiling); Rockbox too, with
+`iOS/rockbox-bluetooth.txt`. Pairings are in RAM only; the chip's patch
+file is read read-only from an iOS image on the iPod. Details, the test
+(`make bt-test`) and what is untested: `bt/README.md`.
+
 ## On a real iPod
 
 The iOS app branch `cursor/linux-boot` (NanoApps) shows a "Linux" row when

@@ -43,12 +43,17 @@ static void on_sig(int s)
 	}
 }
 
-/* runs "PROG ARG", keeps its last line of output in out */
+/* runs "PROG ARG", keeps its last line of output in out and logs the
+ * output; the once-a-second "status" polls are logged only on a change,
+ * so they do not flood the console (where tests and the USB log read) */
 static int run(const char *prog, const char *arg, char *out, size_t n)
 {
-	char cmd[96], l[128];
+	char cmd[96], l[128], old[128];
+	int quiet = !strcmp(arg, "status");
 	FILE *p;
 	int st;
+
+	snprintf(old, sizeof(old), "%s", out);
 
 	snprintf(cmd, sizeof(cmd), "%s %s 2>&1", prog, arg);
 	p = popen(cmd, "r");
@@ -61,9 +66,12 @@ static int run(const char *prog, const char *arg, char *out, size_t n)
 		l[strcspn(l, "\r\n")] = 0;
 		if (l[0]) {
 			snprintf(out, n, "%.*s", (int)n - 1, l);
-			printf("settings: %s\n", l);
+			if (!quiet)
+				printf("settings: %s\n", l);
 		}
 	}
+	if (quiet && strcmp(old, out))
+		printf("settings: %s\n", out);
 	st = pclose(p);
 	fflush(stdout);
 	return st;
@@ -178,8 +186,10 @@ static void draw(int busy)
 			int y = ROW_Y + i * (ROW_H + 1);
 
 			ui_round(16, y, VW - 32, ROW_H, 6, devs[i].connected ? 0xff1f3a2au : C_BAR);
-			ui_text(24, y + 7, devs[i].name, 1, C_TEXT, 220);
-			ui_text(250, y + 7, devs[i].addr, 1, C_DIM, 0);
+			/* name (up to 16 characters), address, action: 8 px each,
+			 * so "Disconnect" (80 px) never overlaps the address */
+			ui_text(24, y + 7, devs[i].name, 1, C_TEXT, 128);
+			ui_text(160, y + 7, devs[i].addr, 1, C_DIM, 0);
 			ui_text(VW - 24 - ui_text_w(act, 1), y + 7, act, 1, devs[i].connected ? C_ON : C_NOTE, 0);
 		}
 		if (!ndevs)
