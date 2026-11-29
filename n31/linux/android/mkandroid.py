@@ -47,7 +47,8 @@ KEEP_APPS = {"Launcher", "Launcher2", "Launcher3", "SystemUI", "SettingsProvider
              "Term", "InputDevices", "FusedLocation", "Shell", "ExternalStorageProvider",
              "MediaProvider", "DownloadProvider", "TelephonyProvider", "WallpaperCropper",
              "Keyguard", "PrintSpooler", "BackupRestoreConfirmation", "CertInstaller",
-             "KeyChain", "ProxyHandler", "SharedStorageBackup"}
+             "KeyChain", "ProxyHandler", "SharedStorageBackup",
+             "UserDictionaryProvider"}   # LatinIME 1.6 dies without user_dictionary
 PROPS = {
     "ro.sf.lcd_density": "120",          # 240 x 432 on 1.5": ldpi
     "dalvik.vm.heapsize": "24m",         # CDD 2.x: at least 16 MB per app (ldpi/mdpi)

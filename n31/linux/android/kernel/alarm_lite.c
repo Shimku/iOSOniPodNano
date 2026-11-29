@@ -128,7 +128,7 @@ static const struct file_operations alarm_fops = {
 };
 
 static struct miscdevice alarm_misc = {
-	.minor = MISC_DYNAMIC_MINOR,
+	.minor = 56,	/* see binder.c: fixed minors 50-56 */
 	.name = "alarm",
 	.fops = &alarm_fops,
 	.mode = 0664,

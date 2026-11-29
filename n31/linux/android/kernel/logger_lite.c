@@ -60,8 +60,9 @@ static const struct file_operations log_fops = {
 	.read = log_read,
 };
 
-#define LOGDEV(n) { .minor = MISC_DYNAMIC_MINOR, .name = "log_" #n, .fops = &log_fops, .mode = 0666 }
-static struct miscdevice logs[] = { LOGDEV(main), LOGDEV(system), LOGDEV(radio), LOGDEV(events) };
+#define LOGDEV(n, m) { .minor = m, .name = "log_" #n, .fops = &log_fops, .mode = 0666 }
+/* fixed minors below 256, see binder.c (old 16-bit makedev in Android 1.x-2.2) */
+static struct miscdevice logs[] = { LOGDEV(main, 52), LOGDEV(system, 55), LOGDEV(radio, 54), LOGDEV(events, 53) };
 
 static int __init logger_lite_init(void)
 {
