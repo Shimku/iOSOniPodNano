@@ -449,6 +449,21 @@ kit: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
 kit-test:
 	sh tests/kit_copy_test.sh kit/copy-to-ipod.sh $(OUT)/kit-test
 
+# The optional extras in one folder with one copy step (kit/copy-extras.sh):
+# EXTRAS_FROM holds sunday-all and the separate extra folders made before
+# (usb-serial-extra, rockbox-extra, bt-extra, quake-extra, scummvm-extra).
+EXTRAS ?= $(OUT)/extras-all
+extras:
+	test -n "$(EXTRAS_FROM)" || { echo "EXTRAS_FROM=folder with sunday-all and the extra folders"; exit 1; }
+	sh kit/make-extras-all.sh $(EXTRAS_FROM) $(EXTRAS)
+
+# Test of kit/copy-extras.sh with kit/copy-to-ipod.sh on a stand-in iPod
+# folder: Sunday kit, extras, undo both, byte for byte (seconds). With
+# EXTRAS_FROM, the real sunday-all and $(EXTRAS) are used.
+extras-test:
+	SHELLS="$(or $(SHELLS),sh)" sh tests/extras_copy_test.sh $(OUT)/extras-test \
+	  $(if $(EXTRAS_FROM),$(EXTRAS_FROM)/sunday-all $(EXTRAS))
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -460,5 +475,5 @@ clean:
 # Rockbox (optional extra): make rockbox, make rockbox-test
 include rockbox/rockbox.mk
 
-.PHONY: rockbox rockbox-test kit kit-test usb-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

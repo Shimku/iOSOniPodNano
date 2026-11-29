@@ -1,0 +1,41 @@
+Where the source code of the files in this folder is
+
+The files come unchanged from the separate extra folders made before;
+their SOURCES.txt files are in LICENSES/sources/ and give the details.
+
+iPod/iOS/linux.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-scummvm, folder
+  n31/linux (from scummvm-extra; see LICENSES/sources/scummvm-extra-SOURCES.txt,
+  which also covers what it has from the USB serial, Bluetooth and Quake
+  extras). Each program keeps its own licence: Linux, busybox, Doom and
+  Quake GPL-2.0; ScummVM GPL-3.0-or-later; the Bluetooth programs as in
+  LICENSES/bluetooth/; musl MIT.
+
+iPod/iOS/rockbox.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-bt, folder
+  n31/linux/rockbox (from bt-extra; the build downloads Rockbox at commit
+  e9d0a216050241911808052d9c6caad5948d8184, checked by SHA-256).
+  GPL-2.0-or-later (LICENSES/Rockbox-COPYING.txt) plus the Bluetooth
+  programs (LICENSES/bluetooth/).
+
+iPod/Apps/iOS.nanoapp
+  github.com/Shimku/NanoApps, branch cursor/rockbox-row (MIT): the Sunday
+  kit's iOS app plus the Rockbox row (from rockbox-extra).
+
+iPod/Apps/Data/Quake/LibreQuake/pak0.pak, pak1.pak
+  LibreQuake 0.09-beta "lite", unchanged (from quake-extra): BSD-3-Clause
+  art and sounds, GPL-2.0 game code (LICENSES/LibreQuake/).
+
+iPod/Apps/Data/ScummVM
+  The four freeware games from www.scummvm.org/games, unchanged, with
+  their own readme and licence files, and ScummVM 2026.4.0's engine data
+  (GPL-3.0-or-later) (from scummvm-extra; LICENSES/games/,
+  LICENSES/ScummVM/).
+
+mac/nano-usb-log.sh
+  the same repository, n31/linux/tools/nano-usb-log.sh (from
+  usb-serial-extra).
+
+copy-extras.sh
+  the same repository, branch cursor/linux-extras-all,
+  n31/linux/kit/copy-extras.sh (MIT).
