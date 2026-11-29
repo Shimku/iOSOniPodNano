@@ -110,6 +110,14 @@
 			      <0x3cf00000 0x1000>, <0x39700000 0x1000>;
 		};
 
+		audio@3ca00000 {
+			compatible = "apple,s5l8740-audio";
+			/* I2S0, SPI0 (codec), DMA engine 1, CLKCON, GPIO */
+			reg = <0x3ca00000 0x1000>, <0x3c300000 0x1000>,
+			      <0x38200000 0x1000>, <0x3c500000 0x1000>,
+			      <0x3cf00000 0x1000>;
+		};
+
 		lcd@38900000 {
 			compatible = "apple,s5l8740-lcd-refresh";
 			reg = <0x38900000 0x1000>, <0x38300000 0x1000>, <0x3d800000 0x1000>;

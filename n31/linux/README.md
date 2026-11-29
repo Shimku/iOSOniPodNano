@@ -2,7 +2,8 @@
 
 A mainline Linux kernel started by the same xboot handoff that starts iOS
 and nanort. It runs from memory only: a busybox shell on the iPod's screen
-and on the serial console, the touch screen and buttons as input devices.
+and on the serial console, the touch screen and buttons as input devices,
+and the headphone output as an ALSA sound card.
 The iPod's own files can be read (read-only flash driver, below); the
 driver has no way to write or erase the flash.
 
@@ -29,6 +30,8 @@ in this repository:
 | stories260K model and tokenizer | karpathy/tinyllamas, fixed commit, MIT | the `story` program (about 1 MB) |
 | doomgeneric | ozkl/doomgeneric, fixed commit, GPL-2.0 | the `doom` program |
 | Freedoom | 0.13.0 release zip, BSD-3-Clause (sha256 as in the project's signed CHECKSUM file) | `make freedoom`: the WAD for the iPod and the tests; not in the bundle |
+| minimp3 (`minimp3.h`) | lieff/minimp3, fixed commit, CC0 | MP3 decoding in `play` |
+| Chocolate Doom | 3.1.1 release tag, GPL-2.0 (only `i_oplmusic.c`, `midifile.c`, and the Nuked OPL3 emulator `opl3.c` with `opl_queue.c`) | Doom's music |
 
 The text font of the on-screen terminal is the kernel's own 8x8 font, turned
 into a header at build time (`tools/font2h.py`).
@@ -106,6 +109,24 @@ Each one follows what iOS does on the same hardware
   No map (older app, other flash geometry, more than 32000 runs) means no
   device. `/sys/block/nanda/nand_stats` shows reads, cache hits and tag
   errors.
+- `audio.c`: the headphone output as ALSA card 0 ("iPod nano
+  headphones"): 16-bit stereo at 44.1 or 48 kHz, playback only. Same
+  hardware steps as the iOS kernel's audio code (`N31Peripherals.cpp`):
+  the I2S0 clock and MCLK on, the two I2S pins, the codec (on serial port
+  0) set up with iOS's headphone sequence, I2S0 fed by DMA engine 1
+  channel 2 from a ring of descriptors that point at each other, and, as
+  in iOS, no interrupt: a 10 ms timer reads the DMA source address to see
+  how far playback is. The codec transfers themselves are done the way
+  the iOS touch transport drives the same kind of serial port (with the
+  START bit); the iOS audio code's own SPI0 routine never sets it, and in
+  NanoEmu the codec then never answers.
+  **Ear safety:** the level starts at -36 dB and can never go above
+  -20 dB (the level iOS starts at); the driver clamps every write to the
+  codec, whatever a program asks for. `nano7_audio.max_db=N` on the
+  kernel command line moves that ceiling (-76 to 0). The output is muted
+  whenever nothing plays. Controls: "Headphone Playback Volume" (dB) and
+  "Headphone Playback Switch"; `/sys/bus/platform/devices/3ca00000.audio/codec_level`
+  reads back what the codec really holds.
 
 `kernel/0001-arm-add-mach-nano7.patch` adds the folder to the kernel's ARM
 build. `kernel/nano7.config` is the kernel configuration (on top of
@@ -128,6 +149,16 @@ the serial console and one on the iPod's screen.
   (`/Apps/Data/TinyLLM/model.bin`, read through `/mnt/ipod`) when it is
   there and fits in memory, otherwise the small 260K model built in.
   `story -m FILE` picks a model file.
+- `play FILE` (`sound/play.c`): plays a WAV (8, 16, 24 or 32-bit PCM, any
+  rate, mono or stereo) or an MP3 (minimp3) through the headphones. A name
+  that is not found as given is looked for under `/mnt/ipod`, so
+  `play Music/song.mp3` plays `Music/song.mp3` from the iPod. Volume +/-
+  change the level by 2 dB (within the ceiling), Play/Pause pauses, `q`
+  stops. `play -t [HZ [SECONDS]]` plays a test tone. AAC files (most
+  iTunes purchases) are not supported.
+- `vol [DB|+|-]`: shows or sets the headphone level.
+  `sound/nanosnd.h` is the small ALSA client both use (the kernel's ioctls
+  directly, no alsa-lib).
 
 ### Doom
 
@@ -155,7 +186,17 @@ starting when the WAD is missing, damaged or another version, or memory is
 short; Doom's own fatal errors also go on the screen. Any button then goes
 back to the shell. `doom -iwad FILE` plays another WAD (structure check
 only). Settings and saved games are kept in `/tmp/doom` (memory), so they
-are gone after a restart; nothing is written to the iPod. No sound.
+are gone after a restart; nothing is written to the iPod.
+
+Sound (`doom/doom_sound.c`): the sound effects from the WAD are mixed
+there (8-bit DMX sounds, Doom's volume and stereo position). The music is
+played the way Doom played it on an AdLib or Sound Blaster card: Chocolate
+Doom's OPL music player reads the WAD's MUS songs and its GENMIDI
+instruments and drives the Nuked OPL3 chip emulator (both GPL-2.0, fetched
+at build time; `doom/choc_compat.h` fits them to doomgeneric's headers).
+If the music alone takes more than 60% of the time on the iPod, `doom`
+turns the music off by itself and keeps the effects. `doom -nomusic`,
+`-nosfx` and `-nosound` work as in Doom.
 
 ## Tests
 
@@ -190,6 +231,18 @@ unchanged); with memory taken until just enough is left, the three largest
 maps of the WAD load and run; with less, the "Not enough memory" screen;
 no WAD, a WAD with 16 bytes changed, a cut WAD and a damaged lump
 directory each give their screen.
+
+`make sound-test` (NanoEmu, about 5 minutes; needs numpy and ffmpeg with
+libmp3lame for its test MP3): NanoEmu's I2S model writes everything the
+DMA sends into a WAV file, and the test checks that the codec is found,
+the level starts at -36 dB with a -20 dB ceiling, a 2 s 1000 Hz test
+tone, a 22050 Hz mono WAV and a 44.1 kHz MP3 with an ID3 tag (made by the
+test, read from the emulated iPod) come out at the right length,
+frequency and level with no gaps, `vol 0` ends at -20 dB in the codec's
+registers, Vol+ during playback, the codec muted when idle, and a Doom
+demo with music only and effects only (both heard, no underruns). The
+flash file is unchanged. The capture and a spectrogram are kept in
+`$(OUT)/sound-test/`.
 
 ## On a real iPod
 

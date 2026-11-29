@@ -43,6 +43,15 @@ FREEDOOM_SHA256 := 3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688
 # sizes and CRC-32 of the two WADs in that zip (doom checks the file on the iPod)
 FREEDOOM_DEFS  := -DFREEDOOM1_SIZE=28795076u -DFREEDOOM1_CRC=0x5b55e156u \
                   -DFREEDOOM2_SIZE=28787748u -DFREEDOOM2_CRC=0x68a76eb5u
+# Sound: minimp3 (CC0) for play, and from Chocolate Doom 3.1.1 (GPL-2.0) the
+# OPL music player, MIDI reader and the Nuked OPL3 emulator for Doom's music
+MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
+MINIMP3_URL    := https://raw.githubusercontent.com/lieff/minimp3/$(MINIMP3_COMMIT)/minimp3.h
+MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
+CHOCO_VER      := 3.1.1
+CHOCO_URL      := https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-$(CHOCO_VER).tar.gz
+CHOCO_SHA256   := 1edcc41254bdc194beb0d33e267fae306556c4d24110a1d3d3f865717f25da23
+CHOCO_DIR      := $(OUT)/chocolate-doom-chocolate-doom-$(CHOCO_VER)
 DOOMGEN_DIR    := $(OUT)/doomgeneric-$(DOOMGEN_COMMIT)/doomgeneric
 DOOMGEN_SRC    := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop \
   d_main d_mode d_net f_finale f_wipe g_game hu_lib hu_stuff info i_cdmus i_endoom \
@@ -51,7 +60,7 @@ DOOMGEN_SRC    := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad 
   p_lights p_map p_maputl p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec \
   p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main r_plane r_segs r_sky \
   r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff \
-  w_checksum w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric
+  w_checksum w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric mus2mid
 
 KSRC    := $(OUT)/linux-$(LINUX_VER)
 TOUCH   := $(ROOT)/xnu/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform
@@ -137,18 +146,50 @@ $(OUT)/.src-doomgeneric:
 	tar -C $(OUT) -xzf $(DL)/$(DOOMGEN_COMMIT).tar.gz
 	touch $@
 
-$(OUT)/doom: doom/doom_nano7.c $(OUT)/.src-doomgeneric $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	rm -rf $(OUT)/doom-obj && mkdir -p $(OUT)/doom-obj
+# Doom's music: the OPL player, MIDI reader and Nuked OPL3 from Chocolate Doom
+CHOCO_FILES := src/i_oplmusic.c src/midifile.c src/midifile.h opl/opl.h opl/opl3.c \
+               opl/opl3.h opl/opl_queue.c opl/opl_queue.h COPYING.md
+$(OUT)/.src-choco:
+	$(call fetch,$(CHOCO_URL),$(CHOCO_SHA256))
+	rm -rf $(OUT)/choco $(CHOCO_DIR) && mkdir -p $(OUT)/choco
+	tar -C $(OUT) -xzf $(DL)/chocolate-doom-$(CHOCO_VER).tar.gz \
+	  $(addprefix chocolate-doom-chocolate-doom-$(CHOCO_VER)/,$(CHOCO_FILES))
+	cp $(addprefix $(CHOCO_DIR)/,$(CHOCO_FILES)) $(OUT)/choco/
+	rm -rf $(CHOCO_DIR)
+	touch $@
+
+DOOM_SND := i_oplmusic midifile opl3 opl_queue
+$(OUT)/doom: doom/doom_nano7.c doom/doom_sound.c doom/choc_compat.h sound/nanosnd.h \
+             $(OUT)/.src-doomgeneric $(OUT)/.src-choco $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	rm -rf $(OUT)/doom-obj && mkdir -p $(OUT)/doom-obj/stub
+	: > $(OUT)/doom-obj/stub/SDL_mixer.h   # i_sound.c includes it when sound is on
 	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -w \
 	  -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 \
+	  -DFEATURE_SOUND -Istub \
 	  -ffunction-sections -fdata-sections -c $(addprefix $(abspath $(DOOMGEN_DIR))/,$(addsuffix .c,$(DOOMGEN_SRC)))
+	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -w \
+	  -DFEATURE_SOUND -include $(CURDIR)/doom/choc_compat.h -I$(abspath $(DOOMGEN_DIR)) \
+	  -ffunction-sections -fdata-sections -c $(addprefix $(abspath $(OUT))/choco/,$(addsuffix .c,$(DOOM_SND)))
 	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra \
 	  -Wno-unused-parameter -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 $(FREEDOOM_DEFS) \
 	  -I$(abspath $(DOOMGEN_DIR)) -I$(abspath $(OUT)) -c $(CURDIR)/doom/doom_nano7.c
+	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra \
+	  -Wno-unused-parameter -Wno-unused-function -DFEATURE_SOUND -I$(abspath $(DOOMGEN_DIR)) \
+	  -I$(abspath $(OUT))/choco -I$(CURDIR)/sound -c $(CURDIR)/doom/doom_sound.c
 	cd $(OUT)/doom-obj && SYSROOT=$(abspath $(SYSROOT)) CROSS=$(CROSS) $(UCC) -Wl,--gc-sections \
-	  -o $(abspath $@) $(addsuffix .o,$(DOOMGEN_SRC)) doom_nano7.o -lm
+	  -o $(abspath $@) $(addsuffix .o,$(DOOMGEN_SRC) $(DOOM_SND)) doom_nano7.o doom_sound.o -lm
 	$(CROSS)strip $@
 	rm -rf $(OUT)/doom-obj
+
+# ---- sound: play (and vol) ----
+$(OUT)/.src-minimp3:
+	$(call fetch,$(MINIMP3_URL),$(MINIMP3_SHA256))
+	mkdir -p $(OUT)/minimp3 && cp $(DL)/minimp3.h $(OUT)/minimp3/
+	touch $@
+
+$(OUT)/play: sound/play.c sound/nanosnd.h $(OUT)/.src-minimp3 $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/minimp3 -o $@ $< -lm
+	$(CROSS)strip $@
 
 # the Freedoom WADs, for the iPod (Apps/Data/Doom/) and the tests
 $(OUT)/freedoom/freedoom1.wad:
@@ -168,8 +209,8 @@ $(OUT)/font8x8.h: $(OUT)/.src-linux
 $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(TLLM_DIR)/model-260K.bin
-	sed "s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(TLLM_DIR)/model-260K.bin
+	sed "s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
@@ -224,6 +265,13 @@ doom-test: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
 	rm -rf $(OUT)/doom-test
 	python3 tests/doom_emu.py $< $(QEMU) $(OUT)/freedoom $(OUT)/doom-test
 
+# headphone output, play/vol and Doom's sound in NanoEmu (needs ffmpeg with
+# libmp3lame for the MP3 test file, and numpy; a few minutes). The capture
+# of everything sent to I2S0 is kept in $(OUT)/sound-test/audio.wav
+sound-test: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
+	rm -rf $(OUT)/sound-test
+	python3 tests/sound_emu.py $< $(QEMU) $(OUT)/freedoom $(OUT)/sound-test
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -232,5 +280,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean dirty test nand-test doom-test freedoom FORCE_KCHECK
+.PHONY: all run clean dirty test nand-test doom-test sound-test freedoom FORCE_KCHECK
 FORCE_KCHECK:

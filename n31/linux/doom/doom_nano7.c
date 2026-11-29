@@ -138,9 +138,12 @@ static void restore(void)
     term_pid = 0;
 }
 
+void doom_sound_stats(void);   /* doom_sound.c */
+
 static void on_signal(int s)
 {
     (void)s;
+    doom_sound_stats();
     restore();
     _exit(1);
 }
