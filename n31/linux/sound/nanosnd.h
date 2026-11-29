@@ -50,7 +50,7 @@ static void nsnd_iv_set(struct snd_pcm_hw_params *p, int n, unsigned int v)
 }
 
 /* 0 on success, -errno on failure (rate must be 44100 or 48000) */
-static int nsnd_open(struct nsnd *s, unsigned int rate, unsigned int period,
+static __attribute__((unused)) int nsnd_open(struct nsnd *s, unsigned int rate, unsigned int period,
 		     unsigned int periods)
 {
 	struct snd_pcm_hw_params hw;
@@ -103,7 +103,7 @@ fail:
 }
 
 /* writes n frames (stereo pairs); restarts after an underrun */
-static int nsnd_write(struct nsnd *s, const int16_t *buf, unsigned int n)
+static __attribute__((unused)) int nsnd_write(struct nsnd *s, const int16_t *buf, unsigned int n)
 {
 	while (n) {
 		struct snd_xferi x = { .buf = (void *)buf, .frames = n };
@@ -126,7 +126,7 @@ static int nsnd_write(struct nsnd *s, const int16_t *buf, unsigned int n)
 	return 0;
 }
 
-static void nsnd_close(struct nsnd *s, int drain)
+static __attribute__((unused)) void nsnd_close(struct nsnd *s, int drain)
 {
 	if (s->fd < 0)
 		return;
@@ -139,7 +139,7 @@ static void nsnd_close(struct nsnd *s, int drain)
 }
 
 /* ---- controls ---- */
-static int nsnd_ctl(const char *name, int write, long *val, long *min, long *max)
+static __attribute__((unused)) int nsnd_ctl(const char *name, int write, long *val, long *min, long *max)
 {
 	struct snd_ctl_elem_info info;
 	struct snd_ctl_elem_value v;

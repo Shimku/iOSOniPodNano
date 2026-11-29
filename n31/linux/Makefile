@@ -209,8 +209,13 @@ $(OUT)/font8x8.h: $(OUT)/.src-linux
 $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(OUT) -o $@ $<
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(TLLM_DIR)/model-260K.bin
-	sed "s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+# the home screen
+$(OUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Isound -o $@ $<
+	$(CROSS)strip $@
+
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(TLLM_DIR)/model-260K.bin
+	sed "s#@LAUNCHER@#$(OUT)/launcher#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list

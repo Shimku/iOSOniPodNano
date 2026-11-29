@@ -408,6 +408,8 @@ int main(int argc, char **argv)
     FILE *pf = fopen("/tmp/term.pid", "w");
     if (pf) { fprintf(pf, "%d\n", getpid()); fclose(pf); }
 
+    /* started from the launcher: Home goes back to it */
+    int home_exits = getenv("TERM_HOME_EXITS") != NULL, quit = 0;
     int tx = 0, ty = 0, down = 0, was_down = 0, blink = 1;
     unsigned long blink_at = now_ms(), held_since = 0, repeat_at = 0;
     for (;;) {
@@ -458,7 +460,9 @@ int main(int argc, char **argv)
             if (e.code == KEY_VOLUMEDOWN) send("\033[B", 3);
             if (e.code == KEY_PLAYPAUSE) send("\r", 1);
             if (e.code == KEY_POWER) { kb_shown = !kb_shown; set_rows(kb_shown ? 11 : ROWS_MAX); }
+            if (e.code == KEY_HOME && home_exits) quit = 1;
         }
+        if (quit) break;
         /* DEL repeats while held */
         if (pressed_r >= 0 && layers[layer][pressed_r][pressed_i].kind == K_DEL && now_ms() >= repeat_at) {
             send("\x7f", 1);
