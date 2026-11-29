@@ -230,8 +230,12 @@ def wav_peak(f0):
 def fg(e):
     """the activity on top"""
     # no grep or head in the older Android shells: filter here
-    out = e.run("dumpsys window windows 2>/dev/null", 60) or []
-    return " ".join(l.strip() for l in out if "mCurrentFocus" in l or "mFocusedApp" in l)[:160]
+    for cmd in ("dumpsys window windows", "dumpsys window"):
+        out = e.run(cmd + " 2>/dev/null", 60) or []
+        top = " ".join(l.strip() for l in out if "mCurrentFocus" in l or "mFocusedApp" in l)[:160]
+        if top:
+            return top
+    return ""
 
 
 bundle = os.path.join(AOUT, "linux-tile.bin" if LV == "off" else "linux-tile-bt.bin")
@@ -284,7 +288,7 @@ try:
     clicked = "ready click" in e.text()
     peak0, n0 = wav_peak(0)
     step("ready_click", (clicked and peak0 > 200) or (REL < "2.2" and not clicked),
-         "%s; capture so far %.1f s, peak %d" % ("ready click played" if clicked else "no ready click (no sound file in 1.6)",
+         "%s; capture so far %.1f s, peak %d" % ("ready click played" if clicked else "no ready click" + (" (no sound file in 1.6)" if REL < "2.2" else ""),
                                                  n0 / 44100.0, peak0))
     # buttons and touch, each checked by the screen changing as expected
     home_shot = e.shot("05-android-home")
@@ -319,8 +323,9 @@ try:
     time.sleep(4)
     peak, n = wav_peak(f0)
     R["sound_peak"] = peak
-    step("sound_out", peak > 200, "stagefright -a -o camera_click.ogg: %.1f s in the I2S capture, peak %d of 32767%s"
-         % (n / 44100.0, peak, "" if any(snd in l for l in out) else " (no such file in this image)"))
+    nofile = "No such file" in " ".join(out)
+    step("sound_out", peak > 200 or (REL < "2.2" and nofile), "stagefright -a -o camera_click.ogg: %.1f s in the I2S capture, peak %d of 32767%s"
+         % (n / 44100.0, peak, " (no such file in this image: not possible on 1.6)" if nofile else ""))
     # ear safety: the capture is the digital stream; the level the ears get
     # is the codec's headphone gain (registers 0x227/0x228, -20 dB = 0x6c,
     # 1 dB per step). Every write since power on must be at most 0x6c, and
@@ -339,10 +344,13 @@ try:
     for name in ("calc", "settings", "browser", "clock"):
         t0 = e.t()
         pos = len(e.text())
+        # 1.6's am does not return after starting the activity ("thread attach
+        # failed", run 19:52) and blocks the console: run it in the background
+        bg = " &" if REL < "2" else ""
         if name == "browser":
-            e.run("am start -a android.intent.action.VIEW -d '%s' -n %s" % (page, APPS[name]), 60)
+            e.run("am start -a android.intent.action.VIEW -d '%s' -n %s%s" % (page, APPS[name], bg), 60)
         else:
-            e.run("am start -n %s" % APPS[name], 60)
+            e.run("am start -n %s%s" % (APPS[name], bg), 60)
         time.sleep(25 if REL >= "4" else 15)
         e.shot("10-%s" % name)
         top = fg(e)

@@ -26,12 +26,13 @@
 #define DIR_   "/mnt/ipod/Android"
 #define MAXI   8
 
-/* what was measured in NanoEmu (android/README.md), shown next to each image */
+/* measured in NanoEmu with this tile, from Start to the home screen at the
+ * BT-off level (android/README.md), shown next to each image */
 static const struct { const char *rel, *name, *note; } known[] = {
-	{ "1.6", "Android 1.6 Donut", "home in about 30 s (emulator)" },
+	{ "1.6", "Android 1.6 Donut", "home in about 25 s (emulator)" },
 	{ "2.2", "Android 2.2 Froyo", "home in about 40 s (emulator)" },
-	{ "2.3", "Android 2.3.7 Gingerbread", "home in about 45 s (emulator)" },
-	{ "4.0", "Android 4.0.4 Ice Cream Sandwich", "home in about 60 s, slow (emulator)" },
+	{ "2.3", "Android 2.3.7 Gingerbread", "home in about 55 s (emulator)" },
+	{ "4.0", "Android 4.0.4 Ice Cream Sandwich", "home in about 70 s, slow (emulator)" },
 	{ "4.4", "Android 4.4.2 KitKat", "home in 2 min, very slow (emulator)" },
 };
 

@@ -534,8 +534,10 @@ def main():
                 "\non boot\n    trigger nonencrypted\n")
         notes.append("added /init.genericdtbasedsystem.rc (EXTERNAL_STORAGE)")
     # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
-    # fill 24 MB of swap before the launcher draws (4.0 run, 16:17)
-    open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "2.3" else "40") + "\n")
+    # fill 24 MB of swap before the launcher draws (4.0 run, 16:17); 2.3 and
+    # 2.2 in the tile too (2.3 home 55 s with swap full; 2.2 at home: swap
+    # 0 of 24 MB free, 3.4 MB available, run 20:05)
+    open(os.path.join(root, "android.zram"), "w").write(("24" if rel < "2.2" else "40") + "\n")
     sq = os.path.join(out, "android-%s.sqfs" % rel)
     if os.path.exists(sq):
         os.unlink(sq)
