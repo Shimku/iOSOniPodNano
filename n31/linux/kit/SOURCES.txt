@@ -1,0 +1,29 @@
+Where the source code of the programs in this kit is
+
+All of it is public on GitHub; nothing in the kit is built from private
+code. Downloads at build time are at fixed versions and checked by SHA-256
+(listed in each Makefile).
+
+iPod/iOS/linux.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-sunday, folder
+  n31/linux (README.md there lists every part, its version and licence).
+  Contains GPL-2.0 code (Linux 6.18.65, busybox 1.37.0, doomgeneric,
+  parts of Chocolate Doom 3.1.1) and GPL-2.0-or-later code (FAAD2 2.11.4),
+  so the bundle as a whole is under the GPL: the source for it is that
+  branch plus the downloads its Makefile names. Also musl (MIT), minimp3
+  and minimp4 (CC0), zlib (zlib licence), Tiny LLM (MIT).
+
+iPod/iOS/nanort.bin, extras/test-screen/nanort.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/nanort-split, folder
+  n31/nanort (MIT), with Tiny LLM from github.com/Shimku/nano7kit (MIT).
+
+iPod/Apps/iOS.nanoapp
+  github.com/Shimku/NanoApps, branch cursor/sunday-kit-app (MIT): the iOS
+  app with the Save Changes switch, the nanort and Linux rows and the
+  read-only storage map for Linux.
+
+iPod/Apps/Data/Doom/freedoom1.wad
+  Freedoom 0.13.0 (freedoom.github.io), BSD licence: LICENSES/Freedoom-COPYING.txt.
+
+iPod/Apps/Data/TinyLLM/tllm42M-4bit.bin
+  karpathy/tinyllamas, MIT: LICENSES/LICENSE-models.txt.

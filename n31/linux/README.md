@@ -459,3 +459,8 @@ The iOS app branch `cursor/linux-boot` (NanoApps) shows a "Linux" row when
 as nanort (never Auto-Boot). The storage map comes from the branch
 `cursor/linux-nand-map`; without it Linux runs without the iPod's files.
 See PR notes 19 and 20 for what has not been checked on hardware yet.
+
+The Sunday kit puts all of it on the iPod in one copy step, with the iOS
+app that has both (NanoApps branch `cursor/sunday-kit-app`), Doom's WAD
+and the 4-bit 42M model: see `kit/README.md` (`make kit`, `make
+kit-test`).

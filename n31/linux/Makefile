@@ -385,6 +385,27 @@ chat-speed: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/chat-speed
 	python3 tests/chat_emu.py $< $(QEMU) $(OUT)/chat-speed $(TLLM_MODELS) --speed
 
+# The Linux part of the Sunday kit (kit/README.md): linux.bin, the Doom WAD
+# (Freedoom, BSD) and the 4-bit 42M Tiny LLM model (tinyllamas, MIT) in the
+# iPod's folder layout under $(KIT)/iPod, their licence texts, and the copy
+# script. The iOS app and nanort.bin come from their own branches. Models
+# and the WAD are never kept in this repository.
+KIT ?= $(OUT)/sunday-kit
+kit: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
+	test -f $(TLLM_MODELS)/tllm42M.bin || { echo "TLLM_MODELS needs tllm42M.bin"; exit 1; }
+	mkdir -p $(KIT)/iPod/iOS $(KIT)/iPod/Apps/Data/Doom $(KIT)/iPod/Apps/Data/TinyLLM $(KIT)/LICENSES
+	cp $(OUT)/linux-nano7.bin $(KIT)/iPod/iOS/linux.bin
+	cp $(OUT)/freedoom/freedoom1.wad $(KIT)/iPod/Apps/Data/Doom/
+	cp $(OUT)/freedoom/COPYING.txt $(KIT)/LICENSES/Freedoom-COPYING.txt
+	cp $(OUT)/freedoom/CREDITS.txt $(KIT)/LICENSES/Freedoom-CREDITS.txt
+	python3 tools/emb4.py $(TLLM_MODELS)/tllm42M.bin $(KIT)/iPod/Apps/Data/TinyLLM/tllm42M-4bit.bin
+	cp kit/LICENSE-models.txt kit/SOURCES.txt $(KIT)/LICENSES/
+	cp kit/copy-to-ipod.sh $(KIT)/
+
+# Test of kit/copy-to-ipod.sh on a stand-in iPod folder (seconds)
+kit-test:
+	sh tests/kit_copy_test.sh kit/copy-to-ipod.sh $(OUT)/kit-test
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -393,5 +414,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: kit kit-test cpufreq-test chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:
