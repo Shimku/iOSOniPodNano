@@ -123,6 +123,21 @@ printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n' >> /newr
 for v in /sys/class/vtconsole/vtcon*; do
     grep -q "frame buffer" $v/name 2>/dev/null && echo 0 > $v/bind
 done
+# SELinux images (research): 7.0's init prints nothing after ueventd, so a
+# watcher left behind in the old root lists every process with its kernel
+# wait point on the serial console every 20 s for 10 minutes (read-only)
+if [ -f /newroot/file_contexts.bin ]; then
+    mkdir -p /ram/proc && mount -t proc proc /ram/proc && mkdir -p /ram/bin && cp /bin/busybox /ram/bin/busybox
+    ( n=0; while [ $n -lt 30 ]; do /ram/bin/busybox sleep 20; n=$((n+1))
+        echo "android-ps: --- $n"
+        for d in /ram/proc/[0-9]*; do
+            [ -r $d/stat ] || continue
+            read -r st < $d/stat; w=; read -r w < $d/wchan 2>/dev/null
+            r=${st#*) }
+            echo "android-ps: ${st%%) *}) ${r%% *} wchan=$w"
+        done
+    done ) </dev/null >/dev/console 2>&1 &
+fi
 umount /proc /sys 2>/dev/null
 umount -l /dev 2>/dev/null
 exec switch_root /newroot /init

@@ -29,3 +29,23 @@ Checks that hold for every release run:
 - Binder: 5.0 and 7.0 libbinder both use the 32-bit BINDER_WRITE_READ (0xc0186201), protocol 7, which this kernel provides.
 - GLES 2.0: SurfaceFlinger runs on the software GLES 1.x renderer on every release up to 7.0 boot; only app drawing (hwui) needed it, from 4.0.
 - Flash file unchanged after every run.
+
+## The Android tile (android-extra), usability runs
+
+`tests/android_tile_emu.py` starts each image from the Linux tile in
+NanoEmu (linux-tile.bin, Bluetooth-off level, 64 MB), then presses the
+iPod buttons and taps the screen through QMP and opens the stock apps.
+All measured in the emulator on 29 Nov 2026, nothing on an iPod.
+Pass for a button or tap = the screenshot changed as expected; pass for
+an app = ActivityManager's "Displayed" line or the app's window on top.
+
+| Release | Home after Start | Buttons and touch | Sound (stagefright, I2S capture) and level | Apps (open time) | Memory |
+|---|---|---|---|---|---|
+| 1.6 | 23 s | Play=Menu, Power=Back, Volume, Home, tap: all pass | no sound file in the image: not checked; level stays -36 dB | Calculator 0.7 s, Settings 1.3 s, Browser 3.1 s; Alarm Clock "failed to attach" after swap ran out | swap 0 of 24 MB free after the Browser |
+| 2.2 | 34 s (21:26); 32 s (20:00); one run of three stalled before home ("MountService: Waiting too long for mReady") | all pass | 2.2 s, peak 6920 of 32767; level stays -36 dB (only 0x5c written) | Calculator 1.7 s (21:26 run); after it the console stopped answering and Settings, Browser, Clock did not open in 4 min each. The 20:00 run (older build, 40 MB zram) opened Calculator and Settings | 7.0 MB available at home |
+| 2.3.7 | 54 s | all pass | 3.3 s, peak 6920; level stays -36 dB | Calculator 2.7 s (7+8=15 tapped), Settings 3.3 s, Browser 8.7 s (data: page plus a "No network connection" box), Clock 4.6 s | 20.0 MB available at home, 12.3 MB after the four apps |
+| 4.0.4 | 157 s | Play, Power, Home fail; screen-on flag never set; "Launcher is not responding" | 3.3 s, peak 13936; level stays -36 dB | none opened in 200 s each | swap 8 kB of 40 MB free at home |
+
+Hold Home 2 s restarted the iPod in every run, and the flash file was
+unchanged after every run. The planned start-up click did not play in
+the 2.2 and 2.3 runs (not solved).

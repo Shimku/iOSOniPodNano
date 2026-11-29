@@ -342,7 +342,11 @@ def patch_rc(root, notes):
             s = line.strip()
             if re.match(r"mount\s+(yaffs2|ext4|emmc|ext3|vfat)\s", s) or \
                re.match(r"mount\s+rootfs\s+rootfs\s+/\s+ro\s+remount", s) or \
-               re.match(r"mount_all\s", s):
+               re.match(r"mount_all\s", s) or \
+               re.match(r"init_user0$", s):
+                # init_user0 (7.0): init runs "vdc --wait cryptfs init_user0"
+                # and waits for vold forever when vold is not up (7.0 run 21:07:
+                # init in poll, vdc sleeping, no vold, nothing else started)
                 notes.append("%s: dropped '%s'" % (fname, s))
                 new.append("    # nano: " + s)
                 continue
@@ -532,6 +536,12 @@ def main():
             # triggers after mount_all; there is no mount_all here
             open(os.path.join(root, "init.genericdtbasedsystem.rc"), "a").write(
                 "\non boot\n    trigger nonencrypted\n")
+        if rel >= "7":
+            # 7.0 init reads /system/etc/init/*.rc (servicemanager, logd,
+            # vold, surfaceflinger...) only after mount_all, which is dropped
+            # here (7.0 run 21:17: only ueventd, healthd and the console ran)
+            open(os.path.join(root, "init.genericdtbasedsystem.rc"), "a").write(
+                "\nimport /system/etc/init\n")
         notes.append("added /init.genericdtbasedsystem.rc (EXTERNAL_STORAGE)")
     # zram size for stage 1 (android.zram= on the command line wins): 4.x and up
     # fill 24 MB of swap before the launcher draws (4.0 run, 16:17); 2.3 and
