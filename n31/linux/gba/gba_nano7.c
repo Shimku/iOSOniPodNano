@@ -78,6 +78,7 @@ static uint32_t *fb;
 static int fb_stride;
 static int tty = -1, tty_mode = KD_TEXT, term_pid, ts = -1, bt = -1;
 static volatile sig_atomic_t stop_asked;
+static int quit_by_menu;
 static int t_x, t_y;	/* the last touch position the panel sent */
 
 /* ---------- screen ---------- */
@@ -165,14 +166,14 @@ static void drain(void)
 		;
 }
 
-static void wait_any(void)
+static void wait_any_s(int secs)
 {
 	struct pollfd p[2] = { { ts, POLLIN, 0 }, { bt, POLLIN, 0 } };
 	struct input_event e;
 
 	usleep(300000);
 	drain();
-	for (int t = 0; t < 600 && !stop_asked; t++)
+	for (int t = 0; t < secs * 10 && !stop_asked; t++)
 		if (poll(p, 2, 100) > 0)
 			for (int i = 0; i < 2; i++)
 				while (p[i].fd >= 0 && read(p[i].fd, &e, sizeof(e)) == sizeof(e))
@@ -182,7 +183,7 @@ static void wait_any(void)
 
 static void stop_with(void)
 {
-	wait_any();
+	wait_any_s(60);
 	restore();
 	exit(1);
 }
@@ -385,25 +386,35 @@ static void on_video(const void *data, unsigned w, unsigned h, size_t pitch)
 	frames++;
 }
 
-/* 240 x 160 to 360 x 240 (1.5 x, nearest), into the sideways screen */
+/* 240 x 160 to 360 x 240 (1.5 x, nearest), into the sideways screen.
+ * Every two source pixels make three on the screen (a a b) both ways, so
+ * each source pixel is looked up once and written to one or two columns
+ * (never read back from the screen) */
 static void blit(void)
 {
-	static int sx[PW], sy[VH];
-
 	if (!frame)
 		return;
-	if (!sx[2]) {
-		for (int i = 0; i < PW; i++)
-			sx[i] = i * 2 / 3;
-		for (int i = 0; i < VH; i++)
-			sy[i] = i * 2 / 3;
-	}
-	for (int x = 0; x < PW; x++) {
-		uint32_t *col = fb + (PX0 + x) * fb_stride + 239;
-		const uint16_t *src = frame + sx[x];
+	for (int sx = 0; sx < 240; sx++) {
+		int x = (3 * sx + (sx & 1)) / 2;	/* 0 (and 1), 2, 3 (and 4), 5, ... */
+		uint32_t *d = fb + (PX0 + x) * fb_stride + 239;
+		const uint16_t *src = frame + sx;
 
-		for (int y = 0; y < VH; y++)
-			col[-y] = lut565[src[sy[y] * frame_pitch]];
+		if (!(sx & 1)) {
+			uint32_t *d2 = d + fb_stride;
+
+			for (int y = 0; y < 160; y += 2, src += 2 * frame_pitch, d -= 3, d2 -= 3) {
+				uint32_t a = lut565[src[0]], b = lut565[src[frame_pitch]];
+
+				d[0] = a, d[-1] = a, d[-2] = b;
+				d2[0] = a, d2[-1] = a, d2[-2] = b;
+			}
+		} else {
+			for (int y = 0; y < 160; y += 2, src += 2 * frame_pitch, d -= 3) {
+				uint32_t a = lut565[src[0]], b = lut565[src[frame_pitch]];
+
+				d[0] = a, d[-1] = a, d[-2] = b;
+			}
+		}
 	}
 	drawn++;
 }
@@ -427,7 +438,7 @@ static volatile unsigned ring_w, ring_r;	/* frames, free running */
 static volatile int snd_running;
 static pthread_t snd_thread;
 static struct nsnd snd;
-static unsigned long snd_short;	/* times the ring ran dry (not counting the menu) */
+static unsigned long snd_short;	/* times the ring ran dry (not in the menu or the first second) */
 static volatile int in_menu;
 
 static size_t on_audio(const int16_t *d, size_t n)
@@ -579,7 +590,7 @@ static void read_input(void)
 		case KEY_PLAYPAUSE: bit = 1u << B_START; break;
 		case KEY_POWER:
 			if (e.value == 1 && menu())
-				stop_asked = 1;
+				stop_asked = quit_by_menu = 1;
 			continue;
 		default: continue;
 		}
@@ -994,6 +1005,8 @@ int main(int argc, char **argv)
 		if (stop_asked)
 			break;
 		retro_run();
+		if (frames == 60 && before == 59)
+			snd_short = 0;	/* the start does not count */
 		if (pad_menu && frames > before && ++menu_frames >= 6) {
 			pad_menu = 0;	/* Select was held for 6 frames (0.1 s) */
 			menu_frames = 0;
@@ -1018,16 +1031,16 @@ int main(int argc, char **argv)
 		}
 	}
 	playing = 0;
+	double t = now_s() - t0 - menu_s, cpu;
 	{
-		double t = now_s() - t0 - menu_s;
 		struct timespec c;
 		static const char *const nm[B_N] = { "B", "", "Select", "Start", "up", "down", "left", "right",
 						     "A", "", "L", "R" };
 
 		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+		cpu = c.tv_sec + c.tv_nsec * 1e-9 - cpu0;
 		printf("gba: %lu frames in %.1f s (%.1f frames/s), %lu drawn, processor time %.1f s (%.0f%%)\n", frames,
-		       t, t > 0 ? frames / t : 0, drawn, c.tv_sec + c.tv_nsec * 1e-9 - cpu0,
-		       t > 0 ? 100 * (c.tv_sec + c.tv_nsec * 1e-9 - cpu0) / t : 0);
+		       t, t > 0 ? frames / t : 0, drawn, cpu, t > 0 ? 100 * cpu / t : 0);
 		printf("gba: buttons used:");
 		for (int i = 0; i < 12; i++)
 			if (nm[i][0])
@@ -1043,6 +1056,16 @@ int main(int argc, char **argv)
 	}
 	write_sav();
 	printf("gba: peak memory %lu KB (VmHWM), recompiler cache syncs %lu\n", vm_kb("VmHWM:"), nano7_cache_syncs);
+	if (quit_by_menu) {
+		/* the figures on the screen too, for a photo on the iPod */
+		page(0x7b5cd6, "Game Boy Advance", "%s: %lu frames in %.0f s\n%.1f frames a second (59.7 is full speed)\n"
+		     "%lu pictures drawn\nprocessor busy %.0f%%\nsound ran dry %lu times\n"
+		     "peak memory %lu KB\n\nHome screen in 10 s, or press any button.",
+		     game_name, frames, t, t > 0 ? frames / t : 0, drawn, t > 0 ? 100 * cpu / t : 0, snd_short,
+		     vm_kb("VmHWM:"));
+		stop_asked = 0;
+		wait_any_s(10);
+	}
 	retro_unload_game();
 	retro_deinit();
 	restore();

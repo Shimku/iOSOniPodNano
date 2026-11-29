@@ -60,6 +60,51 @@ $(GBA_GAMES)/CASCADE7.gba:
 
 gba-games: $(GBA_GAMES)/nano7-check.gba $(GBA_GAMES)/CASCADE7.gba
 
+# the licences that come with CASCADE7's ROM: Butano's folder of licences
+# (Butano and the libraries it builds in) at the commit the game's v1.0.0
+# uses, and devkitARM's gba_crt0.s (MPL-2.0: its source goes along)
+BUTANO_COMMIT := de469011518b37d49596eba9f82b9e266e2af34f
+BUTANO_LICS := aas:109d43edf5d0d9509551cd868a6fcf14f4d5b2c82b30fdc66e6eb5b103cb0337 \
+  agbabi:69af4357386e65323ddf6bb4ff86ba168de4d5ce93d5f394907e3d3c6b730571 \
+  butano:778e09f3efa10c25037a5cd3e50db24a0f795239dce439266d0234cedf9225d9 \
+  ctti:72015954904033feb7328880526a9867540ed51d48a7ad62fa945937bb3ead14 \
+  cult-of-gba-bios:761675b95595be4c2e452876a9c414479da22089f7ccf5a6613ca40a1c80675d \
+  devkitarm-crt0:31c0667e652780dc0074a195609002673f0b7916de9ea967fbe96e6538d9f0ea \
+  etl:f5d8677a49bf7e19e3569e54069483a85e9c5e87439f128e4663f871547c1481 \
+  gba-link-connection:2166bd46abc219d18cd53e308734e25ca97e88744baf4e168e5be68472b8aa32 \
+  gba-modern:4a1060a6bdc81e7aa4691e611ca7f6420f3cd6048185c828863b3f941f41c5f9 \
+  gbt-player:3706132fade367731aac3e2cf195bfc5bffcb1ef07a8599f717bbf561bad45d6 \
+  libtonc:225e35cf24750edda27c5dcbb06db4d8aa119c99e1972e5c3a51b128c3515fcf \
+  lineclipping-julia:adb4a7d04bd00dde6fcdfa4c377920b69560eef8d1dd6997eb46074f7a88b256 \
+  maxmod:b3c68af737a0bfc1cafd13b617323c0212e8def5b86ff2c02d07c07f4cbfc2a4 \
+  posprintf:c5001f7d7af935ab64e20c4cd2b54e8560d4c72c7f571104fc25739fdcc37ef2 \
+  ugba:0f73dc158b31e268e6bb3024547ec50a072dbf7a2c30fbf5cc96187ab3e42e4b \
+  wonderful-toolchain-crt0:d9a543857f9db6d426f4b93d28ce40c49b0fb6d99528380c5e3d8b8f296cf8ed
+CRTLS_COMMIT := 1c0c10257c44bbb5a433453bb6bba91582825492
+GBA_LICS := $(OUT)/gba-licences
+$(GBA_LICS)/.done: gba/gba.mk
+	rm -rf $(GBA_LICS) && mkdir -p $(GBA_LICS)/butano
+	mkdir -p $(DL)
+	for l in $(BUTANO_LICS); do n=$${l%%:*}; h=$${l#*:}; f=$(DL)/butano-$$n.txt; \
+	  [ -f $$f ] || curl -fL --retry 3 -o $$f.part https://raw.githubusercontent.com/GValiente/butano/$(BUTANO_COMMIT)/licenses/$$n.txt && \
+	  { [ -f $$f ] || mv $$f.part $$f; } && echo "$$h  $$f" | sha256sum -c - && cp $$f $(GBA_LICS)/butano/$$n.txt || exit 1; done
+	$(call fetch,https://raw.githubusercontent.com/devkitPro/devkitarm-crtls/$(CRTLS_COMMIT)/gba_crt0.s,cb913c24f8e2e183bae7e953ba6e0cedae1337de2b8775b7ff9ab213455fd8cd,devkitarm-gba_crt0.s)
+	$(call fetch,https://www.mozilla.org/media/MPL/2.0/index.txt,3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04,MPL-2.0.txt)
+	cp $(DL)/devkitarm-gba_crt0.s $(GBA_LICS)/gba_crt0.s
+	cp $(DL)/MPL-2.0.txt $(GBA_LICS)/MPL-2.0.txt
+	cp $(GPSP_DIR)/COPYING $(GBA_LICS)/gpSP-COPYING-GPL-2.0.txt
+	cp $(GPSP_DIR)/bios/README.md $(GBA_LICS)/gpSP-open-BIOS-README.md
+	touch $@
+$(GBA_LICS)/.done: $(OUT)/.src-gpsp
+
+# The GBA as one optional extra folder (kit/gba-README.txt): this
+# linux.bin, the two games and every licence. EXTRAS_ALL is the extras-all
+# folder (its licences come along).
+GBA_EXTRA ?= $(OUT)/gba-extra
+gba-extra: $(OUT)/linux-nano7.bin gba-games $(GBA_LICS)/.done
+	test -n "$(EXTRAS_ALL)" || { echo "EXTRAS_ALL=the extras-all folder"; exit 1; }
+	sh kit/make-gba-extra.sh $(EXTRAS_ALL) $< $(GBA_GAMES) $(GBA_LICS) $(GBA_EXTRA)
+
 # size and CRC-32 of the two, for the tile's check
 GBA_KNOWN = $(shell python3 -c "import sys,zlib;print(''.join('{\"%s\",%du,0x%08xu},' % (n.split('/')[-1], len(d), zlib.crc32(d)) for n in sys.argv[1:] for d in [open(n,'rb').read()]))" $(GBA_GAMES)/CASCADE7.gba $(GBA_GAMES)/nano7-check.gba)
 
@@ -90,4 +135,4 @@ gba-speed: $(OUT)/linux-nano7.bin gba-games
 	rm -rf $(OUT)/gba-speed
 	python3 tests/gba_emu.py $(OUT)/linux-nano7.bin $(QEMU) $(GBA_GAMES) $(OUT)/gba-speed --speed
 
-.PHONY: gba-games gba-test gba-speed
+.PHONY: gba-games gba-test gba-speed gba-extra

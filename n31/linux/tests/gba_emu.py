@@ -18,7 +18,9 @@ GAMES_DIR is $(OUT)/gba-games. Cases (GBA_CASES picks some):
             half for B and A, the side strips for L and R) and the iPod's
             buttons (Volume + A, Volume - B, Play Start, the menu's Select);
             Power opens the menu: Save state, Load state (the frame count
-            goes back), Quit back to the home screen; started again, the
+            goes back), Quit: a page with the figures (frames a second,
+            pictures drawn, processor busy, sound, memory), a button back to
+            the home screen; started again, the
             battery save counted 2 starts. Then CASCADE7 from the chooser:
             its title, a game started, the cursor moved and a disc dropped by
             touch. Saves only in /tmp/gba, the flash file unchanged.
@@ -185,12 +187,19 @@ def start_tile(e, row=None):
     return ok
 
 
-def quit_menu(e):
-    n = e.count("launcher: back from GBA")
+def quit_menu(e, shot=None):
+    """Quit in the menu; the figures page; a button goes back"""
+    n, m = e.count("launcher: back from GBA"), e.count("peak memory")
     e.button("p")
     time.sleep(1)
     e.tap(*MENU["Quit"])
-    return e.wait_count("launcher: back from GBA", 30, n + 1)
+    if not e.wait_count("peak memory", 20, m + 1):
+        return False
+    time.sleep(1)
+    if shot:
+        e.shot(shot)
+    e.button("spc")
+    return e.wait_count("launcher: back from GBA", 10, n + 1)
 
 
 def case_play():
@@ -325,9 +334,9 @@ def case_play():
             % (e.last("save state written").split("gba: ")[-1], f_saved, f_later, f_loaded))
     else:
         bad("state: frames %d / %d / %d" % (f_saved, f_later, f_loaded))
-    if quit_menu(e):
-        say("play: Quit in the menu; back on the home screen")
-        for p in ("frames in", "buttons used", "sound off", "peak memory", "battery save written"):
+    if quit_menu(e, "15a-figures"):
+        say("play: Quit in the menu; its figures page; Play back to the home screen")
+        for p in ("drawn, processor", "buttons used", "sound off", "peak memory", "battery save written"):
             say("play: " + e.last(p).split("gba: ")[-1])
     else:
         bad("play: Quit did not end gba")
@@ -369,8 +378,8 @@ def case_play():
             "by a tap (%d of %d steps changed the picture)" % (changed, len(f) + len(frames) - 2))
     else:
         bad("cascade7: only %d steps changed the picture" % changed)
-    if quit_menu(e):
-        say("cascade7: " + e.last("frames in").split("gba: ")[-1] + "; " + e.last("peak memory").split("gba: ")[-1])
+    if quit_menu(e, "26-cascade7-figures"):
+        say("cascade7: " + e.last("drawn, processor").split("gba: ")[-1] + "; " + e.last("peak memory").split("gba: ")[-1])
     else:
         bad("cascade7: Quit did not end gba")
     errs = [l for l in e.lines() if "gba: core:" in l or "bad jump" in l]
@@ -443,10 +452,10 @@ def case_bt():
     f = freq(hp[len(hp) // 2:])
     say("bt: " + e.last("memory available").split("gba: ")[-1] + "; " + e.last("game in memory").split("gba: ")[-1])
     if e.has("gba: sound on (Bluetooth") and secs >= 3.0 and db <= -19.5 and 430 < f < 450 and \
-            e.has("frames in"):
+            e.has("drawn, processor"):
         say("bt: the check program with Bluetooth on: %.1f s of its %.0f Hz tone reached the headphones, peak "
             "%.1f dBFS (ceiling -20 dB); stopped cleanly by SIGTERM; %s" % (secs, f, db,
-                                                                           e.last("frames in").split("gba: ")[-1]))
+                                                                           e.last("drawn, processor").split("gba: ")[-1]))
     else:
         bad("bt: sound-on %s, %.1f s at the headphones, %.0f Hz, peak %.1f dBFS" % (
             e.has("gba: sound on (Bluetooth"), secs, f, db))
@@ -467,7 +476,7 @@ def case_lowest():
     p = e.shot("50-lowest-cascade7")
     ok1 = e.wait("LOW1_DONE", 120) and e.has("CASCADE7 started") and img(p).mean() > 5
     say("lowest: CASCADE7 with %s MB left (needs %d MB): %s; %s" % (
-        left, need, "runs" if ok1 else "DID NOT RUN", e.last("frames in").split("gba: ")[-1]))
+        left, need, "runs" if ok1 else "DID NOT RUN", e.last("drawn, processor").split("gba: ")[-1]))
     if not ok1:
         bad("lowest: CASCADE7 did not run with just enough memory")
     # the 32 MB game with a few MB of it in memory
@@ -537,11 +546,11 @@ def speed():
             e.button("spc", 0.3)
             e.tap(330, 180)
             time.sleep(1)
-        if not e.wait_count("frames in", 3600, k + 1):
+        if not e.wait_count("drawn, processor", 3600, k + 1):
             bad("speed: %s did not finish" % game)
             continue
         e.shot("speed-%s" % game)
-        line = e.last("frames in").split("gba: ")[-1]
+        line = e.last("drawn, processor").split("gba: ")[-1]
         # "N frames in T s (F frames/s), D drawn, processor time C s (P%)"
         p = line.replace("(", " ").replace(")", " ").split()
         t, c = float(p[3]), float(p[p.index("time") + 1])
