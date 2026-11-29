@@ -174,8 +174,8 @@ fails three times in a row, `term` instead).
   from it word by word; each answer ends with its tokens per second. It
   uses the biggest Tiny LLM model file in `Apps/Data/TinyLLM/` on the iPod
   (read-only) that fits the low-memory rule (model file + its work memory
-  + 6 MB to spare, all inside MemAvailable before loading, the same spare
-  as Doom), names the ones it skips, and otherwise the 260K model built
+  + 6 MB to spare, all free before loading, the same spare as Doom; see
+  "Chat" below), names the ones it skips, and otherwise the 260K model built
   in. If a model was asked for (`llm -m FILE`) or none of the iPod's fits,
   a full-screen "Not enough memory" page gives the numbers (Play: use the
   built-in model, Home: back). `llm -l` lists the models and whether they
@@ -246,6 +246,88 @@ If the music alone takes more than 60% of the time on the iPod, `doom`
 turns the music off by itself and keeps the effects. `doom -nomusic`,
 `-nosfx` and `-nosound` work as in Doom.
 
+### Chat (Tiny LLM)
+
+The models are the TinyStories models of karpathy/tinyllamas (MIT licence,
+checked on the Hugging Face page), in the Tiny LLM app's file format, made
+by the kit. They are never in this repository: `llm` reads them from
+`Apps/Data/TinyLLM/` on the iPod (read-only), and the test copies them from
+a folder given at test time.
+
+Memory, measured in NanoEmu: Linux has 62 MB of the iPod's 64 MB (the top
+2 MB hold the screen buffer and the flash map); the kernel reports
+MemTotal 59,616 KB and about 48,900 KB MemAvailable at the shell, plus
+about 2.8 to 4 MB of free pages on the kernel's per-CPU lists, which
+MemAvailable does not count; `llm` counts them (they are handed out
+first), and drops cached files before it measures. With the 6 MB spare,
+about 43 to 44 MB is left for a model and its work memory (1 MB = 1024 KB here).
+
+| Model | File | Work memory | Needs with spare | Fits |
+|---|---|---|---|---|
+| 15M (int8) | 15.1 MB | 2.2 MB | 23.2 MB | yes |
+| 42M (int8) | 40.5 MB | 4.5 MB | 51.0 MB | no, 0.5 to 2 MB short |
+| 42M (4-bit table) | 33.1 MB | 4.5 MB | 43.6 MB | yes |
+| 110M (int8) | about 105 MB | | | no |
+
+tinyllamas has nothing between 42M and 110M. The 42M model does not fit as
+the kit makes it, so `tools/emb4.py` (MIT) rewrites one part of it: the
+table of 32000 tokens (word pieces) x 512 numbers that the model uses both
+to read each token and to score the next one (16 MB of the 40.5 MB). Each row of it is
+stored in 4 bits per number (values -7..7) with one 8-bit scale per 32
+numbers and one float scale per row, instead of 8 bits per number; the
+eight layers stay int8 exactly as before. This is version 2 of the file
+format ("4-bit table"); `initramfs/tllm-emb4.patch` adds it to Tiny LLM's
+engine (fetched at build time, MIT) and leaves version 1 files working
+bit for bit as before (checked: the same stories, the same checksums of
+the scores). How much worse it is, as perplexity on the computer (lower is
+better):
+
+| Text | 42M int8 | 42M 4-bit table | 15M int8 |
+|---|---|---|---|
+| 12 stories written for the check (583 tokens) | 4.35 | 4.41 | 4.42 |
+| 30 stories written by the 42M model | 2.84 | 2.88 | 3.53 |
+| 30 stories written by the 15M model | 4.36 | 4.40 | 3.32 |
+
+So the 4-bit table costs about 1%, and the 42M model with it stays ahead
+of the 15M model on most text. To use it, on the computer:
+`python3 tools/emb4.py tllm42M.bin tllm42M-4bit.bin`, then copy
+`tllm42M-4bit.bin` into `Apps/Data/TinyLLM/` with the copy route.
+
+`llm` locks the model in memory once loaded (`mlock`), so it is read from
+flash once and not again for every word; leaving the Chat tile gives all
+of it back (a second start has the same memory free).
+
+Speed. In NanoEmu, `llm` shows 3 to 7 tokens per second for the 42M model
+(4-bit table) and about 23 for the 15M, depending on how busy the
+computer is; NanoEmu's speed is not the iPod's. `make chat-speed` runs
+NanoEmu with one guest instruction counted per nanosecond (`-icount
+shift=0`), which gives the instructions each word takes:
+| Model | Instructions per token (NanoEmu, measured) |
+|---|---|
+| 42M (4-bit table) | about 244 million |
+| 15M (int8) | about 62 million |
+
+Estimate for the iPod (not measured: no iPod run yet). The iPod's CPU is a
+Cortex-A5 (NanoEmu models it with a Cortex-A7); NanoEmu's clock model
+gives 342 MHz stock, 684 MHz at most, and 133 MHz when iOS idles it.
+Linux does not change the CPU clock yet. Assuming the CPU does between 0.5
+and 1 of these instructions per clock (an assumption; the real figure
+also depends on cache misses):
+
+| CPU clock | 42M (4-bit table) | 15M (int8) |
+|---|---|---|
+| 133 MHz | about 0.3 to 0.5 tokens/s | about 1 to 2 tokens/s |
+| 342 MHz | about 0.7 to 1.4 tokens/s | about 2.8 to 5.5 tokens/s |
+| 684 MHz | about 1.4 to 2.8 tokens/s | about 5.5 to 11 tokens/s |
+
+Memory speed can also be the limit: each token reads the whole model once
+(about 33 MB for the 42M, 15 MB for the 15M), so every 100 MB/s the
+iPod's memory gives allows at most about 3 tokens/s for the 42M and 6.5
+for the 15M. The memory speed of the iPod has not been measured. `llm`
+uses plain ARM code without NEON or the FPU (the userland is built
+soft-float), so there is room left. The real number is the tokens/s line
+`llm` prints on the iPod.
+
 ## Tests
 
 `make test` runs `tests/run.sh`: the iPod's memory mapped at 0x08000000 on
@@ -307,6 +389,18 @@ capture), the missing ones are skipped, Play pauses (codec muted) and
 plays again, twelve Vol+ presses stop at -20 dB in the codec's registers,
 Home goes back; the flash file is unchanged. Screenshots in
 `$(OUT)/launcher-test/shots`.
+
+`make chat-test` (NanoEmu, about 6 minutes; `TLLM_MODELS=DIR` with the
+kit's `tllm42M.bin` and `tllm15M.bin`; makes `tllm42M-4bit.bin` with
+`tools/emb4.py` and puts all three on the emulated iPod): `llm -l` says the
+42M int8 does not fit and the other two do; `llm -m` with the 42M int8
+says "not enough memory" and loads nothing; the Chat tile picks the 42M
+(4-bit table), a beginning typed on the on-screen keyboard and Play give
+an answer that streams, then its tokens per second; Home goes back; a
+second start still fits the 42M; with 40 MB held in a RAM disk the Chat
+tile shows the "Not enough memory" page (naming the 15M, the nearest to
+fitting), Play chats with the built-in 260K model, Home goes back; the
+flash file is unchanged. Screenshots in `$(OUT)/chat-test/shots`.
 
 ## On a real iPod
 

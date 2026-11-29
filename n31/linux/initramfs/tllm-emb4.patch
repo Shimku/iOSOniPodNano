@@ -1,0 +1,170 @@
+--- a/tllm.h
++++ b/tllm.h
+@@ -15,6 +15,12 @@
+ 
+ #define TLLM_MAGIC   0x314D4C54u  /* "TLM1" */
+ #define TLLM_VERSION 1u
++/* Version 2 is version 1 with the embedding table (which is also the
++ * classifier) in 4 bits: per row one float scale, per 32 values one byte
++ * multiplier, then two signed 4-bit values per byte (emb4.py makes it from
++ * a version 1 file). It saves about 7.5 MB on the 42M model. */
++#define TLLM_VERSION_EMB4 2u
++#define TLLM_EMB4_GROUP 32u
+ #define TLLM_HEADER  64u
+ 
+ #define TLLM_MAX_LAYERS 8
+@@ -43,6 +49,7 @@
+ typedef struct {
+     uint32_t dim, hidden, n_layers, n_heads, n_kv_heads, vocab, seq_len, max_tok_len;
+     uint32_t payload, crc, tok_bytes;
++    uint32_t version;       /* 1, or 2 (4-bit embedding table) */
+     uint32_t file_bytes;    /* header + payload */
+     uint32_t work_bytes;    /* run state, caches and tokenizer index */
+ } TllmInfo;
+@@ -58,7 +65,8 @@
+     /* weights (inside the file image) */
+     const float *rms_att, *rms_ffn, *rms_final;
+     const float *rope_cos, *rope_sin;
+-    TllmMat emb;
++    TllmMat emb;            /* version 1 */
++    const uint8_t *emb_m;   /* version 2: group multipliers, then nibbles in emb.q */
+     TllmMat wq[TLLM_MAX_LAYERS], wk[TLLM_MAX_LAYERS], wv[TLLM_MAX_LAYERS], wo[TLLM_MAX_LAYERS];
+     TllmMat w1[TLLM_MAX_LAYERS], w2[TLLM_MAX_LAYERS], w3[TLLM_MAX_LAYERS];
+     /* tokenizer */
+--- a/tllm.c
++++ b/tllm.c
+@@ -168,13 +168,24 @@
+ 
+ static uint32_t mat_bytes(uint32_t rows, uint32_t cols) { return rows * 4u + rows * cols; }
+ 
++/* version 2 embedding table: scales, multipliers (padded to 4), nibbles */
++static uint32_t emb4_m_bytes(uint32_t rows, uint32_t cols)
++{
++    return (rows * (cols / TLLM_EMB4_GROUP) + 3u) & ~3u;
++}
++static uint32_t emb4_bytes(uint32_t rows, uint32_t cols)
++{
++    return rows * 4u + emb4_m_bytes(rows, cols) + rows * cols / 2u;
++}
++
+ int tllm_check(const void *header, uint32_t file_bytes, TllmInfo *in)
+ {
+     const uint8_t *h = (const uint8_t *)header;
+     uint32_t hs, kv, need, l;
+     Layout L;
+     if (rd32(h) != TLLM_MAGIC) return TLLM_E_MAGIC;
+-    if (rd32(h + 4) != TLLM_VERSION) return TLLM_E_VERSION;
++    in->version = rd32(h + 4);
++    if (in->version != TLLM_VERSION && in->version != TLLM_VERSION_EMB4) return TLLM_E_VERSION;
+     in->dim = rd32(h + 8);
+     in->hidden = rd32(h + 12);
+     in->n_layers = rd32(h + 16);
+@@ -197,7 +208,12 @@
+     if ((hs & 1) || hs > 64 || (in->dim & 3) || (in->hidden & 3) || (kv & 3)) return TLLM_E_SHAPE;
+     need = (2u * in->n_layers + 1u) * in->dim * 4u;
+     need += 2u * in->seq_len * (hs / 2u) * 4u;
+-    need += mat_bytes(in->vocab, in->dim);
++    if (in->version == TLLM_VERSION_EMB4) {
++        if (in->dim % TLLM_EMB4_GROUP) return TLLM_E_SHAPE;
++        need += emb4_bytes(in->vocab, in->dim);
++    } else {
++        need += mat_bytes(in->vocab, in->dim);
++    }
+     for (l = 0; l < in->n_layers; l++) {
+         need += 2u * mat_bytes(in->dim, in->dim) + 2u * mat_bytes(kv, in->dim);
+         need += 2u * mat_bytes(in->hidden, in->dim) + mat_bytes(in->dim, in->hidden);
+@@ -374,7 +390,17 @@
+     TAKE_F(t->rms_final, in.dim);
+     TAKE_F(t->rope_cos, in.seq_len * hs / 2u);
+     TAKE_F(t->rope_sin, in.seq_len * hs / 2u);
+-    TAKE_M(t->emb, in.vocab, in.dim);
++    if (in.version == TLLM_VERSION_EMB4) {
++        t->emb.s = (const float *)p;
++        p += in.vocab * 4u;
++        t->emb_m = p;
++        p += emb4_m_bytes(in.vocab, in.dim);
++        t->emb.q = (const int8_t *)p;
++        p += in.vocab * in.dim / 2u;
++    } else {
++        TAKE_M(t->emb, in.vocab, in.dim);
++        t->emb_m = 0;
++    }
+     for (l = 0; l < in.n_layers; l++) {
+         TAKE_M(t->wq[l], in.dim, in.dim);
+         TAKE_M(t->wk[l], kv, in.dim);
+@@ -495,6 +521,35 @@
+         out[i] = (float)dot_i8(row, xq, cols) * m->s[i];
+ }
+ 
++/* One row of the 4-bit embedding table, as int8 values with their group
++ * multipliers: value = q * m[group] * s[row]. */
++static void emb4_row(const Tllm *t, uint32_t r, int8_t *q)
++{
++    const uint8_t *b = (const uint8_t *)t->emb.q + r * (t->info.dim / 2u);
++    uint32_t j;
++    for (j = 0; j < t->info.dim / 2u; j++) {
++        q[2u * j] = (int8_t)((int8_t)(b[j] << 4) >> 4);
++        q[2u * j + 1u] = (int8_t)((int8_t)b[j] >> 4);
++    }
++}
++
++/* Row r of the classifier . xq, before the row scale: an integer sum over
++ * the groups, each group's dot product times its multiplier. */
++static int32_t emb_dot(const Tllm *t, uint32_t r, const int8_t *xq)
++{
++    uint32_t n = t->info.dim, g, ng;
++    const uint8_t *m;
++    int8_t q[1024] __attribute__((aligned(4)));
++    int32_t acc = 0;
++    if (!t->emb_m) return dot_i8(t->emb.q + r * n, xq, n);
++    ng = n / TLLM_EMB4_GROUP;
++    m = t->emb_m + r * ng;
++    emb4_row(t, r, q);
++    for (g = 0; g < ng; g++)
++        acc += dot_i8(q + g * TLLM_EMB4_GROUP, xq + g * TLLM_EMB4_GROUP, TLLM_EMB4_GROUP) * (int32_t)m[g];
++    return acc;
++}
++
+ static void rmsnorm(float *o, const float *x, const float *w, uint32_t n)
+ {
+     float ss = 0.0f, r;
+@@ -624,10 +679,9 @@
+     const TllmInfo *in = &t->info;
+     uint32_t v = in->vocab, i, n = 0, sum = 0, cum = 0, r;
+     int32_t *lg = (int32_t *)t->logits, mx = (int32_t)0x80000000;
+-    const int8_t *row = t->emb.q;
+     float k = xs * (1.44269504f * 65536.0f) / t->temp;
+-    for (i = 0; i < v; i++, row += in->dim) {
+-        int32_t l = round_i((float)dot_i8(row, t->xq, in->dim) * (t->emb.s[i] * k));
++    for (i = 0; i < v; i++) {
++        int32_t l = round_i((float)emb_dot(t, i, t->xq) * (t->emb.s[i] * k));
+         lg[i] = l;
+         if (l > mx) mx = l;
+     }
+@@ -704,7 +758,15 @@
+     if (t->stage == 0) {
+         const int8_t *row = t->emb.q + (uint32_t)t->token * in->dim;
+         float s = t->emb.s[t->token];
+-        for (j = 0; j < in->dim; j++) t->x[j] = (float)row[j] * s;
++        if (t->emb_m) {
++            int8_t q[1024] __attribute__((aligned(4)));
++            const uint8_t *m = t->emb_m + (uint32_t)t->token * (in->dim / TLLM_EMB4_GROUP);
++            emb4_row(t, (uint32_t)t->token, q);
++            for (j = 0; j < in->dim; j++)
++                t->x[j] = (float)((int32_t)q[j] * (int32_t)m[j / TLLM_EMB4_GROUP]) * s;
++        } else {
++            for (j = 0; j < in->dim; j++) t->x[j] = (float)row[j] * s;
++        }
+     }
+     if (t->stage < (int)in->n_layers) {
+         layer(t, (uint32_t)t->stage, t->pos);
+@@ -719,7 +781,8 @@
+         rmsnorm(t->xb, t->x, t->rms_final, in->dim);
+         xs = quant(t->xq, t->xb, in->dim);
+         if (t->greedy) {
+-            matvec(t->logits, &t->emb, t->xq, xs, in->vocab, in->dim);
++            for (j = 0; j < in->vocab; j++)
++                t->logits[j] = (float)emb_dot(t, j, t->xq) * (t->emb.s[j] * xs);
+             next = argmax(t->logits, in->vocab);
+         } else {
+             next = sample_int(t, xs);

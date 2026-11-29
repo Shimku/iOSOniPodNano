@@ -152,9 +152,16 @@ $(TLLM_DIR)/model-260K.bin: $(OUT)/.src-tinyllm
 $(OUT)/story: initramfs/story.c $(OUT)/.src-tinyllm $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -I$(TLLM_DIR) -o $@ $< $(TLLM_DIR)/tllm.c
 
-# llm: Tiny LLM with a prompt (the Chat tile)
-$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/.src-tinyllm $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(TLLM_DIR) -I$(OUT) -Iinitramfs -o $@ $< $(TLLM_DIR)/tllm.c
+# llm: Tiny LLM with a prompt (the Chat tile). Its engine is nano7kit's
+# tllm.c with initramfs/tllm-emb4.patch, which adds model files whose
+# embedding table is in 4 bits (tools/emb4.py makes them).
+$(OUT)/tinyllm-emb4/tllm.c: $(OUT)/.src-tinyllm initramfs/tllm-emb4.patch
+	rm -rf $(OUT)/tinyllm-emb4 && mkdir -p $(OUT)/tinyllm-emb4
+	cp $(TLLM_DIR)/tllm.c $(TLLM_DIR)/tllm.h $(OUT)/tinyllm-emb4/
+	patch -s -p1 -d $(OUT)/tinyllm-emb4 < initramfs/tllm-emb4.patch
+
+$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/tinyllm-emb4/tllm.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< $(OUT)/tinyllm-emb4/tllm.c
 	$(CROSS)strip $@
 
 # ---- Doom (doomgeneric + doom/doom_nano7.c) ----
@@ -343,6 +350,19 @@ launcher-test: $(OUT)/linux-nano7.bin
 	rm -rf $(OUT)/launcher-test
 	python3 tests/launcher_emu.py $< $(QEMU) $(OUT)/launcher-test
 
+# NanoEmu test of the Chat tile (tests/chat_emu.py). TLLM_MODELS is a
+# folder with the kit's tllm42M.bin and tllm15M.bin (never in this
+# repository). Screenshots in $(OUT)/chat-test/shots. chat-speed runs the
+# two models with -icount for the instructions per token.
+TLLM_MODELS ?= tllm-models
+chat-test: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/chat-test
+	python3 tests/chat_emu.py $< $(QEMU) $(OUT)/chat-test $(TLLM_MODELS)
+
+chat-speed: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/chat-speed
+	python3 tests/chat_emu.py $< $(QEMU) $(OUT)/chat-speed $(TLLM_MODELS) --speed
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -351,5 +371,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
+.PHONY: chat-test chat-speed all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:
