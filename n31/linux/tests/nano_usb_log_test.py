@@ -22,7 +22,10 @@ for sh in (["dash"], ["bash", "--posix"]):
     os.makedirs(home)
     m, s = pty.openpty()
     p = subprocess.Popen(sh + [H, os.ttyname(s)], env=dict(os.environ, HOME=home),
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                         # a test run started in the background (sh "&") inherits
+                         # SIGINT ignored; the helper must see Ctrl-C as on the Mac
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     time.sleep(1)
     sent = os.read(m, 100)
     os.write(m, LINES)
