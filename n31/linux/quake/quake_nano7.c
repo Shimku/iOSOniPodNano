@@ -155,9 +155,15 @@ static void restore(void)
 	term_pid = 0;
 }
 
+static volatile sig_atomic_t playing, stop_asked;
+
 static void on_signal(int s)
 {
 	(void)s;
+	if (playing) {		/* the game loop ends at the next frame */
+		stop_asked = 1;
+		return;
+	}
 	restore();
 	_exit(1);
 }
@@ -314,10 +320,18 @@ static unsigned mem_available_mb(void)
 static int kq[KQ][2];
 static unsigned kq_r, kq_w;
 
+static unsigned menu_keys;
+static unsigned char held[256];
+
+/* a key for Quake; a release only for a key it saw pressed (a key whose
+ * release went missing would be taken as held and ignored afterwards) */
 static void key(int down, int k)
 {
-	if (((kq_w + 1) % KQ) == kq_r)
+	if (k < 0 || k > 255 || (!down && !held[k]) || ((kq_w + 1) % KQ) == kq_r)
 		return;
+	held[k] = (unsigned char)down;
+	if (down)
+		menu_keys++;
 	kq[kq_w][0] = down;
 	kq[kq_w][1] = k;
 	kq_w = (kq_w + 1) % KQ;
@@ -359,19 +373,26 @@ static int inside(int x, int y, int cx, int cy, int r)
 	return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
 }
 
+/* what was used in the game (one line in the log at the end) */
+enum { U_MOVE, U_LOOK, U_FIRE, U_JUMP, U_WPN, U_SCORES, U_MENU, U_N };
+static unsigned used[U_N];
+
 static void press(int mode, int down)
 {
+	if (down && in_game())
+		used[mode == T_FIRE ? U_FIRE : mode == T_JUMP ? U_JUMP : mode == T_WPN ? U_WPN :
+		     mode == T_STICK ? U_MOVE : U_LOOK]++;
 	switch (mode) {
 	case T_FIRE:
 		if (in_game() || !down)
 			cmd(down ? "+attack\n" : "-attack\n");
-		if (!in_game())
+		if (!in_game() || !down)
 			key(down, K_ENTER);
 		break;
 	case T_JUMP:
 		if (in_game() || !down)
 			cmd(down ? "+jump\n" : "-jump\n");
-		if (!in_game())
+		if (!in_game() || !down)
 			key(down, K_ESCAPE);
 		break;
 	case T_WPN:
@@ -482,24 +503,30 @@ static void read_input(void)
 		d = e.value;
 		switch (e.code) {
 		case KEY_PLAYPAUSE:
-			press(T_FIRE, d);
+			press(T_FIRE, d);	/* counted as FIRE */
 			break;
 		case KEY_VOLUMEUP:
+			if (d && in_game())
+				used[U_JUMP]++;
 			if (in_game() || !d)
 				cmd(d ? "+jump\n" : "-jump\n");
-			if (!in_game())
+			if (!in_game() || !d)
 				key(d, 'y');
 			break;
 		case KEY_VOLUMEDOWN:
-			if (d && in_game())
+			if (d && in_game()) {
+				used[U_WPN]++;
 				cmd("impulse 10\n");
-			if (!in_game())
+			}
+			if (!in_game() || !d)
 				key(d, 'n');
 			break;
 		case KEY_POWER:
 			key(d, K_ESCAPE);
 			break;
 		case KEY_HOME:
+			if (d && in_game())
+				used[U_SCORES]++;
 			if (in_game() || !d)
 				cmd(d ? "+showscores\n" : "-showscores\n");
 			break;
@@ -758,10 +785,17 @@ static void report(void)
 	double t = Sys_FloatTime() - start_t;
 
 	printf("quake: %u frames in %.1f s (%.1f frames/s)\n", frames, t, t > 0 ? frames / t : 0);
+	printf("quake: used in the game: move %u, look %u, fire %u, jump %u, weapon %u, scores %u;"
+	       " menu keys %u\n", used[U_MOVE], used[U_LOOK], used[U_FIRE], used[U_JUMP], used[U_WPN],
+	       used[U_SCORES], menu_keys);
 }
 
 void Sys_Quit(void)
 {
+	static int once;
+
+	if (!once++)
+		Host_Shutdown();	/* settings to /tmp/quake, sound off */
 	report();
 	restore();
 	exit(0);
@@ -1026,10 +1060,15 @@ int main(int argc, char **argv)
 	Host_Init(&parms);
 	start_t = old = Sys_FloatTime();
 	frames = 0;
-	for (;;) {
+	playing = 1;
+	while (!stop_asked) {
 		double now = Sys_FloatTime();
 
 		Host_Frame(now - old);
 		old = now;
 	}
+	Host_Shutdown();
+	report();
+	restore();
+	return 1;
 }
