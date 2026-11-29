@@ -1,0 +1,35 @@
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2533,12 +2533,16 @@
+   return swap_location;
+ }
+ 
++/* iPod nano 7G: how many 1 MB blocks the front end lets the ROM have in
++ * memory (the rest is paged from the file); set before retro_init() */
++unsigned gpsp_rom_buffer_mb = ROM_BUFFER_SIZE;
++
+ void init_gamepak_buffer(void)
+ {
+   unsigned i;
+   // Try to allocate up to 32 blocks of 1MB each
+   gamepak_buffer_count = 0;
+-  while (gamepak_buffer_count < ROM_BUFFER_SIZE)
++  while (gamepak_buffer_count < gpsp_rom_buffer_mb && gamepak_buffer_count < ROM_BUFFER_SIZE)
+   {
+     void *ptr = malloc(gamepak_buffer_blocksize);
+     if (!ptr)
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -245,8 +245,11 @@
+     ctr_flush_invalidate_cache();
+   }
+ #elif defined(ARM_ARCH) || defined(ARM64_ARCH)
++  /* iPod nano 7G: the front end's (gba_cache.c); a bare-metal GCC drops
++   * the __clear_cache builtin */
++  void nano7_clear_cache(void *beg, void *end);
+   void platform_cache_sync(void *baseaddr, void *endptr) {
+-    __clear_cache(baseaddr, endptr);
++    nano7_clear_cache(baseaddr, endptr);
+   }
+ #elif defined(MIPS_ARCH)
+   void platform_cache_sync(void *baseaddr, void *endptr) {
