@@ -44,7 +44,7 @@ fails = []
 CASES = os.environ.get("SCUMMVM_CASES", "play games bt lowest lowmem missing damaged").split()
 PEER = "02:4E:50:48:53:01"          # NanoEmu's NanoPhones
 SDIR = "Apps/Data/ScummVM"
-TILE = (216, 188)                   # the ScummVM tile on the home screen
+TILE = (216, 150)                   # the ScummVM tile on the home screen
 # the chooser's tiles (scummvm_start.c tile_box): sky, queen / lure, drascula
 PICK = {"sky": (112, 108), "queen": (320, 108), "lure": (112, 184), "drascula": (320, 184)}
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * launcher: the home screen of Linux on the iPod nano. Held sideways
- * (Home on the right), nine tiles in three rows: Shell, Story, Doom /
- * Music, Paint, Chat / Quake, ScummVM, Settings.
+ * (Home on the right), ten tiles in four rows: Shell, Story, Doom /
+ * Music, Paint, Chat / Quake, ScummVM, GBA / Settings.
  * A tap opens one; each comes back here when it ends:
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
@@ -12,6 +12,7 @@
  *   Chat   term running llm (Home goes back)
  *   Quake  quake (quit from its menu)
  *   ScummVM  scummvm (quit from ScummVM's menu: Power)
+ *   GBA    gba, the Game Boy Advance (Quit in its menu: Power)
  *   Settings  settings: the USB serial console switch (Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
@@ -50,6 +51,7 @@ static const struct tile tiles[] = {
 	{ "Chat", "bigger LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
 	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
 	{ "ScummVM", "adventures", 0xff2c5d8au, { "scummvm", NULL } },
+	{ "GBA", "Game Boy Adv.", 0xff6a3fa0u, { "gba", NULL } },
 	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
@@ -77,16 +79,16 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: three rows of three ("Settings", the longest name, is 128 px at
- * 16 px a letter) */
+/* tiles: four rows of three ("Settings", the longest name, is 128 px at
+ * 16 px a letter), between the top bar and the line at the bottom */
 #define TW 134
-#define TH 60
+#define TH 48
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
 	*w = TW;
 	*h = TH;
 	*x = 8 + (i % 3) * (TW + 7);
-	*y = 30 + (i / 3) * (TH + 4);
+	*y = 26 + (i / 3) * (TH + 2);
 }
 
 static int tile_at(int x, int y)
@@ -159,9 +161,16 @@ static void icon(int i, int cx, int cy)
 			ui_rect(cx - 5, cy - 10 + k, k + 1, 1, w);
 		ui_rect(cx - 1, cy, 3, 6, w);
 		break;
-	case 8:		/* a switch */
+	case 8:		/* a game pad: a cross on the left, two buttons on the right */
+		ui_round(cx + H(-24), cy + H(-12), HS(48), HS(24), HS(10), w);
+		ui_rect(cx + H(-17), cy + H(-2), HS(14), HS(4), tiles[8].colour);
+		ui_rect(cx + H(-12), cy + H(-7), HS(4), HS(14), tiles[8].colour);
+		ui_round(cx + H(6), cy + H(0), HS(7), HS(7), HS(3), tiles[8].colour);
+		ui_round(cx + H(13), cy + H(-7), HS(7), HS(7), HS(3), tiles[8].colour);
+		break;
+	case 9:		/* a switch */
 		ui_round(cx + H(-22), cy + H(-10), HS(44), HS(20), HS(10), w);
-		ui_round(cx + H(2), cy + H(-7), HS(14), HS(14), HS(7), tiles[8].colour);
+		ui_round(cx + H(2), cy + H(-7), HS(14), HS(14), HS(7), tiles[9].colour);
 		break;
 	}
 }
@@ -200,9 +209,9 @@ static void draw(void)
 		if (i == pressed)
 			c = (c & 0xff000000u) | ((c >> 1) & 0x7f7f7fu);
 		ui_round(x, y, w, h, 8, c);
-		icon(i, x + w / 2, y + 14);
-		ui_text_c(x + w / 2, y + 28, tiles[i].name, 2, 0xffffffffu);
-		ui_text_c(x + w / 2, y + 48, tiles[i].hint, 1, 0xffe0e0e0u);
+		icon(i, x + w / 2, y + 10);
+		ui_text_c(x + w / 2, y + 22, tiles[i].name, 2, 0xffffffffu);
+		ui_text_c(x + w / 2, y + 39, tiles[i].hint, 1, 0xffe0e0e0u);
 	}
 	ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
 	ui_flush();

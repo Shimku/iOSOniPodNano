@@ -187,11 +187,11 @@ serial console and the home screen on the iPod's screen (if the home screen
 fails three times in a row, `term` instead).
 
 - `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
-  on the right), with nine tiles in three rows: Shell, Story, Doom; Music,
-  Paint, Chat; Quake, ScummVM, Settings. A tap starts the program, and
-  the home screen comes back when it ends (Shell, Story, Chat, Music and
-  Settings: Home; Paint: Power; Doom and Quake: quit from their menus;
-  ScummVM: Quit in its menu, on Power).
+  on the right), with ten tiles in four rows: Shell, Story, Doom; Music,
+  Paint, Chat; Quake, ScummVM, GBA; Settings. A tap starts the program,
+  and the home screen comes back when it ends (Shell, Story, Chat, Music
+  and Settings: Home; Paint: Power; Doom and Quake: quit from their menus;
+  ScummVM and GBA: Quit in their menus, on Power).
   The top line shows the time since start, free memory, the headphone level
   and whether the iPod's files are there. Like `term`, it hands the screen
   over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,

@@ -7,7 +7,7 @@ AAC in M4A (ffmpeg's own AAC encoder) and WAV, in iPod_Control/Music/F00
 with an iTunesCDB (compressed, as the nano 7G has it) written here in the
 iTunesDB layout libgpod documents. A plain iTunesDB of the same songs is
 on the volume too, for "music --list DIR". Then it boots Linux once:
-  home:     the home screen comes up with its nine tiles
+  home:     the home screen comes up with its ten tiles
   library:  "music --list" reads the iTunesCDB (and a copy of the plain
             iTunesDB): titles (one with an accent), artists, albums, paths
   shell:    Shell tile opens term, Home comes back
@@ -16,6 +16,8 @@ on the volume too, for "music --list DIR". Then it boots Linux once:
   doom:     Doom tile with no WAD: the "No Doom WAD" screen, Play comes back
   quake:    Quake tile with no game data: the "No Quake game data" page,
             Play comes back
+  gba:      GBA tile with no games: the "No GBA games" page, Play comes
+            back
   settings: Settings tile shows the USB serial console off (as at every
             start), Home comes back
   music:    Music tile: the songs list scrolls; a tap on the first song
@@ -176,8 +178,9 @@ def wait_n(e, pat, n, t):
     return False
 
 
-TILES = {"Shell": (75, 60), "Story": (216, 60), "Doom": (357, 60), "Music": (75, 124), "Paint": (216, 124),
-         "Chat": (357, 124), "Quake": (75, 188), "ScummVM": (216, 188), "Settings": (357, 188)}
+TILES = {"Shell": (75, 50), "Story": (216, 50), "Doom": (357, 50), "Music": (75, 100), "Paint": (216, 100),
+         "Chat": (357, 100), "Quake": (75, 150), "ScummVM": (216, 150), "GBA": (357, 150),
+         "Settings": (75, 200)}
 
 
 def mean(path, box):
@@ -244,6 +247,10 @@ try:
         say("quake: Quake tile, \"No Quake game data\" page, Play comes back")
     else:
         bad("quake: no 'No Quake game data' page or did not come back")
+    if visit("GBA", "05aa-gba-no-games", "spc", 4) and any("gba: No GBA games" in l for l in e.lines()):
+        say("gba: GBA tile, \"No GBA games\" page, Play comes back")
+    else:
+        bad("gba: no 'No GBA games' page or did not come back")
     if visit("Settings", "05b-settings", "h") and any("settings: usbserial: off" in l for l in e.lines()):
         say("settings: Settings tile shows the USB serial console off, Home comes back")
     else:

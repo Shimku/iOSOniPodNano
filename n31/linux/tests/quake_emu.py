@@ -291,7 +291,7 @@ def case_play():
     time.sleep(1)
     kb = mem_kb(e)
     e.run("vol 0")                          # the highest the ceiling allows
-    e.tap(75, 188)                           # the Quake tile
+    e.tap(75, 150)                           # the Quake tile
     if not e.wait("launcher: Quake", 10):
         bad("play: the Quake tile did not start Quake")
     time.sleep(0.6)
