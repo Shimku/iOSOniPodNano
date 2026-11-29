@@ -404,6 +404,17 @@ memory cached, so it may well be faster, but this is not known yet. The
 real number is the tokens/s line `llm` prints on the iPod (it also names
 the engine it uses).
 
+The 110M model, streamed from flash. A bigger TinyStories model (110M,
+tinyllamas, MIT) runs too, with every matrix in 4 bits (59 MB) and its
+layers read from the iPod's flash again for every word; only the
+embedding table, the key/value cache and as many layers as fit stay in
+memory (3 of 12 with Bluetooth off, 1 with it on). Chat never picks it
+by itself: it offers it, and you type `big model` (`small model` goes
+back). It reads about 33 MB per word, so it is slow: about 2 to 6 s per
+word on the iPod by estimate (not measured). Perplexity 1.85 against the
+42M's 2.04. Details, measurements and how the estimate is worked out:
+`llm110/README.md`.
+
 ## Tests
 
 `make test` runs `tests/run.sh`: the iPod's memory mapped at 0x08000000 on
@@ -509,6 +520,15 @@ second start still fits the 42M; with 40 MB held in a RAM disk the Chat
 tile shows the "Not enough memory" page (naming the 15M, the nearest to
 fitting), Play chats with the built-in 260K model, Home goes back; the
 flash file is unchanged. Screenshots in `$(OUT)/chat-test/shots`.
+
+`make llm110-test` (NanoEmu, about 6 minutes; `TLLM_MODELS` also needs
+`tllm110M.bin`, `mkmodel.py --seq 256` of tinyllamas `stories110M.bin`):
+the 110M streamed from flash at both memory levels (Bluetooth off, and on
+with NanoEmu's headphones playing), its read pattern, the same words
+whole and streamed, Chat offering it and `big model` / `small model`, no
+writes to the flash. `make llm110-speed` (with `-icount`) and `make
+llm110-ppl` (perplexity on the computer) give the figures in
+`llm110/README.md`.
 
 ## USB serial console (optional, untested on a real iPod)
 
