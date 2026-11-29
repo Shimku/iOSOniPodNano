@@ -48,6 +48,15 @@ FREEDOOM_DEFS  := -DFREEDOOM1_SIZE=28795076u -DFREEDOOM1_CRC=0x5b55e156u \
 MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
 MINIMP3_URL    := https://raw.githubusercontent.com/lieff/minimp3/$(MINIMP3_COMMIT)/minimp3.h
 MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
+# Music: AAC in M4A files. minimp4 (CC0) reads the MP4 container, FAAD2
+# (GPL-2.0-or-later) decodes the AAC. fdk-aac is not used (its licence is
+# not a free one).
+MINIMP4_COMMIT := 741a704744895416258daef4a789965c528130c2
+MINIMP4_URL    := https://raw.githubusercontent.com/lieff/minimp4/$(MINIMP4_COMMIT)/minimp4.h
+MINIMP4_SHA256 := 3af7a268623aa1ba87a3e78d596aaf05bbdbec5cd5fe37c5ef67e2629691e494
+FAAD2_VER      := 2.11.4
+FAAD2_URL      := https://github.com/knik0/faad2/archive/refs/tags/$(FAAD2_VER).tar.gz
+FAAD2_SHA256   := ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43
 CHOCO_VER      := 3.1.1
 CHOCO_URL      := https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-$(CHOCO_VER).tar.gz
 CHOCO_SHA256   := 1edcc41254bdc194beb0d33e267fae306556c4d24110a1d3d3f865717f25da23
@@ -77,11 +86,12 @@ all: $(OUT)/linux-nano7.bin
 $(shell mkdir -p $(OUT))
 
 # ---- downloads (checked) ----
+# $(call fetch,URL,SHA256[,local name])
 define fetch
 	@mkdir -p $(DL)
-	@[ -f $(DL)/$(notdir $(1)) ] || curl -fL --retry 3 -o $(DL)/$(notdir $(1)).part $(1)
-	@[ -f $(DL)/$(notdir $(1)) ] || mv $(DL)/$(notdir $(1)).part $(DL)/$(notdir $(1))
-	echo "$(2)  $(DL)/$(notdir $(1))" | sha256sum -c -
+	@[ -f $(DL)/$(or $(3),$(notdir $(1))) ] || curl -fL --retry 3 -o $(DL)/$(or $(3),$(notdir $(1))).part $(1)
+	@[ -f $(DL)/$(or $(3),$(notdir $(1))) ] || mv $(DL)/$(or $(3),$(notdir $(1))).part $(DL)/$(or $(3),$(notdir $(1)))
+	echo "$(2)  $(DL)/$(or $(3),$(notdir $(1)))" | sha256sum -c -
 endef
 
 $(OUT)/.src-linux:
@@ -187,8 +197,30 @@ $(OUT)/.src-minimp3:
 	mkdir -p $(OUT)/minimp3 && cp $(DL)/minimp3.h $(OUT)/minimp3/
 	touch $@
 
-$(OUT)/play: sound/play.c sound/nanosnd.h $(OUT)/.src-minimp3 $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/minimp3 -o $@ $< -lm
+$(OUT)/.src-minimp4:
+	$(call fetch,$(MINIMP4_URL),$(MINIMP4_SHA256))
+	mkdir -p $(OUT)/minimp4 && cp $(DL)/minimp4.h $(OUT)/minimp4/
+	touch $@
+
+# FAAD2: only the library (libfaad) is built, fixed point, as one archive
+FAAD2_DEFS := -DHAVE_INTTYPES_H=1 -DHAVE_MEMCPY=1 -DHAVE_STRING_H=1 -DHAVE_STRINGS_H=1 \
+  -DHAVE_SYS_STAT_H=1 -DHAVE_SYS_TYPES_H=1 -DHAVE_LRINTF=1 -DPACKAGE_VERSION='"$(FAAD2_VER)"' -DFIXED_POINT
+$(OUT)/faad2/libfaad.a: $(SYSROOT)/lib/libc.a
+	$(call fetch,$(FAAD2_URL),$(FAAD2_SHA256),faad2-$(FAAD2_VER).tar.gz)
+	rm -rf $(OUT)/faad2 $(OUT)/faad2-$(FAAD2_VER) && mkdir -p $(OUT)/faad2/obj
+	tar -C $(OUT) -xzf $(DL)/faad2-$(FAAD2_VER).tar.gz faad2-$(FAAD2_VER)/libfaad \
+	  faad2-$(FAAD2_VER)/include faad2-$(FAAD2_VER)/COPYING faad2-$(FAAD2_VER)/README
+	mv $(OUT)/faad2-$(FAAD2_VER) $(OUT)/faad2/src
+	for c in $(OUT)/faad2/src/libfaad/*.c; do \
+	  SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -w $(FAAD2_DEFS) -I$(OUT)/faad2/src/include \
+	    -I$(OUT)/faad2/src/libfaad -c $$c -o $(OUT)/faad2/obj/$$(basename $$c .c).o || exit 1; done
+	$(CROSS)ar rcs $@ $(OUT)/faad2/obj/*.o
+
+DEC_DEPS := sound/decode.c sound/decode.h sound/mp4.c $(OUT)/.src-minimp3 $(OUT)/.src-minimp4 $(OUT)/faad2/libfaad.a
+DEC_INC  := -I$(OUT)/minimp3 -I$(OUT)/minimp4 -I$(OUT)/faad2/src/include -Isound
+
+$(OUT)/play: sound/play.c sound/nanosnd.h $(DEC_DEPS) $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra $(DEC_INC) -o $@ $< sound/decode.c sound/mp4.c $(OUT)/faad2/libfaad.a -lm
 	$(CROSS)strip $@
 
 # the Freedoom WADs, for the iPod (Apps/Data/Doom/) and the tests

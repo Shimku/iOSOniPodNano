@@ -2,20 +2,17 @@
 /*
  * play: plays a WAV or MP3 file through the iPod nano's headphones.
  *
- *   play FILE        WAV (8/16/24/32-bit PCM) or MP3; a name that is not
- *                    found as given is looked for under /mnt/ipod
+ *   play FILE        WAV (8/16/24/32-bit PCM), MP3, or AAC in an M4A/MP4
+ *                    file; a name that is not found as given is looked
+ *                    for under /mnt/ipod
  *   play -t [HZ [S]] a test tone (default 440 Hz for 3 s, at -12 dBFS)
  *   vol [DB|+|-]     shows or sets the headphone level (also play -v)
  *
  * While playing: Vol+/Vol- (or + and -) change the level by 2 dB, Play
  * (or space) pauses, q stops. The kernel driver keeps the level at or
  * under its ceiling (nano7_audio.max_db, -20 dB unless raised).
- * MP3 decoding is minimp3 (CC0, lieff/minimp3), fetched at build time.
+ * Decoding is in decode.c (minimp3, minimp4, FAAD2; fetched at build time).
  */
-#define MINIMP3_IMPLEMENTATION
-#define MINIMP3_NO_SIMD
-#include "minimp3.h"
-
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -25,6 +22,7 @@
 #include <time.h>
 
 #include "nanosnd.h"
+#include "decode.h"
 
 #define OUT_RATE 44100
 #define PERIOD 1024
@@ -222,137 +220,32 @@ static int start_out(uint32_t rate)
 	return 0;
 }
 
-/* ---- WAV ---- */
-static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t le16(const uint8_t *p) { return p[0] | p[1] << 8; }
-
-static int play_wav(FILE *f)
+static int play_file(const char *path)
 {
-	uint8_t h[12], ck[8], fmt[40], buf[4096];
-	unsigned int ch = 0, bits = 0, rate = 0, fmtok = 0, bpf, i, n;
-	int16_t frames[4096];
-	uint32_t len;
+	static int16_t buf[1024 * 2];
+	char err[96];
+	struct dec d;
+	int n = 0;
 
-	if (fread(h, 1, 12, f) != 12)
+	if (dec_open(&d, path, err, sizeof(err)) < 0) {
+		fprintf(stderr, "play: %s: %s\n", path, err);
 		return -1;
-	for (;;) {
-		if (fread(ck, 1, 8, f) != 8) {
-			fprintf(stderr, "play: no sound data in this WAV\n");
-			return -1;
-		}
-		len = le32(ck + 4);
-		if (!memcmp(ck, "fmt ", 4)) {
-			memset(fmt, 0, sizeof(fmt));
-			if (fread(fmt, 1, len < sizeof(fmt) ? len : sizeof(fmt), f) < 16)
-				return -1;
-			if (len > sizeof(fmt))
-				fseek(f, len - sizeof(fmt), SEEK_CUR);
-			if (len & 1)
-				fseek(f, 1, SEEK_CUR);
-			ch = le16(fmt + 2);
-			rate = le32(fmt + 4);
-			bits = le16(fmt + 14);
-			fmtok = (le16(fmt) == 1 || le16(fmt) == 0xfffe) && ch >= 1 && ch <= 8 &&
-				(bits == 8 || bits == 16 || bits == 24 || bits == 32) &&
-				rate >= 4000 && rate <= 192000;
-			continue;
-		}
-		if (!memcmp(ck, "data", 4))
+	}
+	printf("%s\n", d.what);
+	if (d.total && d.rate)
+		printf("length %lu:%02lu\n", d.total / d.rate / 60, d.total / d.rate % 60);
+	if (start_out(d.rate) < 0) {
+		dec_close(&d);
+		return -1;
+	}
+	while (!stop && (n = dec_read(&d, buf, 1024)) > 0) {
+		if (d.rate != in_rate)		/* HE-AAC tells its real rate late */
+			step = (uint32_t)(((uint64_t)d.rate << 16) / snd.rate), in_rate = d.rate;
+		if (push(buf, n, 2) < 0)
 			break;
-		fseek(f, len + (len & 1), SEEK_CUR);
 	}
-	if (!fmtok) {
-		fprintf(stderr, "play: this WAV is not plain PCM (or has %u channels, %u bits)\n", ch, bits);
-		return -1;
-	}
-	printf("WAV, %u Hz, %u-bit, %s\n", rate, bits, ch == 1 ? "mono" : "stereo");
-	if (start_out(rate) < 0)
-		return -1;
-	bpf = ch * bits / 8;
-	while (!stop && len >= bpf) {
-		size_t want = (len < sizeof(buf) ? len : sizeof(buf)) / bpf * bpf;
-
-		n = fread(buf, 1, want, f) / bpf;
-		if (!n)
-			break;
-		len -= n * bpf;
-		for (i = 0; i < n; i++) {
-			const uint8_t *p = buf + i * bpf;
-			unsigned int c, o = bits / 8;
-
-			for (c = 0; c < 2; c++) {
-				const uint8_t *s = p + (c < ch ? c : 0) * o;
-				int v = bits == 8 ? (s[0] - 128) << 8 : (int16_t)le16(s + o - 2);
-
-				frames[2 * i + c] = v;
-			}
-		}
-		if (push(frames, n, 2) < 0)
-			return -1;
-	}
-	return 0;
-}
-
-/* ---- MP3 (minimp3) ---- */
-static int play_mp3(FILE *f)
-{
-	static mp3dec_t dec;
-	static uint8_t buf[16384];
-	static int16_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
-	mp3dec_frame_info_t fi;
-	size_t have = 0, used;
-	int samples, started = 0, eof = 0;
-	unsigned long frames_ok = 0;
-
-	/* skip an ID3v2 tag */
-	have = fread(buf, 1, sizeof(buf), f);
-	if (have >= 10 && !memcmp(buf, "ID3", 3)) {
-		uint32_t tag = 10 + ((buf[6] & 0x7f) << 21 | (buf[7] & 0x7f) << 14 |
-				     (buf[8] & 0x7f) << 7 | (buf[9] & 0x7f));
-
-		if (buf[5] & 0x10)
-			tag += 10;
-		fseek(f, tag, SEEK_SET);
-		have = fread(buf, 1, sizeof(buf), f);
-	}
-	mp3dec_init(&dec);
-	while (!stop) {
-		if (!eof && have < sizeof(buf)) {
-			size_t n = fread(buf + have, 1, sizeof(buf) - have, f);
-
-			if (!n)
-				eof = 1;
-			have += n;
-		}
-		if (!have)
-			break;
-		samples = mp3dec_decode_frame(&dec, buf, have, pcm, &fi);
-		used = fi.frame_bytes;
-		if (!used) {
-			if (eof)
-				break;
-			used = have > 1 ? have - 1 : have;	/* keep looking for a frame */
-		}
-		memmove(buf, buf + used, have - used);
-		have -= used;
-		if (!samples)
-			continue;
-		if (!started) {
-			printf("MP3, %d Hz, %d kbit/s, %s\n", fi.hz, fi.bitrate_kbps,
-			       fi.channels == 1 ? "mono" : "stereo");
-			if (start_out(fi.hz) < 0)
-				return -1;
-			started = 1;
-		}
-		frames_ok++;
-		if (push(pcm, samples, fi.channels) < 0)
-			return -1;
-	}
-	if (!started) {
-		fprintf(stderr, "play: no MP3 frames found\n");
-		return -1;
-	}
-	return 0;
+	dec_close(&d);
+	return n < 0 ? -1 : 0;
 }
 
 static int tone(unsigned int hz, unsigned int secs)
@@ -382,26 +275,19 @@ static int tone(unsigned int hz, unsigned int secs)
 	return 0;
 }
 
-static FILE *open_media(const char *name, char *used, size_t len)
+static void find_media(const char *name, char *used, size_t len)
 {
 	struct stat st;
-	FILE *f;
 
 	snprintf(used, len, "%s", name);
 	if (stat(used, &st) < 0 && name[0] != '/')
 		snprintf(used, len, "/mnt/ipod/%s", name);
-	f = fopen(used, "rb");
-	if (!f)
-		fprintf(stderr, "play: cannot open %s: %s\n", name, strerror(errno));
-	return f;
 }
 
 int main(int argc, char **argv)
 {
 	const char *me = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
 	char path[512];
-	uint8_t magic[4] = { 0 };
-	FILE *f;
 	int r;
 
 	if (!strcmp(me, "vol"))
@@ -409,7 +295,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "-v"))
 		return vol_cmd(argc > 2 ? argv[2] : NULL);
 	if (argc < 2 || !strcmp(argv[1], "-h")) {
-		printf("usage: play FILE.wav|FILE.mp3   (names are also looked for in /mnt/ipod)\n"
+		printf("usage: play FILE (.wav .mp3 .m4a; names are also looked for in /mnt/ipod)\n"
 		       "       play -t [HZ [SECONDS]]   test tone\n"
 		       "       vol [DB|+|-]             headphone level\n"
 		       "keys: Vol+/Vol- level, Play pause, q stop\n");
@@ -421,16 +307,9 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "-t")) {
 		r = tone(argc > 2 ? atoi(argv[2]) : 440, argc > 3 ? atoi(argv[3]) : 3);
 	} else {
-		f = open_media(argv[1], path, sizeof(path));
-		if (!f) {
-			tty_restore();
-			return 1;
-		}
+		find_media(argv[1], path, sizeof(path));
 		printf("%s\n", path);
-		if (fread(magic, 1, 4, f) == 4)
-			fseek(f, 0, SEEK_SET);
-		r = !memcmp(magic, "RIFF", 4) ? play_wav(f) : play_mp3(f);
-		fclose(f);
+		r = play_file(path);
 	}
 	if (snd.fd > 0 && outn)
 		flush_out();
