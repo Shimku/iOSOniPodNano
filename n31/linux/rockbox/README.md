@@ -50,7 +50,11 @@ Nothing may be written to the iPod in this phase:
 3. Rockbox is linked with `-Wl,--wrap` for every C library function that
    can create, change or remove a file (`overlay/.../nano7/ro-wrap.list`);
    `ro-guard.c` refuses (EROFS) any change outside `/tmp/rbroot/.rockbox`
-   and logs `ro-guard: refused ...` on the serial console.
+   and logs `ro-guard: refused ...` on the serial console. It resolves
+   folders through `/proc/self/fd` into static buffers, not with
+   `realpath()`: Rockbox's audio thread has a 4 KB stack, and
+   `realpath()` needs 8 KB (the emulator test found this as a "Stkov
+   audio" crash at power-off).
 4. `check_rockbox_ro.py` runs after every build and fails it when Rockbox
    uses a C library function that is neither wrapped nor on its list of
    functions that cannot change files by name or start programs, or when
@@ -70,6 +74,7 @@ Nothing may be written to the iPod in this phase:
 ## Build and test
 
     make rockbox        # $(OUT)/rockbox-nano7.bin
-    make rockbox-test   # NanoEmu: menu, files, MP3/AAC, touch, buttons
+    make rockbox-test   # NanoEmu: menu, files, MP3/AAC, touch, buttons,
+                        # volume ceiling, refused delete, power-off, flash unchanged
 
 Not tested on a real iPod yet; see the runbook's optional extra section.

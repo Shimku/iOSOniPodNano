@@ -115,3 +115,16 @@ $(OUT)/rockbox-nano7.dtb: nano7.dts $(RBKOUT)/arch/arm/boot/zImage
 
 $(OUT)/rockbox-nano7.bin: $(OUT)/shim.bin $(RBKOUT)/arch/arm/boot/zImage $(OUT)/rockbox-nano7.dtb pack_linux.py
 	python3 pack_linux.py $(OUT)/shim.bin $(RBKOUT)/arch/arm/boot/zImage $(OUT)/rockbox-nano7.dtb $@
+
+# NanoEmu test (tests/rockbox_emu.py, a few minutes; needs ffmpeg with
+# libmp3lame, numpy and Pillow). Screenshots in $(OUT)/rockbox-test/shots.
+# First: the read-only check must fail when a wrapped function is missing.
+rockbox-test: $(OUT)/rockbox-nano7.bin
+	rm -rf $(OUT)/rockbox-test && mkdir -p $(OUT)/rockbox-test/neg
+	cp $(RBSRC)/firmware/target/hosted/nano7/ro-guard.c $(OUT)/rockbox-test/neg/
+	grep -v -x -e open -e __utime64 $(RBSRC)/firmware/target/hosted/nano7/ro-wrap.list \
+	  > $(OUT)/rockbox-test/neg/ro-wrap.list
+	! python3 rockbox/check_rockbox_ro.py $(RBBUILD) $(OUT)/rockbox-test/neg $(CROSS)nm 2>&1
+	@echo "check_rockbox_ro fails without the open and __utime64 guards: PASS"
+	rm -rf $(OUT)/rockbox-test/neg
+	python3 tests/rockbox_emu.py $< $(QEMU) $(OUT)/rockbox-test

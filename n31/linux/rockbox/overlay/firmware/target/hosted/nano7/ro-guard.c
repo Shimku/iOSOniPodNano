@@ -73,37 +73,55 @@ static int in_rw_dir(const char *p)
     return strncmp(p, rw_dir, n) == 0 && (p[n] == '/' || p[n] == '\0');
 }
 
+/* Rockbox threads (sigaltstack) have small stacks: 4 KB for the audio
+ * thread. musl's realpath() alone needs 8 KB of stack, so the folder is
+ * resolved through /proc/self/fd instead, into static buffers. That is
+ * safe here: the Rockbox threads all run on one system thread and switch
+ * only when they yield, and the PCM thread never opens files. */
+static char g_dir[PATH_MAX], g_real[PATH_MAX];
+
+int __real_open(const char *path, int flags, ...);
+
 /* 1 if changing 'path' is allowed: its folder, with links and ".."
  * resolved, is NANO7_RW_DIR or below it, and the last part is a name. */
 static int path_ok(const char *path)
 {
-    char dir[PATH_MAX], real[PATH_MAX];
+    char fdlink[32];
     const char *base;
     size_t len;
+    ssize_t n;
+    int fd;
 
     if (!path || path[0] != '/')
         return 0;
     len = strlen(path);
     while (len > 1 && path[len - 1] == '/')
         len--;
-    if (len >= sizeof(dir))
+    if (len >= sizeof(g_dir))
         return 0;
-    memcpy(dir, path, len);
-    dir[len] = '\0';
-    char *slash = strrchr(dir, '/');
+    memcpy(g_dir, path, len);
+    g_dir[len] = '\0';
+    char *slash = strrchr(g_dir, '/');
     base = slash + 1;
     if (!strcmp(base, ".") || !strcmp(base, "..") || !*base)
         return 0;
-    if (slash == dir)
+    if (slash == g_dir)
         return 0; /* nothing in / itself */
     *slash = '\0';
-    if (!realpath(dir, real))
+    fd = __real_open(g_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
         return 0;
-    if (strlen(real) + 1 + strlen(base) >= sizeof(real))
+    snprintf(fdlink, sizeof(fdlink), "/proc/self/fd/%d", fd);
+    n = readlink(fdlink, g_real, sizeof(g_real) - 1);
+    close(fd);
+    if (n <= 0 || g_real[0] != '/')
         return 0;
-    strcat(real, "/");
-    strcat(real, base);
-    return in_rw_dir(real);
+    g_real[n] = '\0';
+    if ((size_t)n + 1 + strlen(base) >= sizeof(g_real))
+        return 0;
+    strcat(g_real, "/");
+    strcat(g_real, base);
+    return in_rw_dir(g_real);
 }
 
 static int device_ok(const char *path)
@@ -128,7 +146,6 @@ static int open_ok(const char *path, int flags)
     return path_ok(path);
 }
 
-int __real_open(const char *path, int flags, ...);
 int __wrap_open(const char *path, int flags, ...)
 {
     mode_t mode = 0;
