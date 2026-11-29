@@ -50,10 +50,20 @@ The screen stays on while Android runs (Android's "stay awake while
 charging" setting, set by itself at each start).
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
-Open Terminal:
+Open Terminal. Type "cd " (with a space), drag this android-extra folder
+into the Terminal window and press Enter, so that the first two lines
+are exactly (with your folder's path):
 
     source ~/nano7/env.sh
     cd /path/to/android-extra
+
+Check the folder first (every line should end in OK; if one does not,
+stop and copy the folder from the Linux box again):
+
+    shasum -a 256 -c SHA256SUMS.txt
+
+Then:
+
     sh mac/make-android-images.sh --tools
 
 If the last line is ANDROID_TOOLS_OK, go to step 1. Otherwise it says
@@ -75,7 +85,8 @@ and e2fsprogs 1.47.1 (about 8 MB, each checked by its SHA-256), builds
 mksquashfs and debugfs inside this folder (tools/bin), and ends with
 ANDROID_TOOLS_OK. Nothing is installed anywhere else.
 
-STEP 1: MAKE THE ANDROID IMAGES (Mac, iPod unplugged)
+STEP 1: MAKE THE ANDROID IMAGES (Mac, iPod unplugged, same Terminal
+window as step 0, still in the android-extra folder)
 
     sh mac/make-android-images.sh
 
@@ -90,11 +101,13 @@ Only some versions, to save room on the iPod, for example only 2.3.7:
 
     sh mac/make-android-images.sh 2.3
 
-STEP 2: CHECK THE FOLDER (Mac, iPod unplugged)
+STEP 2: CHECK THE IMAGES (Mac, iPod unplugged)
 
-    shasum -a 256 -c SHA256SUMS.txt
+    ls -l images/iPod/Android/
 
-Every line should end in OK.
+It should list the images you made (android-2.3.sqfs is about 61 MB).
+If step 1 ended in STOPPED or no ANDROID_IMAGES_OK, do not go on: send
+the Terminal text.
 
 STEP 3: BACKUP (stop here if it fails)
 Put the iPod in Disk Mode and wait until Finder shows it. In Terminal:

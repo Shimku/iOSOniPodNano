@@ -39,9 +39,12 @@ if [ -f /lower/file_contexts.bin ]; then
         case "${f##*/}" in system) mkdir /newroot/system ;; *) cp -a "$f" /newroot/ ;; esac
     done
     k=$(du -sk /newroot 2>/dev/null | cut -f1)
-    mkdir -p /ram/su /ram/sw
-    mount -t overlay overlay -o lowerdir=/lower/system,upperdir=/ram/su,workdir=/ram/sw /newroot/system || fail "system overlay failed"
-    say "SELinux layout: / in RAM ($k kB copied), /system overlay"
+    # /system straight from the image, read-only: its files keep their
+    # SELinux labels (squashfs xattrs). On an overlay they read as
+    # unlabeled and 7.0 init starts no service from /system ("does not
+    # have a SELinux domain defined", run 22:04)
+    mount --bind /lower/system /newroot/system || fail "system bind failed"
+    say "SELinux layout: / in RAM ($k kB copied), /system read-only from the image"
 else
     mount -t overlay overlay -o lowerdir=/lower,upperdir=/ram/u,workdir=/ram/w /newroot || fail "overlay failed"
 fi
