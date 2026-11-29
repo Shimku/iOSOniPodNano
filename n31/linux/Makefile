@@ -101,12 +101,13 @@ define fetch
 	echo "$(2)  $(DL)/$(or $(3),$(notdir $(1)))" | sha256sum -c -
 endef
 
-$(OUT)/.src-linux:
+$(OUT)/.src-linux: kernel/0001-arm-add-mach-nano7.patch kernel/0002-usb-dwc2-s5l8740-params.patch
 	$(call fetch,$(LINUX_URL),$(LINUX_SHA256))
 	rm -rf $(KSRC) && tar -C $(OUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
 	cp -r kernel/arch $(KSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	patch -d $(KSRC) -p1 < kernel/0001-arm-add-mach-nano7.patch
+	patch -d $(KSRC) -p1 < kernel/0002-usb-dwc2-s5l8740-params.patch
 	touch $@
 
 $(OUT)/.src-busybox:
@@ -317,6 +318,7 @@ $(KOUT)/arch/arm/boot/zImage: $(KOUT)/.config $(wildcard kernel/arch/arm/mach-na
 	cp -r kernel/arch $(KSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(KSRC)/arch/arm/mach-nano7/
 	$(KMAKE) zImage
+	python3 tools/check_usb_gadget.py $(KOUT)/.config
 
 $(OUT)/nano7.dtb: nano7.dts $(KOUT)/arch/arm/boot/zImage
 	$(KOUT)/scripts/dtc/dtc -I dts -O dtb -o $@ nano7.dts

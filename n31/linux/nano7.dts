@@ -124,6 +124,32 @@
 			      <0x3cf00000 0x1000>;
 		};
 
+		/*
+		 * USB, device mode only, off until turned on at run time
+		 * (mach-nano7/nano7-usb.c). The glue powers the PHY and
+		 * clocks as the iOS driver does and stands in for the unknown
+		 * interrupt line by polling. dwc2 waits for its PHY, which the
+		 * glue offers only when nano7_usb.enable=1.
+		 */
+		usbglue: usb-glue@3c400000 {
+			compatible = "apple,s5l8740-usb-glue";
+			/* PHY, controller (PCGCCTL and the poll), CLKCON gates */
+			reg = <0x3c400000 0x1000>, <0x38400000 0x1000>,
+			      <0x3c500048 0x8>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			#phy-cells = <0>;
+		};
+
+		usb@38400000 {
+			compatible = "apple,s5l8740-otg";
+			reg = <0x38400000 0x10000>;
+			interrupts-extended = <&usbglue 0>;
+			dr_mode = "peripheral";
+			phys = <&usbglue>;
+			phy-names = "usb2-phy";
+		};
+
 		lcd@38900000 {
 			compatible = "apple,s5l8740-lcd-refresh";
 			reg = <0x38900000 0x1000>, <0x38300000 0x1000>, <0x3d800000 0x1000>;

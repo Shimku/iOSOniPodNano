@@ -19,5 +19,17 @@ menuconfig ARCH_NANO7
 	  CONFIG_BLOCK) a strictly read-only driver for the iPod's flash, and
 	  (with CONFIG_SND) the headphone output as an ALSA card, and (with
 	  CONFIG_CPU_FREQ) the CPU clock, reported always, changed only when
-	  allowed at run time (nano7-cpufreq.c says why). No USB or other
-	  power management.
+	  allowed at run time (nano7-cpufreq.c says why), and (with
+	  NANO7_USB) USB device mode for a serial console, off until turned
+	  on at run time. No other power management.
+
+config NANO7_USB
+	bool "USB device mode (dwc2) for a serial console, off by default"
+	depends on ARCH_NANO7 && USB_DWC2_PERIPHERAL
+	select GENERIC_PHY
+	select IRQ_DOMAIN
+	help
+	  The glue between the iPod's USB controller and the dwc2 driver: the
+	  PHY and clock power-up the iOS kernel uses, and a polled interrupt
+	  (the controller's interrupt line is not known). Nothing is touched
+	  until nano7_usb.enable is set to 1 (see nano7-usb.c).
