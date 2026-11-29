@@ -117,12 +117,23 @@ def patch_rc(root, notes):
         open(p, "w").write(rc)
 
 
-def set_props(path, notes):
+# ART (5.0 and up): use the prebuilt boot image in place instead of a
+# relocated copy in /data (tmpfs = RAM; 5.0 run 17:25 died of OOM with
+# 20 MB of shmem at 19 s), and never compile apps to native code at boot
+ART_PROPS = {
+    "dalvik.vm.extra-opts": "-Xnorelocate",
+    "dalvik.vm.dex2oat-filter": "interpret-only",
+    "dalvik.vm.image-dex2oat-filter": "interpret-only",
+}
+
+
+def set_props(path, notes, rel=""):
+    props = dict(PROPS, **(ART_PROPS if rel >= "5" else {}))
     lines = open(path, errors="replace").read().splitlines() if os.path.exists(path) else []
-    keep = [l for l in lines if l.split("=", 1)[0].strip() not in PROPS]
-    keep += ["# nano7 (android/mkandroid.py)"] + ["%s=%s" % kv for kv in PROPS.items()]
+    keep = [l for l in lines if l.split("=", 1)[0].strip() not in props]
+    keep += ["# nano7 (android/mkandroid.py)"] + ["%s=%s" % kv for kv in props.items()]
     open(path, "w").write("\n".join(keep) + "\n")
-    notes.append("%s: set %s" % (os.path.basename(path), ", ".join("%s=%s" % kv for kv in PROPS.items())))
+    notes.append("%s: set %s" % (os.path.basename(path), ", ".join("%s=%s" % kv for kv in props.items())))
 
 
 def main():
@@ -162,7 +173,7 @@ def main():
     os.unlink(img)
     os.unlink(os.path.join(work, "ramdisk.img"))
     patch_rc(root, notes)
-    set_props(os.path.join(sysdir, "build.prop"), notes)
+    set_props(os.path.join(sysdir, "build.prop"), notes, rel)
     # software GL (libagl, GLES 1.1) instead of the emulator's host GL pipe
     egl = os.path.join(sysdir, "lib", "egl")
     if os.path.isdir(egl):
