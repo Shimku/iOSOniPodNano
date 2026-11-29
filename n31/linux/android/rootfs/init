@@ -40,6 +40,11 @@ case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2."*)
     echo be00000.framebuffer > /sys/bus/platform/drivers/simple-framebuffer/unbind 2>/dev/null
     echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac
+# 4.4 and up: /data on its own tmpfs (installd renames directories there,
+# which overlayfs refuses with EXDEV without xattr support on the RAM upper)
+case "$(cat /lower/android.release 2>/dev/null)" in "Android 4.4"*|"Android "[5-9]*|"Android 1"[0-9]*)
+    mount -t tmpfs -o mode=0771 tmpfs /newroot/data && say "/data on tmpfs" ;;
+esac
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
 # kernel messages on the panel would draw over Android (4.0 does not set
 # KD_GRAPHICS): detach the framebuffer console, the serial console stays
