@@ -534,7 +534,7 @@ def damaged_volume():
 def speed():
     e = Emu("speed", store_lq, icount=True)
     e.wait("launcher: ready", 600)
-    e.sh("quake +timedemo demo1")
+    e.sh("quake +timedemo demo1 &")
     if not e.wait(" fps", 7200):
         bad("speed: timedemo did not finish")
     e.shot("speed-timedemo-end")

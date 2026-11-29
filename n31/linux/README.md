@@ -183,10 +183,10 @@ serial console and the home screen on the iPod's screen (if the home screen
 fails three times in a row, `term` instead).
 
 - `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
-  on the right), with seven tiles: Shell, Story, Doom, Music on the top
-  row, Paint, Chat, Settings below. A tap starts the program, and the home
-  screen comes back when it ends (Shell, Story, Chat, Music and Settings:
-  Home; Paint: Power; Doom: quit from its menu).
+  on the right), with eight tiles: Shell, Story, Doom, Music on the top
+  row, Paint, Chat, Quake, Settings below. A tap starts the program, and
+  the home screen comes back when it ends (Shell, Story, Chat, Music and
+  Settings: Home; Paint: Power; Doom and Quake: quit from their menus).
   The top line shows the time since start, free memory, the headphone level
   and whether the iPod's files are there. Like `term`, it hands the screen
   over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,
@@ -534,6 +534,20 @@ to them (same volume, same ear-safety ceiling); Rockbox too, with
 `iOS/rockbox-bluetooth.txt`. Pairings are in RAM only; the chip's patch
 file is read read-only from an iOS image on the iPod. Details, the test
 (`make bt-test`) and what is untested: `bt/README.md`.
+
+## Quake (game data optional, untested on a real iPod)
+
+The Quake tile runs `quake` (`quake/`, GPL-2.0: the quakegeneric engine,
+id Software's 1996 software renderer, fetched at build time) at the
+screen's own 432 x 240, sideways, with a touch stick, touch buttons and
+the iPod's buttons. Game data stays on the iPod and is only read:
+LibreQuake 0.09-beta (free: BSD-3 art and sounds, GPL-2.0 game code; `make
+librequake`) in `Apps/Data/Quake/LibreQuake/`, or your own
+`Apps/Data/Quake/id1/pak0.pak`, which is not in this repository or any
+kit. Settings and saved games go to `/tmp/quake` (RAM). Needs 22 MB free
+(fits with Bluetooth on or off); otherwise a "Not enough memory" page.
+Details, the controls, the test (`make quake-test`) and the speed numbers:
+`quake/README.md`.
 
 ## On a real iPod
 
