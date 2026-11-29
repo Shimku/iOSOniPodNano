@@ -108,19 +108,33 @@ static void page(uint32_t colour, const char *title, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(body, sizeof(body), fmt, ap);
 	va_end(ap);
+	printf("quake: %s\n%s\n", title, body);
 	rect(0, 0, VW, VH, 0x000000);
 	rect(0, 0, VW, 6, colour);
 	text(16, 18, title, 2, colour);
 	for (char *l = body, *n; l && y < VH - 10; l = n, y += 14) {
 		char line[54];
+		size_t len;
 
 		n = strchr(l, '\n');
 		if (n)
 			*n++ = 0;
+		len = strlen(l);
+		if (len > 53) {		/* too long for the screen: wrap at a space */
+			size_t cut = 53;
+
+			while (cut > 20 && l[cut] != ' ')
+				cut--;
+			if (l[cut] != ' ')
+				cut = 53;
+			snprintf(line, sizeof(line), "%.*s", (int)cut, l);
+			text(16, y, line, 1, 0xe0e0e0);
+			l += cut + (l[cut] == ' ');
+			y += 14;
+		}
 		snprintf(line, sizeof(line), "%.53s", l);
 		text(16, y, line, 1, 0xe0e0e0);
 	}
-	printf("quake: %s\n%s\n", title, body);
 }
 
 static void ring(int cx, int cy, int r, uint32_t c)
