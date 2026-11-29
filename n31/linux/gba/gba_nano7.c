@@ -78,6 +78,7 @@ static uint32_t *fb;
 static int fb_stride;
 static int tty = -1, tty_mode = KD_TEXT, term_pid, ts = -1, bt = -1;
 static volatile sig_atomic_t stop_asked;
+static int t_x, t_y;	/* the last touch position the panel sent */
 
 /* ---------- screen ---------- */
 static void px(int x, int y, uint32_t c)
@@ -326,18 +327,19 @@ static void find_games(void)
 	qsort(games, (size_t)n_games, sizeof(games[0]), by_name);
 }
 
+#define ROW0 86		/* the chooser's first row */
 static int choose(void)
 {
 	struct input_event e;
-	int x = 0, y = 0, down = 0;
+	int down = 0;
 
-	page(0x7b5cd6, "Game Boy Advance", "Tap a game (Play: the first one). Home held 2 s: back to the iPod.");
+	page(0x7b5cd6, "Game Boy Advance", "Tap a game (Play: the first one).\nHome held 2 s: back to the iPod.");
 	for (int i = 0; i < n_games; i++) {
 		char name[48];
 
 		snprintf(name, sizeof(name), "%.40s", games[i]);
-		rect(16, 72 + i * 20, 400, 18, i & 1 ? 0x2a2a40 : 0x34345a);
-		text(24, 77 + i * 20, name, 1, 0xffffff);
+		rect(16, ROW0 + i * 20, 400, 18, i & 1 ? 0x2a2a40 : 0x34345a);
+		text(24, ROW0 + 5 + i * 20, name, 1, 0xffffff);
 	}
 	drain();
 	for (;;) {
@@ -350,14 +352,13 @@ static int choose(void)
 		if (poll(p, 2, 100) <= 0)
 			continue;
 		while (ts >= 0 && read(ts, &e, sizeof(e)) == sizeof(e)) {
-			if (e.type == EV_ABS && e.code == ABS_X) x = e.value;
-			if (e.type == EV_ABS && e.code == ABS_Y) y = e.value;
+			if (e.type == EV_ABS && e.code == ABS_X) t_x = e.value;
+			if (e.type == EV_ABS && e.code == ABS_Y) t_y = e.value;
 			if (e.type == EV_KEY && e.code == BTN_TOUCH) {
 				if (down && !e.value) {
-					int vy = 239 - x, i = (vy - 72) / 20;
+					int vy = 239 - t_x, i = (vy - ROW0) / 20;
 
-					(void)y;
-					if (vy >= 72 && i < n_games)
+					if (vy >= ROW0 && i < n_games)
 						return i;
 				}
 				down = e.value;
@@ -426,7 +427,8 @@ static volatile unsigned ring_w, ring_r;	/* frames, free running */
 static volatile int snd_running;
 static pthread_t snd_thread;
 static struct nsnd snd;
-static unsigned long snd_short;	/* times the ring ran dry */
+static unsigned long snd_short;	/* times the ring ran dry (not counting the menu) */
+static volatile int in_menu;
 
 static size_t on_audio(const int16_t *d, size_t n)
 {
@@ -465,7 +467,7 @@ static void *player(void *arg)
 
 			if (ring_w - r < 2) {
 				out[2 * i] = out[2 * i + 1] = 0;
-				if (i == 0)
+				if (i == 0 && !in_menu)
 					snd_short++;
 				continue;
 			}
@@ -494,8 +496,10 @@ static void *player(void *arg)
 /* ---------- libretro: input ---------- */
 enum { B_B, B_Y, B_SELECT, B_START, B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_X, B_L, B_R, B_N = 16 };
 static unsigned pad_touch, pad_keys, pad_menu;	/* bits by libretro joypad id */
+static unsigned menu_frames;	/* how long Select from the menu has been held */
+static double menu_s, cpu0;	/* time in the menu; processor time at the start */
 static unsigned long used[B_N];
-static int t_x, t_y, t_down, t_was, t_mode, t_ox, t_oy;
+static int t_down, t_was, t_mode, t_ox, t_oy;
 enum { T_NONE, T_DPAD, T_A, T_B, T_L, T_R };
 
 static void count(unsigned before, unsigned after)
@@ -683,7 +687,8 @@ static void write_sav(void)
 
 	if (!p || !n || !(f = fopen(sav_path, "wb")))
 		return;
-	fwrite(p, 1, n, f);
+	if (fwrite(p, 1, n, f) == n)
+		printf("gba: battery save written to %s (%zu bytes)\n", sav_path, n);
 	fclose(f);
 }
 
@@ -740,11 +745,12 @@ static void draw_menu(const char *note)
 static int menu(void)
 {
 	struct input_event e;
-	int x = 0, y = 0, down = 0, res = -1;
+	int down = 0, res = -1;
 	const char *note = NULL;
 	double t0 = now_s();
 
 	printf("gba: menu\n");
+	in_menu = 1;
 	pad_touch = pad_keys = 0;
 	t_down = t_was = 0;
 	draw_menu(NULL);
@@ -757,11 +763,13 @@ static int menu(void)
 		if (poll(p, 2, 100) <= 0)
 			continue;
 		while (ts >= 0 && read(ts, &e, sizeof(e)) == sizeof(e)) {
-			if (e.type == EV_ABS && e.code == ABS_X) x = e.value;
-			if (e.type == EV_ABS && e.code == ABS_Y) y = e.value;
+			/* the panel sends a position only when it changed: keep
+			 * the last one (t_x, t_y) */
+			if (e.type == EV_ABS && e.code == ABS_X) t_x = e.value;
+			if (e.type == EV_ABS && e.code == ABS_Y) t_y = e.value;
 			if (e.type == EV_KEY && e.code == BTN_TOUCH) {
 				if (down && !e.value) {
-					int vx = y, vy = 239 - x;
+					int vx = t_y, vy = 239 - t_x;
 
 					if (vx >= PX0 + 76 && vx < PX0 + 284 && vy >= 56 && vy < 56 + N_ITEMS * 30)
 						pick = (vy - 56) / 30;
@@ -774,7 +782,7 @@ static int menu(void)
 				pick = 0;
 		switch (pick) {
 		case 0: res = 0; break;
-		case 1:		/* Select: held for a few frames after the menu */
+		case 1:		/* Select: held for 6 frames after the menu */
 			pad_menu = 1u << B_SELECT;
 			used[B_SELECT]++;
 			res = 0;
@@ -785,6 +793,8 @@ static int menu(void)
 		}
 	}
 	printf("gba: menu closed (%s) after %.1f s\n", res == 1 ? "quit" : "resume", now_s() - t0);
+	menu_s += now_s() - t0;
+	in_menu = 0;
 	margins();
 	drain();
 	return res == 1;
@@ -968,6 +978,12 @@ int main(int argc, char **argv)
 	margins();
 	drain();
 	fps = av.timing.fps > 1 ? av.timing.fps : 59.7275;
+	{
+		struct timespec c;
+
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+		cpu0 = c.tv_sec + c.tv_nsec * 1e-9;
+	}
 	t0 = next = now_s();
 	playing = 1;
 	while (!stop_asked && (max_frames < 0 || (long)frames < max_frames)) {
@@ -978,8 +994,10 @@ int main(int argc, char **argv)
 		if (stop_asked)
 			break;
 		retro_run();
-		if (pad_menu && frames > before)
-			pad_menu = 0;	/* Select was held for one frame */
+		if (pad_menu && frames > before && ++menu_frames >= 6) {
+			pad_menu = 0;	/* Select was held for 6 frames (0.1 s) */
+			menu_frames = 0;
+		}
 		next += 1.0 / fps;
 		now = now_s();
 		/* draw only when not behind: with sound on, the sound keeps the
@@ -1001,11 +1019,15 @@ int main(int argc, char **argv)
 	}
 	playing = 0;
 	{
-		double t = now_s() - t0;
+		double t = now_s() - t0 - menu_s;
+		struct timespec c;
 		static const char *const nm[B_N] = { "B", "", "Select", "Start", "up", "down", "left", "right",
 						     "A", "", "L", "R" };
 
-		printf("gba: %lu frames in %.1f s (%.1f frames/s), %lu drawn\n", frames, t, t > 0 ? frames / t : 0, drawn);
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+		printf("gba: %lu frames in %.1f s (%.1f frames/s), %lu drawn, processor time %.1f s (%.0f%%)\n", frames,
+		       t, t > 0 ? frames / t : 0, drawn, c.tv_sec + c.tv_nsec * 1e-9 - cpu0,
+		       t > 0 ? 100 * (c.tv_sec + c.tv_nsec * 1e-9 - cpu0) / t : 0);
 		printf("gba: buttons used:");
 		for (int i = 0; i < 12; i++)
 			if (nm[i][0])

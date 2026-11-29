@@ -9,9 +9,15 @@
  *   y 0-39    eight colour bars
  *   y 56-87   ten boxes, one per button (A B Select Start Right Left Up
  *             Down R L), white while pressed
+ *   y 90-95   under each, a strip that turns green once that button has
+ *             been pressed (since the start)
  *   y 100-119 a square moving left to right, one pixel per frame
  *   y 130-139 the frame count, 16 bits as boxes (white = 1), lowest left
- *   y 148-157 the number of times it was started with this save, 8 bits
+ *   y 148-157 the number of times it was started with this save, 8 bits;
+ *             right of it, for a big copy of this program (the tests pad
+ *             it with a pattern, 1 MB blocks): how many blocks read back
+ *             right (8 bits, x 130-221) and a box at x 226, green when
+ *             all did, red when one did not
  * Sound: a square wave on channel 1, 440 Hz, 880 Hz while A is held,
  * silent while B is held.
  * Save: one byte of battery-backed SRAM counts the starts.
@@ -31,6 +37,7 @@
 #define SOUNDCNT_X REG16(0x04000084)
 #define VRAM ((volatile uint16_t *)0x06000000)
 #define SRAM ((volatile uint8_t *)0x0e000000)
+#define ROM32(o) (*(volatile uint32_t *)(0x08000000 + (o)))
 
 /* tells emulators this cartridge has 32 KB of battery-backed SRAM */
 const char save_type[] __attribute__((used, aligned(4))) = "SRAM_V113";
@@ -69,7 +76,7 @@ static void tone(int hz2048)	/* rate register value; 0: off */
 int main(void)
 {
 	static const uint16_t bars[8] = { 0x7fff, 0x03ff, 0x7fe0, 0x03e0, 0x7c1f, 0x001f, 0x7c00, 0x0000 };
-	uint16_t frame = 0, starts;
+	uint16_t frame = 0, starts, seen = 0;
 	int x = 0, last = -1;
 
 	DISPCNT = 3 | 1 << 10;	/* mode 3, background 2 */
@@ -86,6 +93,31 @@ int main(void)
 	for (int b = 0; b < 8; b++)
 		box(8 + b * 14, 148, 10, 10, starts & (1 << b) ? 0x7fff : rgb(6, 6, 10));
 
+	/* the tests' padding: in 1 MB block k (from 1), the word at each
+	 * 64 KB is 0x4e000000 | k << 16 | j; read from the last block down,
+	 * so the emulator has to page the game file */
+	{
+		int good = 0, wrong = 0;
+
+		for (int k = 31; k >= 1; k--) {
+			int ok = 1;
+
+			if (ROM32((uint32_t)k << 20) != (0x4e000000u | (uint32_t)k << 16))
+				continue;
+			for (uint32_t j = 1; j < 16; j++)
+				if (ROM32(((uint32_t)k << 20) + (j << 16)) != (0x4e000000u | (uint32_t)k << 16 | j))
+					ok = 0;
+			if (ok)
+				good++;
+			else
+				wrong++;
+		}
+		for (int b = 0; b < 8; b++)
+			box(130 + b * 12, 148, 8, 10, good & (1 << b) ? 0x7fff : rgb(6, 6, 10));
+		if (good || wrong)
+			box(226, 148, 10, 10, wrong ? rgb(31, 0, 0) : rgb(0, 31, 0));
+	}
+
 	SOUNDCNT_X = 0x80;		/* sound on */
 	SOUNDCNT_L = 0x1177;		/* channel 1 left and right, full master */
 	SOUNDCNT_H = 0x0002;		/* PSG at 100% */
@@ -98,6 +130,9 @@ int main(void)
 		wait_vblank();
 		for (int k = 0; k < 10; k++)
 			box(5 + k * 23, 56, 20, 32, keys & (1 << k) ? 0x7fff : rgb(8, 8, 12));
+		seen |= keys;
+		for (int k = 0; k < 10; k++)
+			box(5 + k * 23, 90, 20, 6, seen & (1 << k) ? rgb(0, 31, 0) : rgb(4, 4, 8));
 		box(x, 100, 20, 20, rgb(2, 2, 6));
 		x = frame % 220;
 		box(x, 100, 20, 20, rgb(31, 20, 0));
