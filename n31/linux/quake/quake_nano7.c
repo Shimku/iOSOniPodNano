@@ -914,6 +914,23 @@ static int choose(void)
 	}
 }
 
+/* started by initramfs/xzrun from a copy unpacked into RAM: delete it now
+ * (the running program keeps its pages; they are freed when it ends) */
+static void drop_unpacked_copy(void)
+{
+	const char *p = getenv("NANO7_UNPACKED");
+	char d[96];
+
+	if (!p || strncmp(p, "/tmp/.run-", 10) || strlen(p) >= sizeof(d))
+		return;
+	unlink(p);
+	snprintf(d, sizeof(d), "%s", p);
+	if (strrchr(d, '/'))
+		*strrchr(d, '/') = 0;
+	rmdir(d);
+	unsetenv("NANO7_UNPACKED");
+}
+
 int main(int argc, char **argv)
 {
 	struct fb_var_screeninfo v;
@@ -927,6 +944,7 @@ int main(int argc, char **argv)
 	FILE *pf;
 	double old;
 
+	drop_unpacked_copy();
 	if (fbfd < 0 || ioctl(fbfd, FBIOGET_VSCREENINFO, &v) || ioctl(fbfd, FBIOGET_FSCREENINFO, &f) ||
 	    v.xres != 240 || v.yres != 432 || v.bits_per_pixel != 32) {
 		fprintf(stderr, "quake: no 240 x 432 screen\n");

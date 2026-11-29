@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# /bin/gba and /bin/quake: these programs are kept xz-packed in the RAM
+# disk (/usr/lib/packed/NAME.xz) and unpacked into RAM only while they
+# run, so they do not take Chat's memory the rest of the time. The
+# program deletes its unpacked copy as soon as it starts (NANO7_UNPACKED);
+# the memory comes back when it ends. exec keeps this PID and the name.
+n=${0##*/}
+d=/tmp/.run-$n-$$
+if ! { mkdir -p "$d" && xz -dc "/usr/lib/packed/$n.xz" > "$d/$n" && chmod 755 "$d/$n"; }; then
+	rm -rf "$d"
+	echo "$n: could not unpack the program (not enough memory?)" >&2
+	exit 1
+fi
+NANO7_UNPACKED="$d/$n" exec "$d/$n" "$@"

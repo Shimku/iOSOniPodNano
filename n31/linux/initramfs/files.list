@@ -21,8 +21,8 @@ file /bin/launcher @LAUNCHER@ 755 0 0
 file /bin/story @STORY@ 755 0 0
 file /bin/llm @LLM@ 755 0 0
 file /bin/doom @DOOM@ 755 0 0
-file /bin/quake @QUAKE@ 755 0 0
-file /bin/gba @GBA@ 755 0 0
+file /bin/quake @XZRUN@ 755 0 0
+file /bin/gba @XZRUN@ 755 0 0
 file /bin/play @PLAY@ 755 0 0
 slink /bin/vol play 777 0 0
 file /bin/music @MUSIC@ 755 0 0
@@ -30,5 +30,9 @@ file /bin/settings @SETTINGS@ 755 0 0
 file /bin/usbserial @USBSERIAL@ 755 0 0
 file /bin/usbconsole @USBCONSOLE@ 755 0 0
 dir /usr/share 755 0 0
+dir /usr/lib 755 0 0
+dir /usr/lib/packed 755 0 0
+file /usr/lib/packed/quake.xz @QUAKEXZ@ 644 0 0
+file /usr/lib/packed/gba.xz @GBAXZ@ 644 0 0
 dir /usr/share/tinyllm 755 0 0
 file /usr/share/tinyllm/model.bin @MODEL@ 644 0 0
