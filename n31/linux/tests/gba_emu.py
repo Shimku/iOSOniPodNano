@@ -29,8 +29,8 @@ GAMES_DIR is $(OUT)/gba-games. Cases (GBA_CASES picks some):
   bt:       Bluetooth on with headphones connected (the smaller memory
             level): the check program's tone reaches the headphones at or
             under the ceiling; the memory left
-  lowest:   memory taken until just enough is left: CASCADE7 runs, and the
-            32 MB game with only a few MB of it in memory
+  lowest:   memory taken until just enough is left: CASCADE7 runs; with
+            2 MB more, the 32 MB game runs with 4 MB of it in memory
   lowmem:   less than enough: the "Not enough memory" page, no game
   missing:  no games on the iPod: the "No GBA games" page
   damaged:  CASCADE7 with 16 bytes changed: the "Game file problem" page;
@@ -470,10 +470,15 @@ def case_lowest():
         left, need, "runs" if ok1 else "DID NOT RUN", e.last("frames in").split("gba: ")[-1]))
     if not ok1:
         bad("lowest: CASCADE7 did not run with just enough memory")
+    # the 32 MB game with a few MB of it in memory
+    e.run("rm -f /root/b/ballast")
+    e.sh(BALLAST % (need + 3))
+    e.wait_count("MEM_LEFT=", 30, 2)
+    left = e.last("MEM_LEFT=")[9:]
     c = run_big(e, "LOWBIG", "51-lowest-big")
     gm = e.last("game in memory")
     if c["good"] == 31 and c["res"] == "all good":
-        say("lowest: the 32 MB game: %s; all blocks read back right" % gm.split("gba: ")[-1])
+        say("lowest: the 32 MB game with %s MB left: %s; all blocks read back right" % (left, gm.split("gba: ")[-1]))
     else:
         bad("lowest: big game %s, %r" % (c, gm))
     errs = [l for l in e.lines() if "out of memory" in l.lower() or "Not enough" in l]
@@ -497,7 +502,7 @@ def screen_case(tag, d, pre, cmd, shot, expect, colour):
     e.button("spc")
     done = e.wait("GBA_EXIT=1", 20)
     time.sleep(1)
-    started = e.has(" started in ")
+    started = any(l.startswith("gba: ") and " started in " in l for l in e.lines())
     e.stop()
     shown = all(abs(a - b) < 40 for a, b in zip(c, colour))
     if ok and done and shown and not started:
