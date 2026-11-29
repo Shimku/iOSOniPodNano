@@ -30,8 +30,16 @@ in this repository:
 | stories260K model and tokenizer | karpathy/tinyllamas, fixed commit, MIT | the `story` program (about 1 MB) |
 | doomgeneric | ozkl/doomgeneric, fixed commit, GPL-2.0 | the `doom` program |
 | Freedoom | 0.13.0 release zip, BSD-3-Clause (sha256 as in the project's signed CHECKSUM file) | `make freedoom`: the WAD for the iPod and the tests; not in the bundle |
-| minimp3 (`minimp3.h`) | lieff/minimp3, fixed commit, CC0 | MP3 decoding in `play` |
+| minimp3 (`minimp3.h`) | lieff/minimp3, fixed commit, CC0 | MP3 decoding in `play` and `music` |
+| minimp4 (`minimp4.h`) | lieff/minimp4, fixed commit, CC0 | reading MP4/M4A files in `play` and `music` |
+| FAAD2 (`libfaad` only) | 2.11.4 release tag, GPL-2.0-or-later | AAC decoding (fixed point) in `play` and `music` |
+| zlib (the inflate part) | 1.3.1 release, zlib licence | unpacking the iPod's compressed `iTunesCDB` in `music` |
 | Chocolate Doom | 3.1.1 release tag, GPL-2.0 (only `i_oplmusic.c`, `midifile.c`, and the Nuked OPL3 emulator `opl3.c` with `opl_queue.c`) | Doom's music |
+
+Licences: the programs that use FAAD2 (`play`, `music`) are GPL-2.0-or-later
+as a whole, like the kernel and Doom parts already are; FAAD2's README
+forbids non-GPL use, so this stays a GPL branch. fdk-aac is not used: its
+licence (the Fraunhofer FDK AAC licence) is not a free software licence.
 
 The text font of the on-screen terminal is the kernel's own 8x8 font, turned
 into a header at build time (`tools/font2h.py`).
@@ -134,8 +142,19 @@ build. `kernel/nano7.config` is the kernel configuration (on top of
 
 ## The initramfs
 
-`initramfs/init` mounts the usual file systems and starts two shells: one on
-the serial console and one on the iPod's screen.
+`initramfs/init` mounts the usual file systems, starts a shell on the
+serial console and the home screen on the iPod's screen (if the home screen
+fails three times in a row, `term` instead).
+
+- `launcher` (`initramfs/launcher.c`): the home screen, held sideways (Home
+  on the right), with five tiles: Shell, Story, Doom, Music, Paint. A tap
+  starts the program, and the home screen comes back when it ends (Shell
+  and Story: Home; Paint: Power; Music: Home; Doom: quit from its menu).
+  The top line shows the time since start, free memory, the headphone level
+  and whether the iPod's files are there. Like `term`, it hands the screen
+  over to `doom` or `paint` started from the serial shell (`/tmp/term.pid`,
+  SIGUSR1/SIGUSR2). `initramfs/ui.h` has the drawing and touch helpers it
+  shares with `music`.
 
 - `term` (`initramfs/term.c`): the screen shell, held sideways (Home on the
   right) like Tiny LLM, with an on-screen keyboard: three layers (letters,
@@ -150,12 +169,26 @@ the serial console and one on the iPod's screen.
   there and fits in memory, otherwise the small 260K model built in.
   `story -m FILE` picks a model file.
 - `play FILE` (`sound/play.c`): plays a WAV (8, 16, 24 or 32-bit PCM, any
-  rate, mono or stereo) or an MP3 (minimp3) through the headphones. A name
+  rate, mono or stereo), an MP3 (minimp3) or AAC in an M4A/MP4 file
+  (minimp4 and FAAD2; tested with AAC-LC) through the headphones. A name
   that is not found as given is looked for under `/mnt/ipod`, so
   `play Music/song.mp3` plays `Music/song.mp3` from the iPod. Volume +/-
   change the level by 2 dB (within the ceiling), Play/Pause pauses, `q`
-  stops. `play -t [HZ [SECONDS]]` plays a test tone. AAC files (most
-  iTunes purchases) are not supported.
+  stops. `play -t [HZ [SECONDS]]` plays a test tone. Songs with Apple's
+  DRM (old iTunes Store purchases) cannot be played. `sound/decode.c` is
+  the decoder `play` and `music` share.
+- `music` (`sound/music.c`): plays the songs already on the iPod. It reads
+  the iPod's own library, `iPod_Control/iTunes/iTunesCDB` (zlib-compressed,
+  as the nano 6G and 7G keep it) or `iTunesDB`, read-only, in the layout the
+  iPodLinux wiki and libgpod document (`sound/itdb.c`: the track records
+  and their title, artist, album, genre and file location). Songs list
+  sorted by artist, album and track number: drag to scroll, tap to play.
+  Now Playing: title, artist, album, format, a time line, and previous /
+  play-pause / next. Play/Pause pauses, Volume +/- change the level by
+  2 dB (the driver's ceiling still applies), Power switches between the
+  list and Now Playing, Home stops and goes back to the home screen. Songs
+  play one after the other with nothing lost in between; a song whose file
+  cannot be opened is skipped. `music --list [DIR]` prints the library.
 - `vol [DB|+|-]`: shows or sets the headphone level.
   `sound/nanosnd.h` is the small ALSA client both use (the kernel's ioctls
   directly, no alsa-lib).
@@ -243,6 +276,22 @@ registers, Vol+ during playback, the codec muted when idle, and a Doom
 demo with music only and effects only (both heard, no underruns). The
 flash file is unchanged. The capture and a spectrogram are kept in
 `$(OUT)/sound-test/`.
+
+`make launcher-test` (NanoEmu, about 2 minutes; needs numpy, Pillow and
+ffmpeg with libmp3lame): the test makes its own music library: three
+3-second tones as MP3, M4A (ffmpeg's own AAC encoder) and WAV in
+`iPod_Control/Music/F00`, an `iTunesCDB` written by the test in the
+documented layout (compressed, with a playlist section to skip, an
+accented title and nine songs whose files are missing), and the same
+library as a plain `iTunesDB`. No real music files are used or kept. It
+checks: the home screen comes up; `music --list` reads both libraries in
+the right order; the Shell, Paint, Story and Doom (no WAD) tiles open and
+come back; in Music the list scrolls, a tap plays MP3, M4A and WAV one
+after the other (right tone, 3.0 s each to 10 ms, no jumps, in NanoEmu's
+capture), the missing ones are skipped, Play pauses (codec muted) and
+plays again, twelve Vol+ presses stop at -20 dB in the codec's registers,
+Home goes back; the flash file is unchanged. Screenshots in
+`$(OUT)/launcher-test/shots`.
 
 ## On a real iPod
 

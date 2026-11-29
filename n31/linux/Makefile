@@ -49,14 +49,17 @@ MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
 MINIMP3_URL    := https://raw.githubusercontent.com/lieff/minimp3/$(MINIMP3_COMMIT)/minimp3.h
 MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
 # Music: AAC in M4A files. minimp4 (CC0) reads the MP4 container, FAAD2
-# (GPL-2.0-or-later) decodes the AAC. fdk-aac is not used (its licence is
-# not a free one).
+# (GPL-2.0-or-later) decodes the AAC; zlib (zlib licence) unpacks the iPod's
+# compressed iTunesCDB. fdk-aac is not used (its licence is not a free one).
 MINIMP4_COMMIT := 741a704744895416258daef4a789965c528130c2
 MINIMP4_URL    := https://raw.githubusercontent.com/lieff/minimp4/$(MINIMP4_COMMIT)/minimp4.h
 MINIMP4_SHA256 := 3af7a268623aa1ba87a3e78d596aaf05bbdbec5cd5fe37c5ef67e2629691e494
 FAAD2_VER      := 2.11.4
 FAAD2_URL      := https://github.com/knik0/faad2/archive/refs/tags/$(FAAD2_VER).tar.gz
 FAAD2_SHA256   := ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43
+ZLIB_VER       := 1.3.1
+ZLIB_URL       := https://github.com/madler/zlib/releases/download/v$(ZLIB_VER)/zlib-$(ZLIB_VER).tar.gz
+ZLIB_SHA256    := 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 CHOCO_VER      := 3.1.1
 CHOCO_URL      := https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-$(CHOCO_VER).tar.gz
 CHOCO_SHA256   := 1edcc41254bdc194beb0d33e267fae306556c4d24110a1d3d3f865717f25da23
@@ -216,11 +219,30 @@ $(OUT)/faad2/libfaad.a: $(SYSROOT)/lib/libc.a
 	    -I$(OUT)/faad2/src/libfaad -c $$c -o $(OUT)/faad2/obj/$$(basename $$c .c).o || exit 1; done
 	$(CROSS)ar rcs $@ $(OUT)/faad2/obj/*.o
 
+# zlib: only what inflate needs
+ZLIB_FILES := adler32.c crc32.c crc32.h inffast.c inffast.h inffixed.h inflate.c inflate.h \
+  inftrees.c inftrees.h zutil.c zutil.h gzguts.h zlib.h zconf.h LICENSE
+$(OUT)/zlib/libz.a: $(SYSROOT)/lib/libc.a
+	$(call fetch,$(ZLIB_URL),$(ZLIB_SHA256))
+	rm -rf $(OUT)/zlib $(OUT)/zlib-$(ZLIB_VER) && mkdir -p $(OUT)/zlib
+	tar -C $(OUT) -xzf $(DL)/zlib-$(ZLIB_VER).tar.gz $(addprefix zlib-$(ZLIB_VER)/,$(ZLIB_FILES))
+	mv $(OUT)/zlib-$(ZLIB_VER) $(OUT)/zlib/src
+	cd $(OUT)/zlib && for c in src/*.c; do \
+	  SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -w -c $$c -o $$(basename $$c .c).o || exit 1; done
+	$(CROSS)ar rcs $@ $(OUT)/zlib/*.o
+
 DEC_DEPS := sound/decode.c sound/decode.h sound/mp4.c $(OUT)/.src-minimp3 $(OUT)/.src-minimp4 $(OUT)/faad2/libfaad.a
 DEC_INC  := -I$(OUT)/minimp3 -I$(OUT)/minimp4 -I$(OUT)/faad2/src/include -Isound
 
 $(OUT)/play: sound/play.c sound/nanosnd.h $(DEC_DEPS) $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra $(DEC_INC) -o $@ $< sound/decode.c sound/mp4.c $(OUT)/faad2/libfaad.a -lm
+	$(CROSS)strip $@
+
+# the Music app: the iPod's own library (read-only) and playback
+$(OUT)/music: sound/music.c sound/itdb.c sound/itdb.h initramfs/ui.h sound/nanosnd.h $(DEC_DEPS) \
+              $(OUT)/zlib/libz.a $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra $(DEC_INC) -I$(OUT)/zlib/src -I$(OUT) -Iinitramfs \
+	  -o $@ $< sound/itdb.c sound/decode.c sound/mp4.c $(OUT)/faad2/libfaad.a $(OUT)/zlib/libz.a -lm
 	$(CROSS)strip $@
 
 # the Freedoom WADs, for the iPod (Apps/Data/Doom/) and the tests
@@ -246,8 +268,8 @@ $(OUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Isound -o $@ $<
 	$(CROSS)strip $@
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(TLLM_DIR)/model-260K.bin
-	sed "s#@LAUNCHER@#$(OUT)/launcher#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/play $(OUT)/launcher $(OUT)/music $(TLLM_DIR)/model-260K.bin
+	sed "s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 
 # ---- kernel (initramfs built in) ----
 $(KOUT)/.config: $(OUT)/.src-linux kernel/nano7.config $(OUT)/initramfs.list
@@ -309,6 +331,13 @@ sound-test: $(OUT)/linux-nano7.bin $(OUT)/freedoom/freedoom1.wad
 	rm -rf $(OUT)/sound-test
 	python3 tests/sound_emu.py $< $(QEMU) $(OUT)/freedoom $(OUT)/sound-test
 
+# the home screen and the Music app in NanoEmu, with a test music library
+# made by the test (tones as MP3, M4A and WAV; needs ffmpeg with libmp3lame,
+# numpy and Pillow). Screenshots in $(OUT)/launcher-test/shots
+launcher-test: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/launcher-test
+	python3 tests/launcher_emu.py $< $(QEMU) $(OUT)/launcher-test
+
 run: $(OUT)/linux-nano7.bin
 	touch $(CTL)
 	NANO7_CTL_FILE=$(CTL) $(QEMU) -M nano7,entry=0x0a000000,cpsr=0xd3 \
@@ -317,5 +346,5 @@ run: $(OUT)/linux-nano7.bin
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean dirty test nand-test doom-test sound-test freedoom FORCE_KCHECK
+.PHONY: all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:
