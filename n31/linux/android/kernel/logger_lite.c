@@ -45,7 +45,8 @@ static ssize_t log_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	while (end > msg && (end[-1] == '\n' || end[-1] == '\r'))
 		*--end = 0;
 	printk("%s%c/%s: %s\n", prio >= 6 ? KERN_ERR : prio == 5 ? KERN_WARNING : KERN_INFO,
-	       " VDIWEFS"[clamp(prio, 0, 7)], tag, msg);
+	       /* liblog: 2 verbose, 3 debug, 4 info, 5 warn, 6 error, 7 fatal */
+	       "??VDIWEFS"[clamp(prio, 0, 8)], tag, msg);
 	return len;
 }
 

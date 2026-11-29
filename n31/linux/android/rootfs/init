@@ -99,32 +99,29 @@ fi
 # service was up and failed, 2.3 run 19:05). Old shells: no $((...)), no grep.
 # Then one short click (see below).
 cat > /newroot/nano-boot.sh <<'EOS'
-# started by init once Android reports boot completed (init.rc property
-# triggers below). No $(...) here: in this service the earlier versions'
-# command substitutions never matched (runs 20:11 to 22:22), so nothing
-# waited on getprop or dumpsys output.
+# started by init once Android reports boot completed (the init.rc
+# property triggers below; it can run twice, which is harmless).
+# Android 1.6 to 2.3's sh has no "[" and its command substitutions did not
+# work here (runs 20:11 to 23:10), so this script uses neither.
 sleep 3
 # the screen stays on (Stay awake while charging): without it every key
 # and touch is taken as a wake event and dropped. Root is needed (WAKE_LOCK).
-# svc (an app_process) can stay running after it has done its work, which
-# held up this script before (runs 20:11 to 22:33: stay-on set, nothing
-# after it ran): run it in the background and stop it after 10 s
+# svc is an app_process: it can take more than 10 s to start under memory
+# pressure (2.3, run 23:04: killed at 10 s before it set anything) and can
+# stay running after its work (2.2). Start it, give it 60 s, then stop it.
 svc power stayon true >/dev/null 2>&1 &
 p=$!
-sleep 10
+sleep 60
 kill $p 2>/dev/null
-log -p w -t nano7 "boot completed: screen stays on (svc power stayon true)"
+log -p w -t nano7 "boot completed: svc power stayon true done"
 # a short click when Android is ready (2.2 and up have the sound and the
-# player): a sound check through the iPod's headphones, at the kernel's level
-c=/system/media/audio/ui/camera_click.ogg
-if [ -f $c ] && [ -x /system/bin/stagefright ]; then
-    log -p w -t nano7 "ready click"
-    # 2.2's stagefright does not exit after playing (run 20:05): stop it
-    stagefright -a -o $c >/dev/null 2>&1 &
-    p=$!
-    sleep 5
-    kill $p 2>/dev/null
-fi
+# player; 1.6 has neither, so this just fails there): a sound check through
+# the iPod's headphones, at the kernel's level
+log -p w -t nano7 "ready click"
+stagefright -a -o /system/media/audio/ui/camera_click.ogg >/dev/null 2>&1 &
+p=$!
+sleep 5
+kill $p 2>/dev/null
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanoboot\n\non property:dev.bootcomplete=1\n    start nanoboot\n' >> /newroot/init.rc
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"

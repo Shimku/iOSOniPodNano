@@ -304,14 +304,19 @@ try:
     t_wait = e.t()
     while True:
         peak0, n0 = wav_peak(0)
-        clicked = "ready click" in e.text() or (REL >= "2.2" and peak0 > 200)
-        if clicked or REL < "2.2" or e.t() - t_wait > 90:
+        clicked = REL >= "2.2" and peak0 > 200   # the click must be in the capture
+        # 1.6 has no sound file: there the helper's log line is the check
+        if clicked or (REL < "2.2" and "ready click" in e.text()) or e.t() - t_wait > 90:
             break
         time.sleep(3)
     R["ready_click_after_home_s"] = round(e.t() - t_home) if clicked else None
-    step("ready_click", (clicked and peak0 > 200) or (REL < "2.2" and not clicked),
-         "%s; capture so far %.1f s, peak %d" % ("ready click played %.0f s after home" % (e.t() - t_home) if clicked else "no ready click" + (" (no sound file in 1.6)" if REL < "2.2" else ""),
+    step("ready_click", clicked or (REL < "2.2" and "ready click" in e.text() and peak0 == 0),
+         "%s; capture so far %.1f s, peak %d" % ("ready click played %.0f s after home" % (e.t() - t_home) if clicked else "no ready click" + (" (1.6: helper reached the click step, no sound file)" if REL < "2.2" and "ready click" in e.text() else ""),
                                                  n0 / 44100.0, peak0))
+    # debugging: ANDROID_DEBUG_CMDS="cmd1;;cmd2" runs each on the console here
+    for c in [c for c in os.environ.get("ANDROID_DEBUG_CMDS", "").split(";;") if c.strip()]:
+        for l in (e.run(c, 60) or [])[:40]:
+            print("  dbg[%s]: %s" % (c[:30], l.rstrip()[:150]))
     # the helper's processes (sh /nano-boot.sh, svc's app_process, stagefright)
     psl = e.run("ps", 40) or []
     R["helper_ps"] = [l.strip() for l in psl if any(k in l for k in ("/system/bin/sh", " sh", "app_process", "stagefright", "svc"))]
