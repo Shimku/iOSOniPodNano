@@ -592,6 +592,22 @@ needs 11 to 18 MB free (fits with Bluetooth on or off); otherwise a "Not
 enough memory" page. Details, the test (`make scummvm-test`) and the speed
 numbers: `scummvm/README.md`.
 
+## Game Boy Advance (freely licensed games bundled, untested on a real iPod)
+
+The GBA tile runs `gba` (`gba/`): gpSP (GPL-2.0, downloaded and checked at
+build time) with its ARM recompiler and its open-source BIOS (no Nintendo
+files), and our own front end for the iPod's screen (the picture at 1.5
+times, 360 x 240), touch panel (left half: a D-pad you slide on; right
+half: B and A; the side strips: L and R), buttons (Volume +/-: A/B; Play:
+Start; Power: the menu with Select, save state, load state and Quit) and
+sound. Two freely licensed games come in the kit's extra, not in this
+repository: CASCADE7 (MIT, `make gba-games`) and our own check program
+(`gba/check`). Your own `.gba` files can go in `Apps/Data/GBA/` too; they
+are only read, and a game larger than the free memory is read from the
+iPod as needed. Saves go to `/tmp/gba` (RAM). Needs 13 MB free (fits with
+Bluetooth on or off). Details, the test (`make gba-test`) and the speed
+estimate: `gba/README.md`.
+
 ## On a real iPod
 
 The iOS app branch `cursor/linux-boot` (NanoApps) shows a "Linux" row when

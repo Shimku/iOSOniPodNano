@@ -1,0 +1,38 @@
+Where the source code of the files in this folder is
+
+iPod/iOS/linux.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-gba, folder
+  n31/linux (make; the GBA tile is gba/, see gba/README.md). It holds
+  gpSP (github.com/libretro/gpsp, commit
+  5819380c2ffb0900219d700a382ee68c464ebb99, GPL-2.0, with its
+  open-source GBA BIOS by Normmatt and the VBA/VBA-M team, GPL-2.0;
+  LICENSES/GBA/), changed by gba/gpsp-nano7.patch, and our front end
+  gba/gba_nano7.c and gba/gba_cache.c (GPL-2.0-or-later). Everything else
+  in it is as in the llm110 extra and extras-all: see
+  LICENSES/sources/extras-all-SOURCES.txt. Each program keeps its own
+  licence: Linux, busybox, Doom, Quake and gpSP GPL-2.0; ScummVM
+  GPL-3.0-or-later; the Bluetooth programs as in LICENSES/bluetooth/;
+  musl MIT; Tiny LLM MIT.
+
+iPod/Apps/Data/GBA/nano7-check.gba
+  Our own check program for the GBA tile: gba/check/ of the same
+  repository and branch (check.c, crt0.S, check.ld, gbafix.py; built with
+  GCC), GPL-2.0-or-later. No Nintendo code or logo in it.
+
+iPod/Apps/Data/GBA/CASCADE7.gba
+  CASCADE7 v1.0.0 by Mick Schroeder, the author's release file, unchanged:
+  github.com/mick-schroeder/gba-cascade7/releases/download/v1.0.0/CASCADE7.gba
+  (sha256 24311677e8c24cf1e34f854ec75d706f2f08c0798f4bd8a781a600e439dcf291),
+  source at commit dc117086dfb643a5dd5778628a3832f054e4f406 of
+  github.com/mick-schroeder/gba-cascade7. MIT licence (code, graphics and
+  sound): LICENSES/GBA/CASCADE7/CASCADE7-LICENSE.txt, with its README.
+  "CASCADE7" and its logo are the author's trademarks (see the README):
+  the file is passed on unchanged, under its own name.
+  Built with Butano (github.com/GValiente/butano, commit
+  de469011518b37d49596eba9f82b9e266e2af34f, zlib) and the libraries it
+  builds in, each under its own permissive licence:
+  LICENSES/GBA/CASCADE7/butano/. Its start-up code is devkitARM's
+  gba_crt0.s (MPL-2.0): the source file is in LICENSES/GBA/CASCADE7/
+  (from github.com/devkitPro/devkitarm-crtls, commit
+  1c0c10257c44bbb5a433453bb6bba91582825492; the game does not say which
+  devkitARM version it was built with) with the MPL-2.0 text.
