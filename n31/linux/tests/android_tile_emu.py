@@ -333,8 +333,11 @@ try:
     time.sleep(3)
     s6 = e.shot("06-play-menu")
     step("key_play_menu", changed(home_shot, s6), "Play: the menu opens (screen changed)")
+    # 4.0 animates each change slowly with swap in use (run 01:56: the menu
+    # and the app list were still fading out 3 s after the key): wait longer
+    SLOW = 3 if REL >= "4" else 1
     e.key("p")                                    # Power = Back
-    time.sleep(3)
+    time.sleep(3 * SLOW)
     s7 = e.shot("07-power-back")
     step("key_power_back", changed(s6, s7) and not changed(home_shot, s7), "Power: the menu closes again")
     e.ptap(120, 410)                              # the all-apps button in the dock (2.3 Launcher2)
@@ -342,14 +345,14 @@ try:
     s7b = e.shot("07b-touch-all-apps")
     step("touch_all_apps", changed(s7, s7b), "tap at the all-apps button: the screen changed")
     e.key("p")
-    time.sleep(3)
+    time.sleep(3 * SLOW)
     e.key("up")                                   # Volume + (Android's volume panel)
     time.sleep(1.5)
     s8 = e.shot("08-volume-up")
     step("key_volume", changed(home_shot, s8), "Volume +: the volume panel shows")
     time.sleep(10 if REL >= "4" else 4)           # 4.0 hides the panel late (run 00:15)
     e.key("home")
-    time.sleep(3)
+    time.sleep(3 * SLOW)
     s9 = e.shot("09-home-key")
     step("key_home", not changed(home_shot, s9), "Home: back on the home screen")
     # sound through Android's own mixer: AudioFlinger -> /dev/eac -> eacpipe ->
