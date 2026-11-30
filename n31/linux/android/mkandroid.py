@@ -386,8 +386,10 @@ def main():
     # squashfs xattrs; the images for the tile are made without
     labels_on = "--selinux-labels" in sys.argv
     # 4.0 is always lean since run 22:14 (home 58 s instead of 157 s, apps
-    # open, swap not full at home); --lean is kept for trying it elsewhere
-    lean = "--lean" in sys.argv or rel == "4.0"
+    # open, swap not full at home); 2.2 since run 01:43 (the full image ran
+    # out of swap after Calculator, 01:37; lean: all four apps, 34 of 57 MB
+    # swap free at home); --lean is kept for trying it elsewhere
+    lean = "--lean" in sys.argv or rel in ("2.2", "4.0")
     url, sha1, inner, fmt, label = RELS[rel]
     z = fetch(url, sha1, os.path.join(dl, "android-sdk"))
     work = os.path.join(out, "work-" + rel)
