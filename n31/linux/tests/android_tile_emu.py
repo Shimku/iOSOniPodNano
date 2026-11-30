@@ -386,7 +386,9 @@ try:
         pos = len(e.text())
         # 1.6's am does not return after starting the activity ("thread attach
         # failed", run 19:52) and blocks the console: run it in the background
-        bg = " &" if REL < "2" else ""
+        # 2.2's am does the same (the console stopped answering after the
+        # first app in the 21:26 and 00:17 runs, with memory to spare)
+        bg = " &" if REL < "2.3" else ""
         if name == "browser":
             e.run("am start -a android.intent.action.VIEW -d '%s' -n %s%s" % (page, APPS[name], bg), 60)
         else:
