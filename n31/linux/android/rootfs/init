@@ -150,31 +150,36 @@ if [ -f /newroot/file_contexts.bin ]; then
     done ) </dev/null >/dev/console 2>&1 &
 fi
 # 2.2 only: MountService can hang for good at start-up ("Waiting too long
-# for mReady!" every 5 s, home never comes; 2 of about 25 boots here). Its
+# for mReady!" every 5 s, home never comes; 4 of about 30 boots here). Its
 # vold connector calls back before its output stream is set, the first
 # command fails with "No connection to daemon" and the reply it waits for
 # never comes; 2.3 does it in the other order. A watcher left in the old
-# root restarts system_server (zygote and init bring it back) if Android
-# has not reported boot completed 180 s after start (normal: about 40 s),
-# at most twice. Override for tests: android.bootwatch in the image.
+# root restarts system_server (zygote and init bring it back, home about
+# 20 s later) when that warning keeps coming for 30 s, or when Android has
+# not reported boot completed 180 s after start (normal: about 40 s); at
+# most 4 times. Override for tests: android.bootwatch (seconds) in the image.
 case "$REL" in "Android 2.2"*)
     BW=$(cat /lower/android.bootwatch 2>/dev/null); BW=${BW:-180}
     mkdir -p /ram/proc && mount -t proc proc /ram/proc && mkdir -p /ram/bin && cp /bin/busybox /ram/bin/busybox
-    ( B=/ram/bin/busybox; k=0
-      while [ $k -lt 2 ]; do
-        t=0
-        while [ $t -lt $BW ]; do
-            $B sleep 10; t=$((t+10))
-            [ -e /ram/proc/1/root/dev/.nano7-booted ] && exit 0
-        done
+    ( B=/ram/bin/busybox; k=0; t=0; run=0; last=0
+      while [ $k -lt 4 ]; do
+        $B sleep 10; t=$((t+10))
+        [ -e /ram/proc/1/root/dev/.nano7-booted ] && exit 0
+        n=$($B dmesg | $B grep -c "Waiting too long for mReady")
+        if [ "$n" -gt "$last" ]; then run=$((run+1)); else run=0; fi
+        last=$n
+        why=
+        [ $run -ge 3 ] && why="MountService waiting for 30 s"
+        [ $t -ge $BW ] && why="no boot completed $BW s after start"
+        [ -n "$why" ] || continue
         for d in /ram/proc/[0-9]*; do
             read -r st < $d/stat 2>/dev/null || continue
             case "$st" in *"(system_server)"*)
-                echo "android: no boot completed $BW s after start (2.2 MountService start-up hang), restarting system_server"
+                echo "android: $why (2.2 MountService start-up hang), restarting system_server"
                 kill -9 ${st%% *} ;;
             esac
         done
-        k=$((k+1))
+        k=$((k+1)); t=0; run=0
       done ) </dev/null >/dev/console 2>&1 &
     say "2.2 start-up watchdog: ${BW} s" ;;
 esac
