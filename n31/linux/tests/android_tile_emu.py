@@ -36,12 +36,13 @@ SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
 R = {"rel": REL, "level": LV, "steps": {}, "mem": []}
-# what each release calls its apps (all in the stock SDK images, kept by mkandroid.py)
+# what each release calls its apps (all in the stock SDK images, kept by mkandroid.py;
+# the 2.2 image has AlarmClock, DeskClock came with 2.3: run 01:43)
 APPS = {
     "calc": "com.android.calculator2/.Calculator",
     "settings": "com.android.settings/.Settings",
     "browser": "com.android.browser/.BrowserActivity",
-    "clock": "com.android.alarmclock/.AlarmClock" if REL < "2" else "com.android.deskclock/.DeskClock",
+    "clock": "com.android.alarmclock/.AlarmClock" if REL < "2.3" else "com.android.deskclock/.DeskClock",
 }
 
 # Calculator taps (Android's 240 x 432 view): 7, +, 8, =. 2.3: key centres
