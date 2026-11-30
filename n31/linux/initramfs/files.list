@@ -29,6 +29,12 @@ file /bin/music @MUSIC@ 755 0 0
 file /bin/settings @SETTINGS@ 755 0 0
 file /bin/usbserial @USBSERIAL@ 755 0 0
 file /bin/usbconsole @USBCONSOLE@ 755 0 0
+file /bin/usbgadget @USBGADGET@ 755 0 0
+file /bin/usbnet @USBNET@ 755 0 0
+file /bin/netui @NETUI@ 755 0 0
+file /bin/agents @AGENTS@ 755 0 0
+dir /usr/share/udhcpc 755 0 0
+file /usr/share/udhcpc/default.script @UDHCPC@ 755 0 0
 dir /usr/share 755 0 0
 dir /usr/lib 755 0 0
 dir /usr/lib/packed 755 0 0

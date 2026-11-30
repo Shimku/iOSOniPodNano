@@ -1,0 +1,4 @@
+# Copy to the iPod's iOS/agents.conf (read-only for Linux). Change the
+# URL to the laptop's USB ethernet address or a LAN address.
+url http://192.168.7.1:8741
+# token_file /mnt/ipod/iOS/agents-token.txt

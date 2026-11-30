@@ -1,0 +1,106 @@
+#!/bin/sh
+# usbnet on|off|status: USB ethernet (CDC ECM) over the dock cable.
+# Off at every start; nothing is written to the iPod's flash.
+#
+# on:  offers the computer a USB Ethernet interface (CDC ECM). If the
+#      serial console is already on, ethernet is added beside it. Then
+#      udhcpc runs on the iPod's usb0 (or the first ecm interface). macOS
+#      Internet Sharing, or a DHCP server on the computer, gives an
+#      address. If no lease arrives in 12 s, a static fallback is used:
+#      192.168.7.2/24 (the computer is expected at 192.168.7.1).
+# off: drops ethernet. The serial console, if it was on, stays on.
+IF=usb0
+STATIC_IP=192.168.7.2
+STATIC_MASK=24
+STATIC_GW=192.168.7.1
+LEASE=/tmp/usbnet.lease
+
+say() { echo "usbnet: $*"; }
+
+ifname() {
+    # configfs writes the netdev name here once the function exists
+    n=$(cat /sys/kernel/config/usb_gadget/nano/functions/ecm.usb0/ifname 2>/dev/null)
+    [ -n "$n" ] && echo "$n" && return 0
+    # fallback: a usbN interface
+    ip -o link | awk -F': ' '$2 ~ /^usb[0-9]+$/ { print $2; exit }'
+}
+
+running() {
+    usbgadget has ecm
+}
+
+dhcp_or_static() {
+    dev=$(ifname)
+    if [ -z "$dev" ]; then
+        say "on, but no network interface yet (is the cable plugged in?)"
+        return 1
+    fi
+    ip link set "$dev" up
+    if udhcpc -i "$dev" -n -q -t 6 -T 2 -s /usr/share/udhcpc/default.script >$LEASE 2>&1; then
+        ip=$(ip -o -4 addr show dev "$dev" | awk '{print $4; exit}')
+        say "on, $dev $ip (DHCP)"
+        return 0
+    fi
+    ip addr flush dev "$dev" 2>/dev/null
+    ip addr add $STATIC_IP/$STATIC_MASK dev "$dev"
+    ip link set "$dev" up
+    ip route replace default via $STATIC_GW dev "$dev" 2>/dev/null || true
+    if [ ! -s /etc/resolv.conf ]; then
+        echo "nameserver $STATIC_GW" > /etc/resolv.conf
+    fi
+    say "on, $dev $STATIC_IP/$STATIC_MASK (no DHCP, static; computer at $STATIC_GW)"
+}
+
+off() {
+    dev=$(ifname)
+    [ -n "$dev" ] && ip addr flush dev "$dev" 2>/dev/null
+    usbgadget del ecm >/dev/null 2>&1
+    rm -f $LEASE
+    say "off"
+}
+
+on() {
+    if running; then
+        dev=$(ifname)
+        ip=$(ip -o -4 addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}')
+        say "already on${dev:+, $dev}${ip:+ $ip}"
+        return 0
+    fi
+    if ! out=$(usbgadget add ecm 2>&1); then
+        echo "$out" | grep -q "could not turn the USB controller on" && { say "could not turn the USB controller on"; return 1; }
+        echo "$out" | grep -q "the USB controller did not start" && { say "the USB controller did not start; USB stays off"; return 1; }
+        echo "$out" | grep -q "this kernel has no USB gadget" && { say "this kernel has no USB ethernet"; return 1; }
+        say "could not start USB ethernet; USB stays off"
+        return 1
+    fi
+    # the interface appears once the computer enumerates the gadget, and
+    # also (with dummy_hcd) once the host side binds. Wait a little.
+    n=25
+    while [ $n -gt 0 ]; do
+        [ -n "$(ifname)" ] && break
+        sleep 0.2
+        n=$((n - 1))
+    done
+    dhcp_or_static
+}
+
+status() {
+    if running; then
+        dev=$(ifname)
+        ip=$(ip -o -4 addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}')
+        if [ -n "$ip" ]; then
+            say "on, $dev $ip"
+        else
+            say "on, waiting for an address${dev:+ ($dev)}"
+        fi
+    else
+        say "off"
+    fi
+}
+
+case "$1" in
+on) on ;;
+off) off ;;
+status) status ;;
+*) echo "usage: usbnet on|off|status"; exit 2 ;;
+esac

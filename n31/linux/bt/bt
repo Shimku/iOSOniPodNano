@@ -10,6 +10,9 @@
 #   bt pair ADDR     pairs (headphones: PIN 0000 is tried by bluetoothd),
 #                    trusts and connects; the sound then goes there
 #   bt connect ADDR / bt disconnect [ADDR]
+#   bt nap ADDR      connect to a phone's Bluetooth NAP (tether), then DHCP
+#   bt unnap         drop that internet connection
+#   bt netstatus     one line about the NAP (if any)
 #
 # Pairing keys live in /var/lib/bluetooth, in RAM: gone at restart. Nothing
 # is written to the iPod. The chip's patch file is read straight from an
@@ -117,6 +120,7 @@ unpack() {
 }
 
 off() {
+    stop_nap_if
     stop_daemons
     [ -w $EN ] && echo 0 > $EN 2>/dev/null
     fw_release
@@ -168,19 +172,21 @@ on() {
 devices() {
     DTIMEOUT=5000 dsend org.bluez / org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null |
     awk '
-        /object path "\/org\/bluez\/hci0\/dev_[0-9A-F_]*"$/ { flush(); p = $3; gsub(/"/, "", p); n = ""; a = ""; pr = "no"; c = "no"; dev = 1; next }
+        /object path "\/org\/bluez\/hci0\/dev_[0-9A-F_]*"$/ { flush(); p = $3; gsub(/"/, "", p); n = ""; a = ""; pr = "no"; c = "no"; nap = "no"; dev = 1; next }
         /object path/ { flush(); dev = 0; next }
         dev && /string "Address"$/ { k = "a"; next }
         dev && /string "Name"$/ { k = "n"; next }
         dev && /string "Paired"$/ { k = "p"; next }
         dev && /string "Connected"$/ { k = "c"; next }
+        dev && /string "UUIDs"$/ { k = "u"; next }
         dev && k != "" && /variant/ {
             v = $0; sub(/.*variant +[a-z]+ /, "", v); gsub(/"/, "", v)
             if (k == "a") a = v; if (k == "n") n = v
             if (k == "p") pr = (v == "true") ? "paired" : "no"
             if (k == "c") c = (v == "true") ? "connected" : "no"
             k = ""; next }
-        function flush() { if (dev && a != "") print a "|" n "|" pr "|" c; dev = 0; a = "" }
+        dev && tolower($0) ~ /00001116-0000-1000-8000-00805f9b34fb/ { nap = "nap" }
+        function flush() { if (dev && a != "") print a "|" n "|" pr "|" c "|" nap; dev = 0; a = "" }
         END { flush() }'
 }
 
@@ -211,20 +217,109 @@ stop_route() {
     rm -f $RUN/route.pid
 }
 
+net_line() {
+    # "via NAME 192.168.x.x" or empty
+    [ -f $RUN/nap ] || return 0
+    addr=$(cat $RUN/nap)
+    name=$(devices | awk -F'|' -v a="$addr" '$1 == a { print ($2 != "" ? $2 : $1); exit }')
+    [ -z "$name" ] && name=$addr
+    dev=$(cat $RUN/napif 2>/dev/null)
+    ip=$(ip -o -4 addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}')
+    echo "internet via ${name}${ip:+ $ip}"
+}
+
 status() {
     if ! running; then
         say "off"
         return
     fi
     c=$(devices | awk -F'|' '$4 == "connected" { print ($2 != "" ? $2 : $1); exit }')
-    if [ -n "$c" ]; then
-        if [ -s $RUN/route ]; then
-            say "on, playing to $c"
-        else
-            say "on, connected to $c (no sound route)"
-        fi
+    n=$(net_line)
+    if [ -n "$c" ] && [ -s $RUN/route ]; then
+        msg="on, playing to $c"
+    elif [ -n "$c" ]; then
+        msg="on, connected to $c (no sound route)"
     else
-        say "on, no headphones connected"
+        msg="on, no headphones connected"
+    fi
+    [ -n "$n" ] && msg="$msg, $n"
+    say "$msg"
+}
+
+stop_nap_if() {
+    [ -f $RUN/nap ] || return 0
+    addr=$(cat $RUN/nap)
+    dev=$(cat $RUN/napif 2>/dev/null)
+    [ -n "$dev" ] && ip addr flush dev "$dev" 2>/dev/null
+    dsend org.bluez "$(devpath "$addr")" org.bluez.Network1.Disconnect >/dev/null 2>&1 || true
+    # leftover bnep interfaces
+    for i in /sys/class/net/bnep*; do
+        [ -e "$i" ] || continue
+        ip link set "$(basename "$i")" down 2>/dev/null
+    done
+    rm -f $RUN/nap $RUN/napif
+}
+
+# PAN user: connect to a phone's Bluetooth NAP, then DHCP on bnep0
+nap() {
+    need_on
+    [ -n "$1" ] || { echo "usage: bt nap ADDRESS"; exit 2; }
+    find_dev "$1" || exit 1
+    d=$(devpath "$1")
+    prop "$d" org.bluez.Device1 Trusted boolean:true
+    # already paired? if not, pair first (PIN 0000 is tried by bluetoothd)
+    paired=$(DTIMEOUT=5000 dsend org.bluez "$d" org.freedesktop.DBus.Properties.Get         string:org.bluez.Device1 string:Paired 2>/dev/null | grep -c "boolean true" || true)
+    if [ "${paired:-0}" -eq 0 ]; then
+        if ! out=$(dsend org.bluez "$d" org.bluez.Device1.Pair 2>&1) &&            ! echo "$out" | grep -q AlreadyExists; then
+            say "pairing with $1 failed: $(echo "$out" | tail -1)"
+            exit 1
+        fi
+    fi
+    stop_nap_if
+    if ! out=$(dsend org.bluez "$d" org.bluez.Network1.Connect string:nap 2>&1); then
+        say "NAP connect to $1 failed: $(echo "$out" | tail -1)"
+        say "is Bluetooth tethering (or Personal Hotspot) on, on the phone?"
+        exit 1
+    fi
+    # BlueZ returns the interface name in the reply (variant string "bnep0")
+    dev=$(echo "$out" | awk '/string / { gsub(/"/, "", $2); if ($2 ~ /^bnep/) { print $2; exit } }')
+    n=25
+    while [ $n -gt 0 ] && [ -z "$dev" ]; do
+        dev=$(ip -o link | awk -F': ' '$2 ~ /^bnep[0-9]+$/ { print $2; exit }')
+        [ -n "$dev" ] && break
+        sleep 0.2
+        n=$((n - 1))
+    done
+    if [ -z "$dev" ]; then
+        say "connected, but no bnep interface appeared"
+        exit 1
+    fi
+    echo "$1" > $RUN/nap
+    echo "$dev" > $RUN/napif
+    ip link set "$dev" up
+    if ! udhcpc -i "$dev" -n -q -t 8 -T 2 -s /usr/share/udhcpc/default.script >/tmp/bt-nap.dhcp 2>&1; then
+        say "NAP up on $dev, but DHCP failed (the phone may need a reconnect)"
+        exit 1
+    fi
+    ip=$(ip -o -4 addr show dev "$dev" | awk '{print $4; exit}')
+    say "internet via $1, $dev $ip"
+}
+
+unnap() {
+    if [ ! -f $RUN/nap ]; then
+        say "no Bluetooth internet connection"
+        return 0
+    fi
+    addr=$(cat $RUN/nap)
+    stop_nap_if
+    say "internet dropped ($addr)"
+}
+
+netstatus() {
+    if [ -f $RUN/nap ]; then
+        net_line
+    else
+        echo "no Bluetooth internet"
     fi
 }
 
@@ -273,5 +368,12 @@ disconnect)
         dsend org.bluez "$(devpath "$a")" org.bluez.Device1.Disconnect >/dev/null 2>&1
     done
     say "disconnected" ;;
-*) echo "usage: bt on|off|status|scan [S]|devices|pair ADDR|connect ADDR|disconnect [ADDR]"; exit 2 ;;
+nap)
+    nap "$2" ;;
+unnap)
+    need_on
+    unnap ;;
+netstatus)
+    if running; then netstatus; else echo "no Bluetooth internet"; fi ;;
+*) echo "usage: bt on|off|status|scan [S]|devices|pair ADDR|connect ADDR|disconnect [ADDR]|nap ADDR|unnap|netstatus"; exit 2 ;;
 esac

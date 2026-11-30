@@ -131,7 +131,7 @@ if ! stamp bluez; then step bluez
     # (5.79 does not link without them), unused without LE
     cd "$SRC/bluez-5.79"; CPPFLAGS=-DMAX_INPUT=255 ./configure $CF --disable-udev --disable-systemd --disable-cups \
         --disable-obex --disable-client --disable-manpages --disable-monitor --disable-tools \
-        --disable-mesh --disable-midi --disable-hog --disable-hid --disable-network \
+        --disable-mesh --disable-midi --disable-hog --disable-hid --enable-network \
         --disable-mcp --disable-vcp --disable-micp --disable-ccp \
         --disable-csip --enable-a2dp --enable-avrcp --disable-datafiles --enable-library \
         --with-dbusconfdir=/etc >/dev/null

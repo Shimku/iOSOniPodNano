@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * launcher: the home screen of Linux on the iPod nano. Held sideways
- * (Home on the right), ten tiles in four rows: Shell, Story, Doom /
- * Music, Paint, Chat / Quake, ScummVM, GBA / Settings.
+ * (Home on the right), twelve tiles in four rows: Shell, Story, Doom /
+ * Music, Paint, Chat / Quake, ScummVM, GBA / Settings, Network, Agents.
  * A tap opens one; each comes back here when it ends:
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
@@ -13,7 +13,11 @@
  *   Quake  quake (quit from its menu)
  *   ScummVM  scummvm (quit from ScummVM's menu: Power)
  *   GBA    gba, the Game Boy Advance (Quit in its menu: Power)
- *   Settings  settings: the USB serial console switch (Home goes back)
+ *   Settings  settings: the USB serial console and Bluetooth headphones
+ *             (Home goes back)
+ *   Network   netui: USB ethernet and a phone's Bluetooth tether
+ *             (Home goes back)
+ *   Agents    agents: status of laptop-side agents over HTTP (Home goes back)
  *   Android   android (android-extra's linux.bin only, built with
  *             -DANDROID_TILE: android/tile/android.c; Home goes back)
  * The top line shows the time since start, free memory, the headphone
@@ -58,6 +62,8 @@ static const struct tile tiles[] = {
 #ifdef ANDROID_TILE
 	{ "Android", "from the iPod", 0xff2f7d4fu, { "android", NULL } },
 #endif
+	{ "Network", "tether, USB net", 0xff1b6ca8u, { "netui", NULL } },
+	{ "Agents", "on the laptop", 0xff9a4d0au, { "agents", NULL } },
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
 
@@ -84,16 +90,18 @@ static void own_screen(void)
 	}
 }
 
-/* tiles: four rows of three ("Settings", the longest name, is 128 px at
- * 16 px a letter), between the top bar and the line at the bottom */
+/* tiles: four rows of three by default ("Settings" is 128 px at 16 px a
+ * letter). With the Android tile as well (13 tiles) the rows shrink so
+ * five rows fit between the top bar and the line at the bottom. */
 #define TW 134
 #define TH 48
+static int compact(void) { return NT > 12; }
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
 	*w = TW;
-	*h = TH;
+	*h = compact() ? 36 : TH;
 	*x = 8 + (i % 3) * (TW + 7);
-	*y = 26 + (i / 3) * (TH + 2);
+	*y = 26 + (i / 3) * (compact() ? 38 : (TH + 2));
 }
 
 static int tile_at(int x, int y)
@@ -187,6 +195,20 @@ static void icon(int i, int cx, int cy)
 		ui_rect(cx + H(11), cy + H(-20), HS(3), HS(8), 0xff3ddc84u);
 		break;
 #endif
+	default:
+		if (i == NT - 2) {
+			/* Network: a globe (a circle and a meridian) */
+			ui_round(cx + H(-12), cy + H(-12), HS(24), HS(24), HS(12), w);
+			ui_rect(cx - 1, cy + H(-10), 2, HS(20), tiles[i].colour);
+			ui_rect(cx + H(-8), cy - 1, HS(16), 2, tiles[i].colour);
+		} else if (i == NT - 1) {
+			/* Agents: three short status rows */
+			for (int k = 0; k < 3; k++) {
+				ui_rect(cx + H(-14), cy + H(-10 + k * 8), HS(6), HS(6), w);
+				ui_rect(cx + H(-4), cy + H(-8 + k * 8), HS(18), HS(3), w);
+			}
+		}
+		break;
 	}
 }
 
@@ -224,9 +246,15 @@ static void draw(void)
 		if (i == pressed)
 			c = (c & 0xff000000u) | ((c >> 1) & 0x7f7f7fu);
 		ui_round(x, y, w, h, 8, c);
-		icon(i, x + w / 2, y + 10);
-		ui_text_c(x + w / 2, y + 22, tiles[i].name, 2, 0xffffffffu);
-		ui_text_c(x + w / 2, y + 39, tiles[i].hint, 1, 0xffe0e0e0u);
+		if (compact()) {
+			icon(i, x + w / 2, y + 8);
+			ui_text_c(x + w / 2, y + 16, tiles[i].name, 1, 0xffffffffu);
+			ui_text_c(x + w / 2, y + 26, tiles[i].hint, 1, 0xffe0e0e0u);
+		} else {
+			icon(i, x + w / 2, y + 10);
+			ui_text_c(x + w / 2, y + 22, tiles[i].name, 2, 0xffffffffu);
+			ui_text_c(x + w / 2, y + 39, tiles[i].hint, 1, 0xffe0e0e0u);
+		}
 	}
 	ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
 	ui_flush();

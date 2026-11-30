@@ -7,7 +7,7 @@ AAC in M4A (ffmpeg's own AAC encoder) and WAV, in iPod_Control/Music/F00
 with an iTunesCDB (compressed, as the nano 7G has it) written here in the
 iTunesDB layout libgpod documents. A plain iTunesDB of the same songs is
 on the volume too, for "music --list DIR". Then it boots Linux once:
-  home:     the home screen comes up with its ten tiles
+  home:     the home screen comes up with its twelve tiles
   library:  "music --list" reads the iTunesCDB (and a copy of the plain
             iTunesDB): titles (one with an accent), artists, albums, paths
   shell:    Shell tile opens term, Home comes back
@@ -180,7 +180,7 @@ def wait_n(e, pat, n, t):
 
 TILES = {"Shell": (75, 50), "Story": (216, 50), "Doom": (357, 50), "Music": (75, 100), "Paint": (216, 100),
          "Chat": (357, 100), "Quake": (75, 150), "ScummVM": (216, 150), "GBA": (357, 150),
-         "Settings": (75, 200)}
+         "Settings": (75, 200), "Network": (216, 200), "Agents": (357, 200)}
 
 
 def mean(path, box):
@@ -255,6 +255,14 @@ try:
         say("settings: Settings tile shows the USB serial console off, Home comes back")
     else:
         bad("settings: did not open, show 'off' or come back")
+    if visit("Network", "05c-network", "h") and any("netui: ready" in l for l in e.lines()):
+        say("network: Network tile opens, Home comes back")
+    else:
+        bad("network: did not open or come back")
+    if visit("Agents", "05d-agents", "h") and any("agents: ready" in l for l in e.lines()):
+        say("agents: Agents tile opens, Home comes back")
+    else:
+        bad("agents: did not open or come back")
     e.shot("06-home-again")
 
     # music

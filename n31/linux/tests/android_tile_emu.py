@@ -249,7 +249,7 @@ try:
     v = e.run("grep MemAvailable /proc/meminfo", 20) or []   # Linux side: busybox grep
     R["linux_free"] = " ".join(l.strip() for l in v if "MemAvailable" in l)
     say("Linux launcher: " + R["linux_free"])
-    e.tap(149 + 67, 176 + 24)                     # the Android tile (4th row, middle)
+    e.tap(149 + 67, 140 + 18)                     # the Android tile (4th row, middle; compact 13-tile grid)
     ok = e.wait(r"android: \d+ image", 15)
     time.sleep(1)
     e.shot("02-android-list")

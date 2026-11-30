@@ -307,6 +307,16 @@ $(OUT)/term: initramfs/term.c $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 $(OUT)/settings: initramfs/settings.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -o $@ $<
 
+# Network tile (USB ethernet and a phone's Bluetooth tether)
+$(OUT)/netui: initramfs/netui.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -o $@ $<
+	$(CROSS)strip $@
+
+# Agents tile (HTTP client for the laptop status server)
+$(OUT)/agents: initramfs/agents.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -o $@ $<
+	$(CROSS)strip $@
+
 # the home screen
 $(OUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT) -Isound -o $@ $<
@@ -319,8 +329,8 @@ include gba/gba.mk
 include android/android.mk
 
 $(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/quake $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin \
-  $(OUT)/settings initramfs/usbserial initramfs/usbconsole $(BT_DEPS) $(SVM_DEPS) $(OUT)/gba.xz $(OUT)/quake.xz initramfs/xzrun
-	sed "s#@SETTINGS@#$(OUT)/settings#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#; s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@XZRUN@#$(CURDIR)/initramfs/xzrun#; s#@QUAKEXZ@#$(OUT)/quake.xz#; s#@GBAXZ@#$(OUT)/gba.xz#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+  $(OUT)/settings $(OUT)/netui $(OUT)/agents initramfs/usbserial initramfs/usbconsole initramfs/usbgadget initramfs/usbnet initramfs/udhcpc.script $(BT_DEPS) $(SVM_DEPS) $(OUT)/gba.xz $(OUT)/quake.xz initramfs/xzrun
+	sed "s#@SETTINGS@#$(OUT)/settings#; s#@NETUI@#$(OUT)/netui#; s#@AGENTS@#$(OUT)/agents#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#; s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@USBGADGET@#$(CURDIR)/initramfs/usbgadget#; s#@USBNET@#$(CURDIR)/initramfs/usbnet#; s#@UDHCPC@#$(CURDIR)/initramfs/udhcpc.script#; s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@XZRUN@#$(CURDIR)/initramfs/xzrun#; s#@QUAKEXZ@#$(OUT)/quake.xz#; s#@GBAXZ@#$(OUT)/gba.xz#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
 	$(BT_LIST) >> $@
 	$(SVM_LIST) >> $@
 
@@ -527,3 +537,21 @@ include rockbox/rockbox.mk
 
 .PHONY: rockbox rockbox-test kit kit-test extras extras-test usb-test cpufreq-test chat-test chat-speed llm110-test llm110-speed llm110-ppl llm110-extra all run clean dirty test nand-test doom-test sound-test launcher-test freedoom FORCE_KCHECK
 FORCE_KCHECK:
+
+# Host-side stand-in tests for USB/BT networking and the Agents client
+# (veth + agents-server + qemu-arm). Not a NanoEmu test and not an iPod test.
+btnet-test: $(OUT)/agents
+	python3 tests/btnet_host.py $(OUT)/btnet-host $(OUT)/agents
+
+# Optional extra folder (linux.bin, the laptop server, the example conf).
+# DEST defaults to a sibling of this tree if you pass BTNET_DEST.
+BTNET_DEST ?= $(CURDIR)/btnet-extra
+btnet-extra: $(OUT)/linux-nano7.bin btnet-test
+	rm -rf $(BTNET_DEST) && mkdir -p $(BTNET_DEST)/iPod/iOS $(BTNET_DEST)/LICENSES
+	cp $(OUT)/linux-nano7.bin $(BTNET_DEST)/iPod/iOS/linux.bin
+	cp agents/agents-server.py agents/agents.conf.example btnet/README.md $(BTNET_DEST)/
+	# SHA sums and a short README are left for the kit pack step
+	( cd $(BTNET_DEST) && find . -type f ! -name SHA256SUMS.txt | sort | xargs sha256sum > SHA256SUMS.txt )
+	@echo "btnet-extra: $(BTNET_DEST)"
+
+.PHONY: btnet-test btnet-extra

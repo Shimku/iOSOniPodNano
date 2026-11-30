@@ -1,0 +1,40 @@
+#!/bin/sh
+# busybox udhcpc hook used by usbnet and by "bt nap". Sets the address,
+# default route and DNS. /etc/resolv.conf is in the RAM disk; nothing is
+# written to the iPod's flash.
+[ -z "$1" ] && exit 0
+[ -n "$interface" ] || exit 1
+case "$1" in
+bound|renew)
+    [ -n "$ip" ] || exit 1
+    ip addr flush dev "$interface" 2>/dev/null
+    if [ -n "$mask" ] && [ "$mask" -eq "$mask" ] 2>/dev/null; then
+        ip addr add "$ip/$mask" dev "$interface"
+    elif [ -n "$subnet" ]; then
+        ip addr add "$ip" peer 0.0.0.0 dev "$interface" 2>/dev/null || true
+        ifconfig "$interface" "$ip" netmask "$subnet"
+    else
+        ip addr add "$ip/24" dev "$interface"
+    fi
+    ip link set "$interface" up
+    if [ -n "$router" ]; then
+        gw=$(echo "$router" | awk '{print $1}')
+        ip route replace default via "$gw" dev "$interface"
+    fi
+    if [ -n "$dns" ]; then
+        : > /etc/resolv.conf
+        for d in $dns; do
+            echo "nameserver $d" >> /etc/resolv.conf
+        done
+    fi
+    echo "dhcp: $interface $ip"
+    ;;
+deconfig)
+    ip addr flush dev "$interface" 2>/dev/null
+    ip link set "$interface" up 2>/dev/null
+    ;;
+leasefail|nak)
+    echo "dhcp: $interface $1"
+    ;;
+esac
+exit 0

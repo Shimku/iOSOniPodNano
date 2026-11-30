@@ -1,0 +1,153 @@
+#!/bin/sh
+# usbgadget: shared USB gadget (configfs) for the serial console (ACM)
+# and USB ethernet (CDC ECM). Used by usbserial and usbnet. Off at every
+# start; nothing is written to the iPod's flash. No mass storage.
+#
+#   usbgadget add acm|ecm     start the controller if needed, add that function
+#   usbgadget del acm|ecm     drop that function (tears the gadget down if none left)
+#   usbgadget status          "off" or the functions, for example "acm ecm"
+#   usbgadget udc-state       configured / already ... / empty
+#   usbgadget has acm|ecm     exit 0 if that function is up
+EN=/sys/module/nano7_usb/parameters/enable
+DEV=38400000.usb
+DRV=/sys/bus/platform/drivers/dwc2
+CFS=/sys/kernel/config
+G=$CFS/usb_gadget/nano
+# Test only: another UDC, such as dummy_udc.0 in the loopback test kernel.
+UDC=${USBSERIAL_UDC:-$DEV}
+ST=/tmp/usbgadget.funcs
+
+say() { echo "usbgadget: $*"; }
+
+udc_state() {
+    cat /sys/class/udc/$UDC/state 2>/dev/null
+}
+
+funcs() {
+    [ -f $ST ] && cat $ST || true
+}
+
+has() {
+    echo " $(funcs) " | grep -q " $1 "
+}
+
+write_funcs() {
+    echo "$1" | tr ' ' '\n' | awk 'NF && !s[$1]++ { printf "%s%s", n++?" ":"", $1 }' > $ST
+    [ -s $ST ] || rm -f $ST
+}
+
+start_dwc2() {
+    if [ ! -w $EN ]; then
+        say "this kernel has no USB gadget"
+        return 1
+    fi
+    echo 1 > $EN || { say "could not turn the USB controller on"; return 1; }
+    [ -e $DRV/$DEV ] || echo $DEV > $DRV/bind 2>/dev/null
+    if [ ! -e $DRV/$DEV ]; then
+        dmesg | grep -e dwc2 -e nano7-usb | tail -2
+        echo 0 > $EN
+        say "the USB controller did not start; USB stays off"
+        return 1
+    fi
+}
+
+teardown() {
+    if [ -d $G ]; then
+        echo "" > $G/UDC 2>/dev/null
+        rm -f $G/configs/c.1/acm.usb0 $G/configs/c.1/ecm.usb0
+        rmdir $G/configs/c.1/strings/0x409 $G/configs/c.1 \
+              $G/functions/acm.usb0 $G/functions/ecm.usb0 \
+              $G/strings/0x409 $G 2>/dev/null
+    fi
+    if [ "$UDC" = $DEV ]; then
+        [ -e $DRV/$DEV ] && echo $DEV > $DRV/unbind
+        [ -w $EN ] && echo 0 > $EN 2>/dev/null
+    fi
+    rm -f $ST
+}
+
+# rebuild the gadget for the functions listed in $1 (space-separated)
+apply() {
+    want=$1
+    teardown
+    if [ -z "$want" ]; then
+        return 0
+    fi
+    grep -q " $CFS configfs" /proc/mounts || mount -t configfs configfs $CFS || return 1
+    if [ "$UDC" = $DEV ]; then
+        start_dwc2 || return 1
+    fi
+    mkdir -p $G && cd $G || { teardown; return 1; }
+    # the Linux Foundation's id for a gadget made with configfs
+    echo 0x1d6b > idVendor
+    # 0x0104 ACM only (same as the original serial console); 0x0105 when
+    # ethernet is present, so the computer re-enumerates the device
+    echo "$want" | grep -q ecm && echo 0x0105 > idProduct || echo 0x0104 > idProduct
+    echo 0x0100 > bcdDevice
+    echo 0x0200 > bcdUSB
+    mkdir -p strings/0x409 configs/c.1/strings/0x409
+    echo "iOSOniPodNano" > strings/0x409/manufacturer
+    prod="iPod nano Linux"
+    echo "$want" | grep -q acm && echo "$want" | grep -q ecm && prod="iPod nano Linux console and ethernet"
+    echo "$want" | grep -q acm && echo "$want" | grep -vq ecm && prod="iPod nano Linux console"
+    echo "$want" | grep -q ecm && echo "$want" | grep -vq acm && prod="iPod nano Linux ethernet"
+    echo "$prod" > strings/0x409/product
+    echo "nano7-linux" > strings/0x409/serialnumber
+    echo "$want" > configs/c.1/strings/0x409/configuration
+    echo 100 > configs/c.1/MaxPower
+    echo "$want" | grep -q acm && mkdir -p functions/acm.usb0 && ln -s $G/functions/acm.usb0 configs/c.1/acm.usb0
+    if echo "$want" | grep -q ecm; then
+        mkdir -p functions/ecm.usb0
+        # stable addresses, locally administered, so a static pair can be
+        # documented: the iPod is ...:02, the computer is ...:01
+        echo "02:4e:50:4e:45:02" > functions/ecm.usb0/dev_addr
+        echo "02:4e:50:4e:45:01" > functions/ecm.usb0/host_addr
+        ln -s $G/functions/ecm.usb0 configs/c.1/ecm.usb0
+    fi
+    if ! echo $UDC > UDC; then
+        cd /
+        teardown
+        say "could not start the USB gadget; USB stays off"
+        return 1
+    fi
+    cd /
+    write_funcs "$want"
+    return 0
+}
+
+add() {
+    cur=$(funcs)
+    case " $cur " in
+    *" $1 "*) return 0 ;;
+    esac
+    apply "$(echo "$cur $1" | sed 's/^ *//')"
+}
+
+del() {
+    cur=$(funcs)
+    case " $cur " in
+    *" $1 "*) ;;
+    *) return 0 ;;
+    esac
+    next=$(echo "$cur" | tr ' ' '\n' | grep -v "^$1$" | tr '\n' ' ' | sed 's/ *$//')
+    apply "$next"
+}
+
+case "$1" in
+add)
+    [ -n "$2" ] || { echo "usage: usbgadget add acm|ecm"; exit 2; }
+    add "$2" ;;
+del)
+    [ -n "$2" ] || { echo "usage: usbgadget del acm|ecm"; exit 2; }
+    del "$2" ;;
+status)
+    s=$(funcs)
+    [ -n "$s" ] && echo "$s" || echo "off" ;;
+udc-state) udc_state ;;
+has)
+    has "$2" ;;
+off)
+    teardown
+    say "off" ;;
+*) echo "usage: usbgadget add acm|ecm|del acm|ecm|status|udc-state|has acm|ecm|off"; exit 2 ;;
+esac
