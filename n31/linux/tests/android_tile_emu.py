@@ -422,6 +422,10 @@ try:
         v = mem(e, name)
         # shown means ActivityManager's "Displayed" line or the app's window on top
         step("app_" + name, not crashed and (m is not None or pkg in top), "%s; top: %s%s" % (shown, top[:90], " CRASH/ANR in log" if crashed else ""))
+        if bg:
+            # the am that did not return still holds a few MB: stop it (it and svc
+            # are still named app_process; apps and services are renamed)
+            e.run("for p in /proc/[0-9]*; do case \"$(cat $p/cmdline 2>/dev/null)\" in app_process*) kill ${p#/proc/};; esac; done", 30)
         e.key("home")
         time.sleep(3)
     e.shot("12-home-again")
