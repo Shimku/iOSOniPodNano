@@ -2,7 +2,8 @@
 #BEGIN	Machine dependent Makefile fragment for i386
 ######################################################################
 
-OSAtomic.o_SFLAGS_ADD += -no-integrated-as
+# N31: assembled with clang's integrated assembler. Newer Xcode tools do this
+# anyway; the old arm "as" in Command Line Tools 14 rejects this file.
 
 ######################################################################
 #END	Machine dependent Makefile fragment for i386

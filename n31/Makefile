@@ -29,6 +29,16 @@ mbedtls: $(BUILD)/libmbedtls_n31.a $(BUILD)/libmbedtls_n31_ios2.a
 $(BUILD)/libmbedtls_n31.a $(BUILD)/libmbedtls_n31_ios2.a: $(N31)/tools/build_mbedtls.sh $(N31)/tools/n31_mbedtls_config.h $(N31)/tools/n31_psa_crypto_config.h
 	@bash $(N31)/tools/build_mbedtls.sh
 
+# The TARGET_OS_* values that clang 18 and newer predefine for an
+# armv7-apple-ios target. Older clang (Apple clang 14 on macOS 13) does not
+# define them, which drops the jetsam types from kern_memorystatus.h and
+# flips the other TARGET_OS_EMBEDDED checks (spawn_internal.h, kperf,
+# IONetworkInterface). Spelling them out builds the same code on both.
+TARGET_OS_DEFS := -DTARGET_OS_MAC=1 -DTARGET_OS_IPHONE=1 -DTARGET_OS_IOS=1 -DTARGET_OS_EMBEDDED=1 \
+  -DTARGET_OS_OSX=0 -DTARGET_OS_SIMULATOR=0 -DTARGET_OS_MACCATALYST=0 -DTARGET_OS_UIKITFORMAC=0 -DTARGET_OS_TV=0 \
+  -DTARGET_OS_WATCH=0 -DTARGET_OS_NANO=0 -DTARGET_OS_DRIVERKIT=0 -DTARGET_OS_VISION=0 -DTARGET_OS_UNIX=0 \
+  -DTARGET_OS_LINUX=0 -DTARGET_OS_WIN32=0 -DTARGET_OS_WINDOWS=0
+
 kernel: $(LD64_BIN)
 	@mkdir -p $(BUILD)/xnu-obj $(BUILD)/xnu-sym $(BUILD)/xnu-dst
 	$(MAKE) -C $(REPO)/xnu -j$(NCPU) \
@@ -40,8 +50,8 @@ kernel: $(LD64_BIN)
 	  DEPLOYMENT_TARGET_FLAGS="-miphoneos-version-min=6.0" \
 	  RC_LDFLAGS="-fuse-ld=$(LD_WRAPPER)" \
 	  LD_KERNEL_LIBS="$(CLANG_RT)" \
-	  OTHER_CFLAGS="-Wno-error -Wno-ignored-optimization-argument -Wno-deprecated-non-prototype -Wno-int-conversion -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" \
-	  OTHER_CXXFLAGS="-std=gnu++98 -Wno-error -Wno-ignored-optimization-argument -Wno-register -Wno-c++11-narrowing" \
+	  OTHER_CFLAGS="$(TARGET_OS_DEFS) -Wno-error -Wno-ignored-optimization-argument -Wno-deprecated-non-prototype -Wno-int-conversion -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" \
+	  OTHER_CXXFLAGS="$(TARGET_OS_DEFS) -std=gnu++98 -Wno-error -Wno-ignored-optimization-argument -Wno-register -Wno-c++11-narrowing" \
 	  TARGET_CONFIGS="DEVELOPMENT ARM S5L8740_N31" all
 
 tools: $(LD64_BIN) $(BUILD)/vfdecrypt $(BUILD)/nano_scsi $(BUILD)/n31_bluetool $(BUILD)/n31_bluetool_xpc $(BUILD)/libn31bt_sk.dylib $(BUILD)/libn31ui.dylib $(BUILD)/libn31tls.dylib $(BUILD)/libn31gles2.dylib $(BUILD)/libn31gles2_ios6.dylib $(BUILD)/libn31ui_ios2.dylib $(BUILD)/libn31tls_ios2.dylib $(BUILD)/n31_mac_bt_hotspot $(BUILD)/bootstrap.bin
