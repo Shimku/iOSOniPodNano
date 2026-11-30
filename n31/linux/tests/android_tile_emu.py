@@ -346,7 +346,7 @@ try:
     time.sleep(1.5)
     s8 = e.shot("08-volume-up")
     step("key_volume", changed(home_shot, s8), "Volume +: the volume panel shows")
-    time.sleep(4)
+    time.sleep(10 if REL >= "4" else 4)           # 4.0 hides the panel late (run 00:15)
     e.key("home")
     time.sleep(3)
     s9 = e.shot("09-home-key")

@@ -33,19 +33,34 @@ Checks that hold for every release run:
 ## The Android tile (android-extra), usability runs
 
 `tests/android_tile_emu.py` starts each image from the Linux tile in
-NanoEmu (linux-tile.bin, Bluetooth-off level, 64 MB), then presses the
-iPod buttons and taps the screen through QMP and opens the stock apps.
-All measured in the emulator on 29 Nov 2026, nothing on an iPod.
-Pass for a button or tap = the screenshot changed as expected; pass for
-an app = ActivityManager's "Displayed" line or the app's window on top.
+NanoEmu (linux-tile.bin, Bluetooth-off level, 64 MB), presses the iPod
+buttons and taps the screen through QMP, and opens the stock apps. All
+measured in the emulator on 29 and 30 Nov 2026 with tile linux.bin
+d52434b0, nothing on an iPod. Pass for a button or tap = the screenshot
+changed as expected; pass for an app = ActivityManager's "Displayed"
+line or the app's window on top; the click passes only if it is in the
+I2S capture; the level check reads every codec headphone-gain write.
 
-| Release | Home after Start | Buttons and touch | Sound (stagefright, I2S capture) and level | Apps (open time) | Memory |
-|---|---|---|---|---|---|
-| 1.6 | 23 s | Play=Menu, Power=Back, Volume, Home, tap: all pass | no sound file in the image: not checked; level stays -36 dB | Calculator 0.7 s, Settings 1.3 s, Browser 3.1 s; Alarm Clock "failed to attach" after swap ran out | swap 0 of 24 MB free after the Browser |
-| 2.2 | 34 s (21:26); 32 s (20:00); one run of three stalled before home ("MountService: Waiting too long for mReady") | all pass | 2.2 s, peak 6920 of 32767; level stays -36 dB (only 0x5c written) | Calculator 1.7 s (21:26 run); after it the console stopped answering and Settings, Browser, Clock did not open in 4 min each. The 20:00 run (older build, 40 MB zram) opened Calculator and Settings | 7.0 MB available at home |
-| 2.3.7 | 54 s | all pass | 3.3 s, peak 6920; level stays -36 dB | Calculator 2.7 s (7+8=15 tapped), Settings 3.3 s, Browser 8.7 s (data: page plus a "No network connection" box), Clock 4.6 s | 20.0 MB available at home, 12.3 MB after the four apps |
-| 4.0.4 | 157 s | Play, Power, Home fail; screen-on flag never set; "Launcher is not responding" | 3.3 s, peak 13936; level stays -36 dB | none opened in 200 s each | swap 8 kB of 40 MB free at home |
+Reliability, 5 quick boots each (boot, screen on, click, Play, Power,
+Volume, Home, touch, sound, level, hold-Home restart, flash unchanged):
 
-Hold Home 2 s restarted the iPod in every run, and the flash file was
-unchanged after every run. The planned start-up click did not play in
-the 2.2 and 2.3 runs (not solved).
+| Release | Passed | Home after Start (s) | Click after home (s) | MemAvailable at home |
+|---|---|---|---|---|
+| 1.6 | 5 of 5 | 22, 22, 23, 22, 23 | no sound file in 1.6 | 9.9 to 13.5 MB |
+| 2.2 | 5 of 5 | 31, 34, 33, 33, 32 | 58 to 59 | 6.2 to 8.0 MB |
+| 2.3.7 | 5 of 5 | 52, 66, 53, 56, 50 | 23 to 37 | 15.6 to 21.2 MB |
+
+2.2 stalled once before home in 8 tile boots ("MountService: Waiting too
+long for mReady", run 20:15); not seen again, cause not found.
+
+Full runs with the apps:
+
+| Release | Result | Apps (open time) |
+|---|---|---|
+| 2.3.7 | every step PASS | Calculator 3.2 s (7+8=15 tapped), Settings 4.6 s, Browser 12.4 s (data: page plus a "No network connection" box), Clock 4.2 s |
+| 4.0.4 (lean image: no keyboard, no status bar) | home 62 s; Home key FAIL (volume panel still up 7 s later) | Calculator 11.7 s, Settings 14.6 s, Browser window on top (screenshots blank), Clock 23.8 s |
+| 1.6, 2.2 | see ANDROID_PROGRESS (rerun with apps started in the background: their am does not return and blocked the test's console) | |
+
+The 4.0.4 image with keyboard and status bar reached home in 157 s and
+showed "Launcher is not responding" with swap full; the lean one has
+15.6 MB available at home.

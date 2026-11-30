@@ -367,6 +367,10 @@ ART_PROPS = {
 
 def set_props(path, notes, rel=""):
     props = dict(PROPS, **(ART_PROPS if rel >= "5" else {}))
+    if rel >= "4" and ("--lean" in sys.argv or rel == "4.0"):
+        # Launcher2 shows no first-run hints ("clings") in a test harness:
+        # in run 00:15 they covered the home screen and slowed it down
+        props["ro.test_harness"] = "1"
     lines = open(path, errors="replace").read().splitlines() if os.path.exists(path) else []
     keep = [l for l in lines if l.split("=", 1)[0].strip() not in props]
     keep += ["# nano7 (android/mkandroid.py)"] + ["%s=%s" % kv for kv in props.items()]
