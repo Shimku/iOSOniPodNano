@@ -1,0 +1,25 @@
+#!/bin/sh
+# nano invoker: Jolla's launcher starts apps with "invoker --type=silica-qt5 ... /usr/bin/app".
+# The real invoker needs the booster daemons (applauncherd), which cost RAM the nano does not have,
+# so this one starts the app directly as a Wayland client of lipstick. (Own script, MIT.)
+single=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --single-instance|-s) single=1; shift ;;
+        -d|--delay|-t|--type|-a|--application-type) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || exit 1
+app=$1; name=$(basename "$app"); shift
+# -prestart asks a booster-started app to wait hidden for a D-Bus call; start it shown instead
+args=; for a in "$@"; do [ "$a" = -prestart ] || args="$args $a"; done
+set -- "$app" $args
+if [ $single = 1 ] && pidof "$name" >/dev/null; then exit 0; fi
+echo "invoker: $* at $(cut -d' ' -f1 /proc/uptime) s" > /dev/console
+env="EGL_PLATFORM=wayland EGL_SOFTWARE=1 QT_QPA_PLATFORM=wayland-egl WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=/usr/lib/nano-touchfix.so"
+cmd="cd /tmp; env $env $* > /tmp/$name.log 2>&1 < /dev/null; echo \"invoker: $name ended (\$?) at \$(cut -d' ' -f1 /proc/uptime) s\" > /dev/console"
+if [ -p /run/nano-apps ]; then echo "$cmd" > /run/nano-apps
+else ( setsid sh -c "$cmd" & ); fi
+exit 0

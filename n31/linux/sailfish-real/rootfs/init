@@ -1,0 +1,81 @@
+#!/bin/sh
+# Stage 2 of "Sailfish OS 1.1.6 (Jolla's own packages)" on the iPod nano (prototype).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/home/nemo LANG=C LC_ALL=C TZ=UTC
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+exec </dev/console >/dev/console 2>&1
+up() { cut -d' ' -f1 /proc/uptime; }
+say() { echo "sfreal: $*"; }
+say "stage 2 at $(up) s, $(grep MemAvailable /proc/meminfo | tr -s ' ')"
+[ -f /etc/nano-sfreal.conf ] && . /etc/nano-sfreal.conf
+ldconfig 2>/dev/null; say "ldconfig done at $(up) s"
+mkdir -p /run/dbus /run/user/0 /var/run/dbus /var/lib/dbus /home/nemo/.local/share /home/nemo/.config
+chmod 700 /run/user/0
+dbus-uuidgen --ensure 2>/dev/null
+dbus-daemon --system --fork && say "system bus up"
+# udev: Qt finds the touch screen and buttons through udev's input tags; run it once to tag them, then stop it
+if [ "${SFREAL_UDEV:-1}" = 1 ]; then
+    /lib/systemd/systemd-udevd --daemon 2>/dev/null
+    udevadm trigger --action=add; udevadm settle --timeout=20
+    udevadm control --exit 2>/dev/null
+    say "udev tagged input at $(up) s"
+fi
+# mce: Sailfish's mode control (display state, keys, blanking); lipstick shows its window when mce says the display is on
+[ "${SFREAL_MCE:-1}" = 1 ] && { mce ${SFREAL_MCE_ARGS:-} & say "mce started at $(up) s"
+    # mce has no backlight to drive on the nano, so keep the panel on (lipstick stops drawing when mce blanks)
+    ( sleep 4; [ "${SFREAL_NEVERBLANK:-1}" = 1 ] && mcetool --set-never-blank=enabled >/dev/null 2>&1 ) & }
+# glibc gives each thread its own 1 MB malloc arena; one arena saves several MB on a 57 MB device
+export MALLOC_ARENA_MAX=${SFREAL_ARENAS:-1}
+# Qt 5.2's QML JIT reserves 32 MB and kept about 8 MB of code for lipstick-jolla-home (measured); the interpreter needs none
+[ "${SFREAL_JIT:-0}" = 1 ] || export QV4_FORCE_INTERPRETER=1
+# Jolla's Qt logs to journald, which is not running: send messages to the console instead
+export QT_NO_JOURNALD_LOG=1
+export XDG_RUNTIME_DIR=/run/user/0
+dbus-daemon --session --fork --address=unix:path=/run/user/0/dbus/user_bus_socket 2>/dev/null || { mkdir -p /run/user/0/dbus; dbus-daemon --session --fork --address=unix:path=/run/user/0/dbus/user_bus_socket; }
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/dbus/user_bus_socket
+say "session bus up at $(up) s"
+# software OpenGL ES (mesa softpipe) on the framebuffer
+export EGL_PLATFORM=fbdev EGL_DRIVER=egl_gallium GALLIUM_DRIVER=${GALLIUM_DRIVER:-softpipe} EGL_FBDEV=/dev/fb0
+export QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_PHYSICAL_WIDTH=33 QT_QPA_EGLFS_PHYSICAL_HEIGHT=60 QT_QPA_EGLFS_HIDECURSOR=1
+export QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=${QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS:-}
+# Silica sizes windows from screen_rotation_angle (Jolla's vendor dconf db is not compiled here): 0 = the panel's own portrait
+dconf write /desktop/jolla/components/screen_rotation_angle 0 2>/dev/null
+dconf write /desktop/sailfish/silica/default_allowed_orientations 1 2>/dev/null
+dconf write /desktop/sailfish/silica/theme_pixel_ratio ${SFREAL_RATIO:-0.45} 2>&1 | head -2
+# the ambience wallpaper packages are not in the 1.1.6.27 repo, so use a small own wallpaper at panel size
+dconf write /desktop/jolla/background/portrait/home_picture_filename "'${SFREAL_WALLPAPER:-/usr/share/nano-sfreal/wallpaper.jpg}'" 2>/dev/null
+dconf write /desktop/jolla/background/portrait/app_picture_filename "'${SFREAL_WALLPAPER:-/usr/share/nano-sfreal/wallpaper.jpg}'" 2>/dev/null
+say "dconf done at $(up) s"
+HOMEAPP=${SFREAL_HOME:-lipstick}
+APP=${SFREAL_APP:-}
+if [ "$HOMEAPP" = lipstick ]; then
+    # app starter: Jolla's launcher runs /usr/bin/invoker, which writes the app's command line here;
+    # apps started straight from lipstick ended at once (measured), apps started from here run
+    rm -f /run/nano-apps; mkfifo /run/nano-apps
+    ( while true; do while read -r line; do
+        [ -n "$line" ] && ( setsid sh -c "$line" & )
+      done < /run/nano-apps; done ) &
+    # what systemd's init-done unit writes when the boot has finished (lipstick-jolla-home waits for it)
+    mkdir -p /run/systemd/boot-status && touch /run/systemd/boot-status/init-done
+    say "lipstick (Jolla home) starting at $(up) s"
+    ( LD_PRELOAD=/usr/lib/nano-touchfix.so lipstick $LIPSTICK_OPTIONS; say "lipstick stopped ($?) at $(up) s" ) &
+    for i in $(seq 1 120); do [ -S $XDG_RUNTIME_DIR/wayland-0 ] && break; sleep 1; done
+    say "wayland-0 at $(up) s"
+fi
+if [ -n "$APP" ]; then
+    say "starting $APP at $(up) s"
+    if [ "$HOMEAPP" = lipstick ]; then
+        ( EGL_PLATFORM=wayland QT_QPA_PLATFORM=wayland-egl $APP $SFREAL_APP_ARGS; say "$APP stopped ($?) at $(up) s" ) &
+    else
+        ( $APP $SFREAL_APP_ARGS; say "$APP stopped ($?) at $(up) s" ) &
+    fi
+fi
+( while :; do sleep 30; say "mem at $(up) s: $(grep -E 'MemAvailable|SwapFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"; done ) &
+while :; do sh; done

@@ -1,0 +1,21 @@
+Where everything in the image comes from
+
+Downloaded on the Mac at build time (not in this kit):
+- Jolla's Sailfish OS 1.1.6.27 binary packages (armv7hl and noarch), 348
+  of them, from https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/
+  (list, URLs and SHA-256: mac/rpms.lock; the licence of each package is
+  the last column). Closed Jolla parts (Silica, lipstick-jolla-home,
+  jolla-settings, jolla-contacts, jolla-gallery and others) are Jolla's;
+  they are used here only on your own device, as Jolla published them.
+  Source code of the open packages: the same release's src/ folders,
+  e.g. https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/core/src/
+
+In this kit (mac/sfreal-nano.tar.xz):
+- init, usr/bin/invoker, usr/lib/nano-touchfix.so, the D-Bus rule, the
+  wallpaper: our own (MIT), sources in src/ (nano-touchfix.so is
+  src/touchfix.c built for VFPv3-D16).
+- usr/lib/libz.so.1.2.8 (zlib licence) and usr/lib/libpng15.so.15.21.0
+  (libpng licence): rebuilt without NEON from Jolla's source packages
+  zlib-1.2.8+git2-1.3.11.src.rpm and libpng-1.5.21-1.3.1.src.rpm from
+  https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/core/src/
+  (how: src/BUILD-open-libs.txt).
