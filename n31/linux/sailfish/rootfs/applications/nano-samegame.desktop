@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Same Game
+Icon=
+Exec=nano-qmlrun "Same Game" /usr/share/nano-apps/samegame/samegame.qml

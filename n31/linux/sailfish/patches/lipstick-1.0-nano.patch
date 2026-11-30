@@ -1,0 +1,275 @@
+diff --git a/plugin/plugin.pro b/plugin/plugin.pro
+index f09a4ba4..d8caedf5 100644
+--- a/plugin/plugin.pro
++++ b/plugin/plugin.pro
+@@ -6,11 +6,7 @@ CONFIG += qt plugin link_pkgconfig c++17
+ QT += core gui qml quick waylandcompositor dbus
+ PKGCONFIG += mlite$${QT_MAJOR_VERSION} dsme_dbus_if thermalmanager_dbus_if usb-moded-qt$${QT_MAJOR_VERSION} glib-2.0
+ 
+-equals(QT_MAJOR_VERSION, 6) {
+-    PKGCONFIG += systemsettings-qt6
+-} else {
+-    PKGCONFIG += systemsettings
+-}
++# nano: no nemo-qml-plugin-systemsettings (not used by the plugin code)
+ 
+ INSTALLS = target qmldirfile
+ qmldirfile.files = qmldir
+@@ -41,7 +37,7 @@ OTHER_FILES += \
+     qmldir
+ 
+ QMAKE_CXXFLAGS += \
+-    -Werror \
++    -Werror -Wno-error=deprecated-declarations \
+     -g \
+     -fPIC \
+     -fvisibility=hidden \
+diff --git a/src/compositor/compositor.pri b/src/compositor/compositor.pri
+index 1dc00462..a539de57 100644
+--- a/src/compositor/compositor.pri
++++ b/src/compositor/compositor.pri
+@@ -1,5 +1,5 @@
+-system($$[QT_INSTALL_BINS]/qdbuscpp2xml compositor.xml -a lipstickcompositoradaptor -c LipstickCompositorAdaptor -l LipstickCompositor -i lipstickcompositor.h)
+-system($$[QT_INSTALL_BINS]/qdbuscpp2xml fileservice.xml -a fileserviceadaptor -c FileServiceAdaptor)
++system(cd $$PWD && $$[QT_INSTALL_BINS]/qdbusxml2cpp compositor.xml -a lipstickcompositoradaptor -c LipstickCompositorAdaptor -l LipstickCompositor -i lipstickcompositor.h)
++system(cd $$PWD && $$[QT_INSTALL_BINS]/qdbusxml2cpp fileservice.xml -a fileserviceadaptor -c FileServiceAdaptor)
+ 
+ INCLUDEPATH += $$PWD
+ 
+diff --git a/src/homeapplication.cpp b/src/homeapplication.cpp
+index 07af5f85..4348be8c 100644
+--- a/src/homeapplication.cpp
++++ b/src/homeapplication.cpp
+@@ -23,7 +23,6 @@
+ #include <QSocketNotifier>
+ #include <QTimer>
+ #include <QTranslator>
+-#include <deviceinfo.h>
+ #include <sys/eventfd.h>
+ #include <systemd/sd-daemon.h>
+ #include <unistd.h>
+@@ -34,7 +33,6 @@
+ #include "homewindow.h"
+ #include "lipstickdbus.h"
+ #include "lipsticksettings.h"
+-#include "notifications/batterynotifier.h"
+ #include "notifications/notificationmanager.h"
+ #include "notifications/notificationpreviewpresenter.h"
+ #include "notifications/thermalnotifier.h"
+@@ -44,8 +42,10 @@
+ 
+ #include "bluetooth/bluetoothagent.h"
+ #include "bluetooth/bluetoothobexagent.h"
++#ifdef LIPSTICK_VPN_AGENT
+ #include "connmanvpnagent.h"
+ #include "connmanvpnproxy.h"
++#endif
+ #include "localemanager.h"
+ #include "screenshotservice.h"
+ #include "screenshotserviceadaptor.h"
+@@ -53,7 +53,9 @@
+ #include "shutdownscreenadaptor.h"
+ #include "usbmodeselector.h"
+ #include "volume/volumecontrol.h"
++#ifdef LIPSTICK_VPN_AGENT
+ #include "vpnagent.h"
++#endif
+ 
+ #include <nemo-devicelock/devicelock.h>
+ 
+@@ -116,10 +118,6 @@ HomeApplication::HomeApplication(int& argc, char** argv, const QString& qmlPath)
+ 
+     m_volumeControl = new VolumeControl(true, this);
+ 
+-    DeviceInfo deviceInfo;
+-    if (deviceInfo.hasFeature(DeviceInfo::FeatureBattery)) {
+-        new BatteryNotifier(this);
+-    }
+ 
+     new ThermalNotifier(this);
+     m_bluetoothAgent = new BluetoothAgent(this);
+@@ -145,6 +143,7 @@ HomeApplication::HomeApplication(int& argc, char** argv, const QString& qmlPath)
+         qWarning("Unable to register D-Bus service %s: %s", LIPSTICK_DBUS_SERVICE_NAME, systemBus.lastError().message().toUtf8().constData());
+     }
+ 
++#ifdef LIPSTICK_VPN_AGENT  // nano: the VPN agent needs nemo-qml-plugin-systemsettings
+     // Respond to requests for VPN user input
+     m_vpnAgent = new VpnAgent(this);
+     new ConnmanVpnAgentAdaptor(m_vpnAgent);
+@@ -172,6 +171,7 @@ HomeApplication::HomeApplication(int& argc, char** argv, const QString& qmlPath)
+     connect(connmanVpnWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [unregisterVpnAgent](const QString&) { unregisterVpnAgent(); });
+ 
+     registerVpnAgent();
++#endif
+ 
+     // Setting up the context and engine things
+     m_qmlEngine->rootContext()->setContextProperty("initialSize", QGuiApplication::primaryScreen()->size());
+@@ -188,10 +188,12 @@ HomeApplication::HomeApplication(int& argc, char** argv, const QString& qmlPath)
+ 
+ HomeApplication::~HomeApplication()
+ {
++#ifdef LIPSTICK_VPN_AGENT
+     if (m_connmanVpn) {
+         m_connmanVpn->UnregisterAgent(QDBusObjectPath(LIPSTICK_DBUS_VPNAGENT_PATH));
+         delete m_connmanVpn;
+     }
++#endif
+ 
+     emit aboutToDestroy();
+ 
+diff --git a/src/notifications/notificationfeedbackplayer.cpp b/src/notifications/notificationfeedbackplayer.cpp
+index 9a232932..e620cd7b 100644
+--- a/src/notifications/notificationfeedbackplayer.cpp
++++ b/src/notifications/notificationfeedbackplayer.cpp
+@@ -97,9 +97,9 @@ void NotificationFeedbackPlayer::addNotification(uint id)
+ 
+                 // Named sound overrides if available
+                 if (soundName == QLatin1String("message-new-instant")) {
+-                    soundFile = m_profileControl.chatToneFile();
++                    soundFile = QString();  // nano: no profile settings (systemsettings)
+                 } else if (soundName == QLatin1String("message-new-email")) {
+-                    soundFile = m_profileControl.mailToneFile();
++                    soundFile = QString();  // nano: no profile settings (systemsettings)
+                 }
+ 
+                 if (!soundFile.isEmpty()) {
+diff --git a/src/notifications/notificationfeedbackplayer.h b/src/notifications/notificationfeedbackplayer.h
+index 034102eb..e375b5b6 100644
+--- a/src/notifications/notificationfeedbackplayer.h
++++ b/src/notifications/notificationfeedbackplayer.h
+@@ -20,7 +20,6 @@
+ #include <QObject>
+ #include <QHash>
+ #include <MGConfItem>
+-#include <profilecontrol.h>
+ 
+ class LipstickNotification;
+ namespace Ngf {
+@@ -71,7 +70,6 @@ private:
+     QMultiHash<LipstickNotification *, uint> m_idToEventId;
+ 
+     MGConfItem m_doNotDisturbSetting;
+-    ProfileControl m_profileControl;
+ 
+     friend class NotificationPreviewPresenter;
+ #ifdef UNIT_TEST
+diff --git a/src/notifications/notificationmanager.cpp b/src/notifications/notificationmanager.cpp
+index 49e9648b..2fb97883 100644
+--- a/src/notifications/notificationmanager.cpp
++++ b/src/notifications/notificationmanager.cpp
+@@ -28,7 +28,6 @@
+ #include <QFile>
+ #include <QFileInfo>
+ #include <QUrl>
+-#include <aboutsettings.h>
+ #include <mremoteaction.h>
+ #include <mdesktopentry.h>
+ #include <sys/statfs.h>
+@@ -730,8 +729,7 @@ void NotificationManager::markNotificationDisplayed(uint id)
+ QString NotificationManager::GetServerInformation(QString &vendor, QString &version, QString &spec_version)
+ {
+     QString name = qApp->applicationName();
+-    AboutSettings settings;
+-    vendor = settings.operatingSystemName();
++    vendor = QStringLiteral("Nemo Mobile");
+     version = qApp->applicationVersion();
+     spec_version = "1.2";
+     return name;
+diff --git a/src/src.pro b/src/src.pro
+index 5cfcf9e1..3f7f1ab3 100644
+--- a/src/src.pro
++++ b/src/src.pro
+@@ -4,8 +4,6 @@ system($$[QT_INSTALL_BINS]/qdbusxml2cpp screenshotservice.xml -a screenshotservi
+ system($$[QT_INSTALL_BINS]/qdbusxml2cpp shutdownscreen.xml -a shutdownscreenadaptor -c ShutdownScreenAdaptor -l ShutdownScreen -i shutdownscreen.h)
+ system($$[QT_INSTALL_BINS]/qdbusxml2cpp net.connman.vpn.Agent.xml -a connmanvpnagent -c ConnmanVpnAgentAdaptor -l VpnAgent -i vpnagent.h)
+ system($$[QT_INSTALL_BINS]/qdbusxml2cpp -c ConnmanVpnProxy -p connmanvpnproxy net.connman.vpn.xml -i qdbusxml2cpp_dbus_types.h)
+-system($$[QT_INSTALL_BINS]/qdbusxml2cpp -c ConnmanManagerProxy -p connmanmanagerproxy net.connman.manager.xml -i qdbusxml2cpp_dbus_types.h)
+-system($$[QT_INSTALL_BINS]/qdbusxml2cpp -c ConnmanServiceProxy -p connmanserviceproxy net.connman.service.xml -i qdbusxml2cpp_dbus_types.h)
+ 
+ TEMPLATE = lib
+ TARGET = lipstick-qt$${QT_MAJOR_VERSION}
+@@ -57,8 +55,7 @@ PUBLICHEADERS += \
+     localemanager.h \
+     shutdownscreen.h \
+     devicestate/displaystate.h \
+-    devicestate/devicestate.h \
+-    vpnagent.h
++    devicestate/devicestate.h
+ 
+ INSTALLS += publicheaderfiles dbus_policy
+ publicheaderfiles.files = $$PUBLICHEADERS
+@@ -74,7 +71,6 @@ HEADERS += \
+     bluetooth/bluetoothobexagent.h \
+     notifications/notificationmanageradaptor.h \
+     notifications/categorydefinitionstore.h \
+-    notifications/batterynotifier.h \
+     notifications/notificationfeedbackplayer.h \
+     notifications/androidprioritystore.h \
+     screenlock/screenlock.h \
+@@ -88,8 +84,6 @@ HEADERS += \
+     screenshotservice.h \
+     screenshotserviceadaptor.h \
+     qdbusxml2cpp_dbus_types.h \
+-    connmanvpnagent.h \
+-    connmanvpnproxy.h \
+     notifications/thermalnotifier.h \
+     devicestate/devicestate_p.h \
+     devicestate/displaystate_p.h \
+@@ -117,7 +111,6 @@ SOURCES += \
+     notifications/categorydefinitionstore.cpp \
+     notifications/notificationlistmodel.cpp \
+     notifications/notificationpreviewpresenter.cpp \
+-    notifications/batterynotifier.cpp \
+     notifications/androidprioritystore.cpp \
+     screenlock/screenlock.cpp \
+     screenlock/screenlockadaptor.cpp \
+@@ -129,9 +122,6 @@ SOURCES += \
+     localemanager.cpp \
+     shutdownscreen.cpp \
+     shutdownscreenadaptor.cpp \
+-    vpnagent.cpp \
+-    connmanvpnagent.cpp \
+-    connmanvpnproxy.cpp \
+     lipstickapi.cpp \
+     screenshotservice.cpp \
+     screenshotserviceadaptor.cpp \
+@@ -158,11 +148,8 @@ PKGCONFIG += \
+     thermalmanager_dbus_if \
+     usb-moded-qt$${QT_MAJOR_VERSION}
+ 
+-equals(QT_MAJOR_VERSION, 6) {
+-    PKGCONFIG += systemsettings-qt6
+-} else {
+-    PKGCONFIG += systemsettings
+-}
++# nano: no nemo-qml-plugin-systemsettings (needs ssu, connman-qt, packagekit,
++# ofono, sailfish-keyprovider); the battery notifier and the OS name use it
+ 
+ LIBS += -lrt -lEGL
+ 
+diff --git a/tests/common.pri b/tests/common.pri
+index 7b052e0b..5fca76ef 100644
+--- a/tests/common.pri
++++ b/tests/common.pri
+@@ -22,7 +22,7 @@ CONFIG += link_pkgconfig
+ PKGCONFIG += mlite5 systemsettings
+ 
+ QMAKE_CXXFLAGS += \
+-    -Werror \
++    -Werror -Wno-error=deprecated-declarations \
+     -g \
+     -std=c++0x \
+     -fPIC \
+diff --git a/tools/notificationtool/notificationtool.pro b/tools/notificationtool/notificationtool.pro
+index 05dc22a9..2a628262 100644
+--- a/tools/notificationtool/notificationtool.pro
++++ b/tools/notificationtool/notificationtool.pro
+@@ -22,7 +22,7 @@ SOURCES += \
+      notificationmanagerproxy.cpp
+ 
+ QMAKE_CXXFLAGS += \
+-    -Werror \
++    -Werror -Wno-error=deprecated-declarations \
+     -g \
+     -fvisibility=hidden \
+     -fvisibility-inlines-hidden

@@ -1,0 +1,59 @@
+Where the source code of the files in this folder is
+
+iPod/iOS/linux.bin
+  github.com/Shimku/iOSOniPodNano, branch cursor/linux-sailfish, folder
+  n31/linux: "make sailfish-tile" (sailfish/sailfish.mk). It is the
+  Android kit's linux.bin (android/android.mk, android-tile) with the
+  launcher built with the Sailfish tile too (initramfs/launcher.c,
+  -DSAILFISH_TILE) and the Sailfish tile itself (sailfish/tile/sailfish.c).
+  Sailfish starts through the Android tile's PID 1 and stage 1, unchanged
+  (android/tile/init, android/rootfs/init). Everything else is as in
+  extras-all (LICENSES/sources/extras-all-SOURCES.txt) plus the GBA tile
+  (LICENSES/sources/gba-extra-SOURCES.txt, LICENSES/GBA/). Each program
+  keeps its own licence: Linux, busybox, Doom and Quake GPL-2.0; ScummVM
+  GPL-3.0-or-later; gpSP GPL-2.0-or-later; the Bluetooth programs as in
+  LICENSES/bluetooth/; musl MIT; the launcher, the Android and Sailfish
+  tiles and eacpipe GPL-2.0 (as marked in each file).
+
+copy-sfos.sh, mac/make-sailfish-image.sh, mac/mksfos.py, mac/debs.lock
+  the same repository and branch: n31/linux/kit/copy-sfos.sh and
+  n31/linux/sailfish/ (MIT, the repository's licence).
+
+mac/nemo-nano.tar.xz (1 MB, built from source on Linux by
+sailfish/build-nemo.sh in the same branch; SHA-256 in mac/nemo-nano.sha256)
+  - lipstick 1.0, Nemo Mobile's port of Sailfish OS's compositor library to
+    Qt 5.15 (github.com/nemomobile-ux/lipstick, commit 79b7f50e6c8d, tag
+    1.0, LGPL-2.1), with LICENSES/sources/lipstick-1.0-nano.patch (no
+    nemo-qml-plugin-systemsettings, no connman VPN agent).
+  - Sailfish OS's open libraries, from github.com/sailfishos at these
+    commits, unchanged: libdsme 67e57c5e90e3, mce-dev 5973d5d6d0fd,
+    libiphb 69f059da35fd, mlite 42c3b2102dad, libmce-qt a8bbbdc63a70,
+    nemo-keepalive c38d05b5ebc8, libresource 52746ef8216a, libresourceqt
+    142b512f9de8, libngf-qt 94caafdbc313, nemo-qml-plugin-dbus
+    df6e2415fe70, nemo-qml-plugin-devicelock 4dd7de072e0c, usb-moded
+    5c97987c1938 (headers only), libusb-moded-qt 10f2bcb86e9c, libiodata
+    85517a9f2103, timed 80ea5e63cf58 (its Qt library only). LGPL-2.1 or
+    BSD, see LICENSES/sailfish/.
+  - nano-home (the home screen, its compositor scene and app runner,
+    nano-qmlrun) and the About app: n31/linux/sailfish/home (MIT; its main.cpp
+    and compositor scene follow Nemo Mobile's glacier-home,
+    github.com/nemomobile-ux/glacier-home commit 2f7c354832dd, MIT, see
+    LICENSES/sailfish/glacier-home-COPYING.MIT.txt).
+  - calqlatr, clocks and samegame: Qt 5.15.15's demos (github.com/qt/qtdoc,
+    tag v5.15.15-lts-lgpl, examples/demos, BSD licence in each file).
+  - /init, the image's settings and app entries: n31/linux/sailfish/rootfs/.
+
+Not in this folder, downloaded on the Mac by mac/make-sailfish-image.sh:
+- 184 Debian trixie armhf packages (Qt 5.15, glibc, D-Bus, libinput,
+  fonts and their libraries), from deb.debian.org/debian/pool (or
+  snapshot.debian.org), each checked against the SHA-256 in
+  mac/debs.lock. Each package's licence is in the image at
+  /usr/share/doc/<package>/copyright; Debian's source packages are at
+  sources.debian.org and snapshot.debian.org.
+- with --build-tools only: lz4 1.10.0 (github.com/lz4/lz4, BSD-2-Clause
+  library) and squashfs-tools 4.6.1 (github.com/plougher/squashfs-tools,
+  GPL-2.0-or-later), release sources checked by SHA-256, built in tools/.
+
+Not used anywhere: Jolla's closed Sailfish OS parts (Silica, the Sailfish
+home screen, Jolla apps) and Jolla's armv7hl packages (built for NEON,
+which the nano's CPU does not have).

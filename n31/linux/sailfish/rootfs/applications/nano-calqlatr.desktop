@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Icon=
+Exec=nano-qmlrun "Calculator" /usr/share/nano-apps/calqlatr/calqlatr.qml 0.75

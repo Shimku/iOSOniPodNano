@@ -317,6 +317,7 @@ include quake/quake.mk
 include scummvm/scummvm.mk
 include gba/gba.mk
 include android/android.mk
+include sailfish/sailfish.mk
 
 $(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/quake $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin \
   $(OUT)/settings initramfs/usbserial initramfs/usbconsole $(BT_DEPS) $(SVM_DEPS) $(OUT)/gba.xz $(OUT)/quake.xz initramfs/xzrun

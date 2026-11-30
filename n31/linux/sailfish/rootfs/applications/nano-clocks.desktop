@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Clocks
+Icon=
+Exec=nano-qmlrun "Clocks" /usr/share/nano-apps/clocks/clocks.qml

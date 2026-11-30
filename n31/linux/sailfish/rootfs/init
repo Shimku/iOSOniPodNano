@@ -1,0 +1,74 @@
+#!/bin/sh
+# Stage 2 of Sailfish (Nemo) on the iPod nano: PID 1 inside the image.
+# Stage 1 (android/rootfs/init in the Linux with the Android and Sailfish
+# tiles) mounted this image read-only from the iPod with a RAM overlay on
+# top, turned on zram swap and switched root to here. Nothing is written
+# to the iPod: everything below lives in RAM and is gone at the next start.
+# Hold Home for 2 s to restart the iPod (the kernel does that).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/lib  # no ld.so.cache in the image (no package scripts run)
+export HOME=/root LANG=C.UTF-8 TZ=UTC
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+exec </dev/console >/dev/console 2>&1
+up() { cut -d' ' -f1 /proc/uptime; }
+say() { echo "sailfish: $*"; }
+say "stage 2 at $(up) s, $(grep MemAvailable /proc/meminfo | tr -s ' ')"
+hostname nano 2>/dev/null
+# the iPod's settings for this image (read-only, from the image)
+[ -f /etc/nano-sailfish.conf ] && . /etc/nano-sailfish.conf
+
+# input: there is no udevd, so the udev data libinput needs (device class,
+# seat) are written here, in RAM. The nano's touch screen is single-touch
+# (ABS_X/ABS_Y/BTN_TOUCH), which libinput handles.
+mkdir -p /run/udev/data
+for e in /sys/class/input/event*; do
+    [ -e "$e/dev" ] || continue
+    n=$(cat $e/device/name); mm=$(cat $e/dev)
+    case "$n" in
+        *ouch*) printf 'E:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\n' ;;
+        *)      printf 'E:ID_INPUT=1\nE:ID_INPUT_KEY=1\nE:ID_INPUT_KEYBOARD=1\n' ;;
+    esac > /run/udev/data/c$mm
+    say "input ${e##*/}: $n"
+done
+
+# D-Bus: the system bus (lipstick, devicelock, mce clients) and a session bus
+mkdir -p /run/dbus /run/user/0 /var/lib/dbus
+chmod 700 /run/user/0
+dbus-uuidgen --ensure 2>/dev/null
+dbus-daemon --system --fork --nopidfile && say "system bus up"
+export XDG_RUNTIME_DIR=/run/user/0
+# the session bus (Debian's dbus-launch is in dbus-x11, not in the image)
+dbus-daemon --session --fork --nopidfile --address=unix:path=/run/user/0/bus
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
+say "session bus $DBUS_SESSION_BUS_ADDRESS"
+
+# lipstick on the framebuffer, software Qt Quick (no GPU driver here)
+export QT_QPA_PLATFORM=linuxfb:fb=/dev/fb0 QT_QUICK_BACKEND=software
+export QT_QPA_FB_HIDECURSOR=1 QT_QPA_FONTDIR=/usr/share/fonts/truetype/dejavu
+export QML_DISK_CACHE_PATH=/tmp/qmlcache XDG_CACHE_HOME=/tmp/cache
+export QT_XKB_CONFIG_ROOT=/usr/share/X11/xkb WAYLAND_DISPLAY=wayland-0
+export LIPSTICK_OPTIONS=${LIPSTICK_OPTIONS:-}
+say "lipstick starting at $(up) s"
+(
+    while :; do
+        nano-home $LIPSTICK_OPTIONS
+        say "nano-home stopped ($?), restarting in 3 s"
+        sleep 3
+    done
+) &
+# memory report on the serial console every 30 s (read-only)
+(
+    while :; do
+        sleep 30
+        say "mem at $(up) s: $(grep -E 'MemAvailable|SwapFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+    done
+) &
+# a shell on the serial console, for tests and for looking around
+while :; do sh; done

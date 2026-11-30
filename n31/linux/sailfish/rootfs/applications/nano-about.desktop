@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=About
+Icon=
+Exec=nano-qmlrun "About" /usr/share/nano-apps/about/about.qml

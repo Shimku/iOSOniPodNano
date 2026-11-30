@@ -1,0 +1,10 @@
+TEMPLATE = app
+TARGET = nano-home
+QT += quick qml dbus
+CONFIG += link_pkgconfig
+PKGCONFIG += lipstick-qt5
+SOURCES = main.cpp
+target.path = /usr/bin
+qml.files = ../qml/*
+qml.path = /usr/share/nano-home/qml
+INSTALLS += target qml

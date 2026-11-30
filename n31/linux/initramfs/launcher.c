@@ -16,6 +16,8 @@
  *   Settings  settings: the USB serial console switch (Home goes back)
  *   Android   android (android-extra's linux.bin only, built with
  *             -DANDROID_TILE: android/tile/android.c; Home goes back)
+ *   Sailfish  sailfish (sfos-extra's linux.bin only, built with
+ *             -DSAILFISH_TILE: sailfish/tile/sailfish.c; Home goes back)
  * The top line shows the time since start, free memory, the headphone
  * level and whether the iPod's files are there.
  * Like term, it stops drawing on SIGUSR1 and draws again on SIGUSR2
@@ -57,6 +59,12 @@ static const struct tile tiles[] = {
 	{ "Settings", "USB, Bluetooth", 0xff57606au, { "settings", NULL } },
 #ifdef ANDROID_TILE
 	{ "Android", "from the iPod", 0xff2f7d4fu, { "android", NULL } },
+#endif
+#ifdef SAILFISH_TILE
+#ifndef ANDROID_TILE
+#error "the Sailfish tile is tile 11: build with -DANDROID_TILE too"
+#endif
+	{ "Sailfish", "Nemo, portrait", 0xff12606au, { "sailfish", NULL } },
 #endif
 };
 #define NT (int)(sizeof(tiles) / sizeof(tiles[0]))
@@ -185,6 +193,14 @@ static void icon(int i, int cx, int cy)
 		ui_round(cx + H(4), cy + H(-4), HS(6), HS(6), HS(3), tiles[10].colour);
 		ui_rect(cx + H(-14), cy + H(-20), HS(3), HS(8), 0xff3ddc84u);
 		ui_rect(cx + H(11), cy + H(-20), HS(3), HS(8), 0xff3ddc84u);
+		break;
+#endif
+#ifdef SAILFISH_TILE
+	case 11:	/* a fish: a body, a tail and an eye */
+		ui_round(cx + H(-20), cy + H(-10), HS(30), HS(20), HS(10), w);
+		for (int k = 0; k < 6; k++)
+			ui_rect(cx + H(10 + k * 2), cy + H(-2 - k * 2), HS(4), HS(4 + k * 4), w);
+		ui_round(cx + H(-12), cy + H(-4), HS(5), HS(5), HS(2), tiles[11].colour);
 		break;
 #endif
 	}
