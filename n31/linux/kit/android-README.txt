@@ -21,15 +21,27 @@ share the image files you make.
 WHICH VERSION (emulator results, 64 MB, Bluetooth off)
 - 2.3.7 Gingerbread: try this one first. Home in about 55 s; buttons,
   touch, sound, Calculator, Settings, Browser (offline) and Clock work.
-- 1.6 Donut: home in about 25 s; buttons, touch and the apps work until
-  memory runs out (the Clock did not open after the Browser). No sound
-  test (there is no sound file in 1.6).
-- 2.2 Froyo: home in about 35 s in most starts; one emulator start of
-  three stopped before the home screen. After the first app it can get
-  very slow.
+- 1.6 Donut: the fastest, home in about 25 s; buttons, touch and the
+  four apps work, but memory is nearly full after them. No sound (there
+  is no sound file in 1.6, so no click either).
+- 2.2 Froyo: home in about 30 s; buttons, touch, sound and the apps
+  work. To fit, this image has no on-screen keyboard. Sometimes (4 of
+  about 30 emulator starts) 2.2 stops before the home screen; Linux then
+  restarts Android's system part by itself, and the home screen comes
+  about 20 s later (up to 3.5 minutes after Start in the worst case).
 - 4.0.4 Ice Cream Sandwich: slow. Home in about 60 s; apps take 10 to
-  25 s to open. To fit, this image has no on-screen keyboard and no
-  status bar.
+  25 s to open and every key takes a few seconds to show. To fit, this
+  image has no on-screen keyboard and no status bar.
+A short click plays when Android is ready (2.2 and later), about 35 to
+65 s after the home screen appears: a sound check at the iPod's level.
+
+CHAT WHILE THIS IS ON
+This linux.bin has Android's kernel parts, which take about 1.5 MB of
+the memory Chat uses. Measured in the emulator: the first Chat start
+still picks the 42M (4-bit table) model; a second Chat start in the same
+session picks the smaller 15M model. Everything else is the same.
+"copy-android.sh --undo" puts the extras' linux.bin back (Chat as
+before).
 
 WHAT IS IN THIS FOLDER
 - copy-android.sh: puts the files on the iPod (plain file copies,
