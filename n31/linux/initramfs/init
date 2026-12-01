@@ -11,17 +11,32 @@ hostname ipod-nano
 # see kernel/arch/arm/mach-nano7/nand.c). Nothing there when the iOS app
 # did not leave a storage map.
 mkdir -p /mnt/ipod
+# Why not, in a few words for the home screen (/tmp/ipod-why) and in full
+# for "cat /tmp/ipod-why.log" (the flash driver's own lines).
 if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod; then
     IPOD_FILES="iPod files (read-only): /mnt/ipod"
+    rm -f /tmp/ipod-why
 else
-    IPOD_FILES="iPod files: not available"
+    dmesg | grep -i 'nand' > /tmp/ipod-why.log
+    if [ -b /dev/nanda ]; then why="volume did not mount"
+    elif grep -q 'stopped at step 5' /tmp/ipod-why.log; then why="disk in too many pieces"
+    elif grep -q 'stopped at step 9' /tmp/ipod-why.log; then why="flash layout unknown"
+    elif grep -q 'stopped at step' /tmp/ipod-why.log; then
+        why="app map step $(sed -n 's/.*stopped at step \([0-9]*\).*/\1/p' /tmp/ipod-why.log | tail -1)"
+    elif grep -q 'no storage map' /tmp/ipod-why.log; then why="no map from the iOS app"
+    elif grep -q 'damaged' /tmp/ipod-why.log; then why="map damaged"
+    elif grep -q 'no answer' /tmp/ipod-why.log; then why="flash chip silent"
+    elif grep -q 'no read mode' /tmp/ipod-why.log; then why="flash read failed"
+    else why="flash driver failed"; fi
+    echo "$why" > /tmp/ipod-why
+    IPOD_FILES="iPod files: not available ($why; cat /tmp/ipod-why.log)"
 fi
 banner() {
     echo "Linux on the iPod nano 7G"
     echo "$(uname -sr), $(grep MemTotal /proc/meminfo | tr -s ' ')"
     echo "Hold the iPod sideways, Home on the right."
-    echo "Shell: Vol +/-: history, Play: enter, Power:"
-    echo "keyboard on/off, Home: back to the home screen."
+    echo "Shell: Vol +/-: scroll back, Play: enter, Power:"
+    echo "keyboard on/off, Home or 'back' (top right): home screen."
     echo "Hold Home 2 s: back to the iPod."
     echo "story, doom, quake, music, paint, play, vol, usbserial, bt."
     echo "$IPOD_FILES"

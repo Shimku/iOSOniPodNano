@@ -76,7 +76,7 @@ static double start_t;
 static void px(int x, int y, uint32_t c)
 {
 	if ((unsigned)x < VW && (unsigned)y < VH)
-		fb[x * fb_stride + (239 - y)] = c;
+		fb[x * fb_stride + (239 - y)] = c | 0xff000000u;
 }
 
 static void rect(int x, int y, int w, int h, uint32_t c)
@@ -593,7 +593,7 @@ static uint32_t pal[256];
 void VID_SetPalette(unsigned char *p)
 {
 	for (int i = 0; i < 256; i++)
-		pal[i] = (uint32_t)p[3 * i] << 16 | p[3 * i + 1] << 8 | p[3 * i + 2];
+		pal[i] = 0xff000000u | (uint32_t)p[3 * i] << 16 | p[3 * i + 1] << 8 | p[3 * i + 2];
 }
 
 void VID_ShiftPalette(unsigned char *p)

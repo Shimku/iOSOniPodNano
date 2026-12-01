@@ -95,7 +95,7 @@ static volatile pid_t child;
 static void px(int x, int y, uint32_t c)
 {
 	if ((unsigned)x < VW && (unsigned)y < VH)
-		fb[x * fb_stride + (239 - y)] = c;
+		fb[x * fb_stride + (239 - y)] = c | 0xff000000u;
 }
 
 static void rect(int x, int y, int w, int h, uint32_t c)

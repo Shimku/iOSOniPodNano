@@ -10,7 +10,8 @@ on the volume too, for "music --list DIR". Then it boots Linux once:
   home:     the home screen comes up with its ten tiles
   library:  "music --list" reads the iTunesCDB (and a copy of the plain
             iTunesDB): titles (one with an accent), artists, albums, paths
-  shell:    Shell tile opens term, Home comes back
+  shell:    Shell tile opens term, Home comes back; Vol + scrolls the text
+            back, the "back" key comes back
   paint:    Paint tile, Power comes back
   story:    Story tile runs story in term, Home comes back
   doom:     Doom tile with no WAD: the "No Doom WAD" screen, Play comes back
@@ -231,6 +232,34 @@ try:
         say("shell: Shell tile opens term, Home comes back")
     else:
         bad("shell: did not open or come back")
+    # Shell: Volume scrolls back; the "back" key returns (term.c)
+    n_back = count(e, "launcher: back from Shell")
+    tap(e, *TILES["Shell"])
+    ok = e.wait("launcher: Shell", 10)
+    time.sleep(2.5)
+    e.run("for i in $(seq 1 60); do echo scroll-line-$i; done > $(ls /dev/pts/[0-9]* | tail -1)")
+    time.sleep(1.5)
+    e.shot("02b-shell-end")
+    e.button("up")
+    e.button("up")
+    time.sleep(1)
+    e.shot("02c-shell-back10")
+    from PIL import Image
+    a0 = np.asarray(Image.open(os.path.join(W, "shots", "02b-shell-end.png")).convert("RGB"))
+    a1 = np.asarray(Image.open(os.path.join(W, "shots", "02c-shell-back10.png")).convert("RGB"))
+    # the marker bar (C_CUR blue) at the top right shows only when scrolled back
+    def blue(a):
+        h, w = a.shape[:2]
+        top = a[: h // 20, w // 2:] if w > h else a[:, : w // 20]
+        return int(((top[..., 2] > 200) & (top[..., 0] < 120)).sum())
+    moved = (a0 != a1).any(axis=2).sum()
+    tap(e, 410, 104 + 3 * 34 + 17)                  # the red "back" key
+    ok = ok and wait_n(e, "launcher: back from Shell", n_back + 1, 30)
+    time.sleep(1)
+    if ok and moved > 2000 and blue(a1) > blue(a0):
+        say("shell: Vol + scrolls back (%d pixels changed, marker shown), back key returns" % moved)
+    else:
+        bad("shell: scrollback/back key (ok=%s moved=%d blue %d->%d)" % (ok, moved, blue(a0), blue(a1)))
     if visit("Paint", "03-paint", "p"):
         say("paint: Paint tile, Power comes back")
     else:

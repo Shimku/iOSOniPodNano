@@ -265,6 +265,10 @@ static void nano7_btn_poll(struct work_struct *w)
 			if (pmu_read(b, 3, &ev3, 1) && ev3)
 				pmu_write(b, 3, ev3);
 			b->pmu = next;
+			/* one line a change, for "dmesg | grep buttons" on the iPod */
+			pr_info("nano7-buttons: PMU %02x %02x (idle %02x %02x): Home %u Power %u Play %u\n",
+				r[0], r[1], b->r7_idle, b->r8_idle, !!(next & BIT(0)),
+				!!(next & BIT(1)), !!(next & BIT(2)));
 		}
 	}
 	mutex_unlock(&pmu_mutex);

@@ -47,12 +47,12 @@ struct tile {
 
 static const struct tile tiles[] = {
 	{ "Shell", "commands", 0xff2d6a4fu, { "term", NULL } },
-	{ "Story", "Tiny LLM", 0xff5a4fcfu,
+	{ "Story", "tiny stories", 0xff5a4fcfu,
 	  { "term", "sh", "-c", "story; printf '\\nPlay or Home: back\\n'; read x", NULL } },
 	{ "Doom", "Freedoom", 0xffb02e26u, { "doom", NULL } },
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
-	{ "Chat", "bigger LLM", 0xff0f7b6cu, { "term", "llm", NULL } },
+	{ "Chat", "bigger stories", 0xff0f7b6cu, { "term", "llm", NULL } },
 	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
 	{ "ScummVM", "adventures", 0xff2c5d8au, { "scummvm", NULL } },
 	{ "GBA", "Game Boy Adv.", 0xff6a3fa0u, { "gba", NULL } },
@@ -229,8 +229,21 @@ static void draw(void)
 	ui_rect(0, 0, VW, VH, C_BG);
 	ui_rect(0, 0, VW, 24, C_BAR);
 	ui_text(8, 8, "Linux", 1, C_TEXT, 0);
+	int have = stat("/mnt/ipod/iPod_Control", &st) == 0;
+	char why[48] = "";
+
+	if (!have) {
+		/* the reason, from init (the flash driver's messages) */
+		FILE *w = fopen("/tmp/ipod-why", "r");
+
+		if (w) {
+			if (fgets(why, sizeof(why), w))
+				why[strcspn(why, "\n")] = 0;
+			fclose(w);
+		}
+	}
 	snprintf(line, sizeof(line), "%lu:%02lu  %s free%s  %s", up / 60, up % 60, mem, vol,
-		 stat("/mnt/ipod/iPod_Control", &st) == 0 ? "iPod files" : "no iPod files");
+		 have ? "iPod files" : "no iPod files");
 	ui_text(VW - 8 - ui_text_w(line, 1), 8, line, 1, C_DIM, 0);
 	for (int i = 0; i < NT; i++) {
 		int x, y, w, h;
@@ -244,7 +257,12 @@ static void draw(void)
 		ui_text_c(x + w / 2, y + 22, tiles[i].name, 2, 0xffffffffu);
 		ui_text_c(x + w / 2, y + 39, tiles[i].hint, 1, 0xffe0e0e0u);
 	}
-	ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
+	if (!have && why[0]) {
+		snprintf(line, sizeof(line), "No iPod files: %s", why);
+		ui_text_c(VW / 2, VH - 12, line, 1, 0xffffb000u);
+	} else {
+		ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
+	}
 	ui_flush();
 }
 

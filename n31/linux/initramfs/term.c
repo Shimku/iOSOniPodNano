@@ -10,9 +10,16 @@
  * bottom four rows are the keyboard, with three layers (letters, 123, #+=).
  * Shift and Ctrl apply to the next key (Shift twice: caps lock).
  *
- * Buttons: Volume +/- = Up/Down (shell history), Play/Pause = Enter,
- * Power = hide or show the keyboard (26 lines of terminal). Home is left
- * to the kernel (held 2 s: back to the iPod).
+ * Buttons: Volume +/- = scroll the text back and forward (500 lines kept;
+ * the "up"/"dn" keys on the 123 and #+= layers are shell history),
+ * Play/Pause = Enter, Power = hide or show the keyboard (26 lines of
+ * terminal). Started from the home screen, Home or the "back" key goes
+ * back to it; held 2 s, Home is the kernel's way back to the iPod.
+ *
+ * Drawing goes to a back buffer that is copied to the screen in one go:
+ * the panel reads the framebuffer on its own clock (mach-nano7/lcd.c), and
+ * drawing in place let it catch half-drawn frames (black slices of
+ * cleared text).
  *
  * The shell runs on a pseudo terminal; term understands the few VT100
  * sequences busybox's shell and tools use. SIGUSR1 pauses term (stops
@@ -47,8 +54,16 @@
 #define COLS 54
 #define ROWS_MAX 26
 
-static unsigned *fb;
+static unsigned *fb, *fb_screen;	/* fb: the back buffer */
 static int fb_stride;
+static size_t fb_bytes;
+static int drawn;
+
+static void flush(void)
+{
+    if (drawn) memcpy(fb_screen, fb, fb_bytes);
+    drawn = 0;
+}
 static volatile sig_atomic_t paused, resumed;
 
 /* ---------- drawing in the sideways view ---------- */
@@ -92,9 +107,17 @@ static void text(int x, int y, const char *s, int scale, unsigned fg)
 #define C_CUR  0xff58a6ffu
 static char grid[ROWS_MAX][COLS];
 static int rows = 11, cx, cy, dirty_term = 1;
+/* scrollback: lines that went off the top, and how far back the view is */
+#define HIST 500
+static char hist[HIST][COLS];
+static int hist_n, hist_head, back_lines;
 
 static void scroll_up(void)
 {
+    memcpy(hist[hist_head], grid[0], COLS);
+    hist_head = (hist_head + 1) % HIST;
+    if (hist_n < HIST) hist_n++;
+    if (back_lines && back_lines < hist_n) back_lines++;	/* keep the view still */
     memmove(grid[0], grid[1], (size_t)(rows - 1) * COLS);
     memset(grid[rows - 1], ' ', COLS);
 }
@@ -200,10 +223,23 @@ static void draw_term(int blink)
 {
     int h = rows * LINE_H + 4;
     rect(0, 0, VW, h, C_BG);
-    for (int r = 0; r < rows; r++)
+    drawn = 1;
+    if (back_lines > hist_n) back_lines = hist_n;
+    for (int r = 0; r < rows; r++) {
+        int v = r - back_lines;		/* < 0: from the scrollback */
+        const char *line = v >= 0 ? grid[v] : hist[(hist_head + HIST + v) % HIST];
         for (int c = 0; c < COLS; c++)
-            if (grid[r][c] != ' ')
-                glyph(c * 8, term_y0() + r * LINE_H, (unsigned char)grid[r][c], 1, C_FG, 1);
+            if (line[c] != ' ')
+                glyph(c * 8, term_y0() + r * LINE_H, (unsigned char)line[c], 1, C_FG, 1);
+    }
+    if (back_lines) {
+        char m[40];
+        snprintf(m, sizeof m, " %d lines back, Vol -: on ", back_lines);
+        int w = 8 * (int)strlen(m);
+        rect(VW - w, term_y0(), w, 8, C_CUR);
+        text(VW - w, term_y0(), m, 1, C_BG);
+        return;
+    }
     if (blink) {
         int x = (cx < COLS ? cx : COLS - 1) * 8;
         rect(x, term_y0() + cy * LINE_H, 8, 8, C_CUR);
@@ -214,28 +250,29 @@ static void draw_term(int blink)
 
 /* ---------- keyboard ---------- */
 enum { K_CHAR, K_SHIFT, K_CTRL, K_DEL, K_ENTER, K_SPACE, K_TAB, K_ESC,
-       K_UP, K_DOWN, K_LEFT, K_RIGHT, K_L123, K_LABC, K_LSYM };
+       K_UP, K_DOWN, K_LEFT, K_RIGHT, K_L123, K_LABC, K_LSYM, K_BACK };
 struct key { const char *label; int kind; char ch; int w; };
 #define C(c) { 0, K_CHAR, c, 2 }
 static const struct key L0[4][12] = {
     { C('q'), C('w'), C('e'), C('r'), C('t'), C('y'), C('u'), C('i'), C('o'), C('p') },
     { C('a'), C('s'), C('d'), C('f'), C('g'), C('h'), C('j'), C('k'), C('l'), C('-') },
     { { "shift", K_SHIFT, 0, 3 }, C('z'), C('x'), C('c'), C('v'), C('b'), C('n'), C('m'), { "del", K_DEL, 0, 3 } },
-    { { "123", K_L123, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 6 }, C('.'), C('/'), { "enter", K_ENTER, 0, 4 } },
+    { { "123", K_L123, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 4 }, C('.'), C('/'), { "enter", K_ENTER, 0, 4 }, { "back", K_BACK, 0, 2 } },
 };
 static const struct key L1[4][12] = {
     { C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0') },
     { C('|'), C('>'), C('<'), C('&'), C(';'), C(':'), C('$'), C('"'), C('\''), C('=') },
     { { "#+=", K_LSYM, 0, 3 }, C('*'), C('('), C(')'), C('~'), C('_'), C('#'), C('!'), { "del", K_DEL, 0, 3 } },
-    { { "abc", K_LABC, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 6 }, { "up", K_UP, 0, 2 }, { "dn", K_DOWN, 0, 2 }, { "enter", K_ENTER, 0, 4 } },
+    { { "abc", K_LABC, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 4 }, { "up", K_UP, 0, 2 }, { "dn", K_DOWN, 0, 2 }, { "enter", K_ENTER, 0, 4 }, { "back", K_BACK, 0, 2 } },
 };
 static const struct key L2[4][12] = {
     { C('['), C(']'), C('{'), C('}'), C('%'), C('^'), C('+'), C('@'), C('?'), C(',') },
     { C('\\'), C('`'), { "tab", K_TAB, 0, 2 }, { "esc", K_ESC, 0, 2 }, { "<", K_LEFT, 0, 2 }, { ">", K_RIGHT, 0, 2 }, { "up", K_UP, 0, 2 }, { "dn", K_DOWN, 0, 2 }, C('-'), C('/') },
     { { "123", K_L123, 0, 3 }, C('.'), C(','), C('!'), C('?'), C('\''), C('"'), C('_'), { "del", K_DEL, 0, 3 } },
-    { { "abc", K_LABC, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 6 }, C('|'), C('>'), { "enter", K_ENTER, 0, 4 } },
+    { { "abc", K_LABC, 0, 3 }, { "ctrl", K_CTRL, 0, 3 }, { "space", K_SPACE, 0, 4 }, C('|'), C('>'), { "enter", K_ENTER, 0, 4 }, { "back", K_BACK, 0, 2 } },
 };
 static const struct key (*const layers[3])[12] = { L0, L1, L2 };
+static int back_pressed;
 static int layer, shift, caps, ctrl, kb_shown = 1, pressed_r = -1, pressed_i = -1, dirty_kb = 1;
 
 static void key_box(int r, int i, int *x, int *w)
@@ -257,6 +294,7 @@ static int nkeys(int r)
 static void draw_kb(void)
 {
     rect(0, KB_Y - 2, VW, VH - KB_Y + 2, 0xff1c2128u);
+    drawn = 1;
     for (int r = 0; r < 4; r++)
         for (int i = 0; i < nkeys(r); i++) {
             const struct key *k = &layers[layer][r][i];
@@ -266,6 +304,7 @@ static void draw_kb(void)
                       (k->kind == K_CTRL && ctrl);
             unsigned c = lit ? 0xff58a6ffu : (k->kind == K_CHAR ? 0xff30363du : 0xff21262du);
             if (k->kind == K_ENTER && !lit) c = 0xff238636u;
+            if (k->kind == K_BACK && !lit) c = 0xff8b2c2cu;
             rect(x + 2, y + 2, w - 4, ROW_H - 4, c);
             if (k->kind == K_CHAR) {
                 char ch = k->ch;
@@ -305,7 +344,9 @@ static void press(const struct key *k)
     case K_L123: layer = 1; break;
     case K_LABC: layer = 0; break;
     case K_LSYM: layer = 2; break;
+    case K_BACK: back_pressed = 1; break;
     }
+    if (k->kind != K_BACK && back_lines) { back_lines = 0; dirty_term = 1; }  /* typing: back to the end */
     dirty_kb = 1;
 }
 
@@ -374,8 +415,12 @@ int main(int argc, char **argv)
         return 1;
     }
     fb_stride = (int)(f.line_length / 4);
-    fb = mmap(0, f.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fbfd, 0);
-    if (fb == MAP_FAILED) { perror("term: mmap"); return 1; }
+    fb_screen = mmap(0, f.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fbfd, 0);
+    if (fb_screen == MAP_FAILED) { perror("term: mmap"); return 1; }
+    fb_bytes = (size_t)fb_stride * 4 * 432;
+    fb = malloc(fb_bytes);
+    if (!fb) { perror("term: memory"); return 1; }
+    memcpy(fb, fb_screen, fb_bytes);
     int ts = open_by_name("touch"), bt = open_by_name("buttons");
     if (ts < 0) { fprintf(stderr, "term: no touch screen\n"); return 1; }
     int tty = open("/dev/tty1", O_RDWR);
@@ -456,12 +501,21 @@ int main(int argc, char **argv)
         }
         while (bt >= 0 && n > 0 && (p[2].revents & POLLIN) && read(bt, &e, sizeof e) == sizeof e) {
             if (e.type != EV_KEY || e.value != 1 || paused) continue;
-            if (e.code == KEY_VOLUMEUP) send("\033[A", 3);
-            if (e.code == KEY_VOLUMEDOWN) send("\033[B", 3);
+            /* Volume: scroll back and forward (5 lines a press) */
+            if (e.code == KEY_VOLUMEUP && back_lines < hist_n) {
+                back_lines = back_lines + 5 < hist_n ? back_lines + 5 : hist_n;
+                dirty_term = 1;
+            }
+            if (e.code == KEY_VOLUMEDOWN && back_lines) {
+                back_lines = back_lines > 5 ? back_lines - 5 : 0;
+                dirty_term = 1;
+            }
             if (e.code == KEY_PLAYPAUSE) send("\r", 1);
             if (e.code == KEY_POWER) { kb_shown = !kb_shown; set_rows(kb_shown ? 11 : ROWS_MAX); }
             if (e.code == KEY_HOME && home_exits) quit = 1;
         }
+        if (back_pressed && home_exits) quit = 1;
+        back_pressed = 0;
         if (quit) break;
         /* DEL repeats while held */
         if (pressed_r >= 0 && layers[layer][pressed_r][pressed_i].kind == K_DEL && now_ms() >= repeat_at) {
@@ -472,6 +526,7 @@ int main(int argc, char **argv)
         if (paused) continue;
         if (dirty_term) { draw_term(blink); dirty_term = 0; }
         if (dirty_kb && kb_shown) { draw_kb(); dirty_kb = 0; }
+        flush();
     }
     if (quit) {
         fprintf(stderr, "term: Home: back\n");
@@ -494,9 +549,13 @@ int main(int argc, char **argv)
             while (*m) term_byte((unsigned char)*m++);
             for (m = msg; *m; m++) term_byte((unsigned char)*m);
             draw_term(0);
+            flush();
             sleep(3);
         }
     }
-    if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
+    /* From the home screen: leave the screen as it is, the launcher takes
+     * it back at once; switching the console to text here showed it for a
+     * moment (the "command line" flash on the way back). */
+    if (tty >= 0 && !home_exits) ioctl(tty, KDSETMODE, KD_TEXT);
     return 0;
 }

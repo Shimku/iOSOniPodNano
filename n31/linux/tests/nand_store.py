@@ -20,6 +20,10 @@ Usage: tests/nand_store.py OUTDIR [--seed N] [--bad-map] [--model FILE]
 keeps its model (for the story test). --add puts FILE at PATH on the volume
 (for example the Doom WAD at Apps/Data/Doom/freedoom1.wad). --mb sets the
 volume size (default 48).
+--ftl-base N puts the volume's first block at FTL block N (default
+0xc140; a disk restored with wInd3x restore --full starts at 0xb86b, its
+volume at 0xb8ab). --frag stores every block as its own run (block pairs
+swapped on the flash), for a volume in more pieces than the v1 map holds.
 --bad-map points one run of the map at the wrong flash pages: the driver
 must refuse those blocks (wrong FTL tag) instead of returning wrong data.
 """
@@ -98,7 +102,8 @@ def vpn_to_phys(vpn):
 # usable VPN runs: whole virtual blocks, in random order, first block kept
 vblks = list(range(4, DIE_BLOCKS))
 rnd.shuffle(vblks)
-FTL_BASE = 0x0C040 + 0x100        # FTL block of the volume's first block
+FTL_BASE = int(sys.argv[sys.argv.index("--ftl-base") + 1], 0) if "--ftl-base" in sys.argv else 0x0C040 + 0x100
+FRAG = "--frag" in sys.argv       # FTL block of the volume's first block (above)
 extents, pages = [], {}           # pages: (ce,row) -> {sect: (meta, data)}
 blk, seq = 0, 1
 cursor = []                       # free VPNs, consumed in order
@@ -106,6 +111,20 @@ for vb in vblks:
     nb = bin(bm[vb]).count("1")
     cursor.append((vb * VBLK_PAGES * 4, min(VBLK_PAGES, nb * PAGES_PER_BLOCK) * 4))
 ci, cpos = 0, 0
+while FRAG and blk < nblk:      # one run a block: pairs swapped, pages full
+    vstart, vlen = cursor[ci]
+    if cpos + 2 > vlen:
+        ci, cpos = ci + 1, 0
+        continue
+    for k in range(min(2, nblk - blk)):
+        vpn = vstart + cpos + (k ^ 1)
+        extents.append((blk, 1, vpn, FTL_BASE + blk))
+        ce, row, sect = vpn_to_phys(vpn)
+        meta = [0x01, seq, FTL_BASE + blk, 0]
+        seq += 1
+        pages.setdefault((ce, row), {})[sect] = (meta, vol[blk * 4096:(blk + 1) * 4096])
+        blk += 1
+    cpos += 2
 while blk < nblk:
     run = min(rnd.choice([1, 2, 3, 8, 16, 64, 200]), nblk - blk)
     chunk = vol[blk * 4096:(blk + run) * 4096]

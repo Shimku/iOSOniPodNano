@@ -85,7 +85,7 @@ uint32_t DG_GetTicksMs(void);
 /* ---------- screen ---------- */
 static void px(int x, int y, uint32_t c)
 {
-    if ((unsigned)x < VW && (unsigned)y < VH) fb[x * fb_stride + (239 - y)] = c;
+    if ((unsigned)x < VW && (unsigned)y < VH) fb[x * fb_stride + (239 - y)] = c | 0xff000000u;  /* opaque: see ui.h */
 }
 
 static void rect(int x, int y, int w, int h, uint32_t c)
@@ -398,7 +398,7 @@ void DG_DrawFrame(void)
         uint32_t *col = fb + (GX + x) * fb_stride + 239;
         const uint32_t *src = DG_ScreenBuffer + sx_tab[x];
         for (int y = 0; y < VH; y++)
-            col[-y] = src[sy_tab[y] * 320];
+            col[-y] = src[sy_tab[y] * 320] | 0xff000000u;
     }
 }
 

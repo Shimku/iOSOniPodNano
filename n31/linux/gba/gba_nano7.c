@@ -85,7 +85,7 @@ static int t_x, t_y;	/* the last touch position the panel sent */
 static void px(int x, int y, uint32_t c)
 {
 	if ((unsigned)x < VW && (unsigned)y < VH)
-		fb[x * fb_stride + (239 - y)] = c;
+		fb[x * fb_stride + (239 - y)] = c | 0xff000000u;
 }
 
 static void rect(int x, int y, int w, int h, uint32_t c)
@@ -966,7 +966,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 65536; i++) {
 		unsigned r = (i >> 11) & 31, g = (i >> 5) & 63, b = i & 31;
 
-		lut565[i] = (r << 19 | (r >> 2) << 16) | (g << 10 | (g >> 4) << 8) | (b << 3 | b >> 2);
+		lut565[i] = 0xff000000u | (r << 19 | (r >> 2) << 16) | (g << 10 | (g >> 4) << 8) | (b << 3 | b >> 2);
 	}
 
 	retro_set_environment(on_env);

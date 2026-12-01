@@ -394,7 +394,7 @@ private:
 				for (int y = 0; y < VH; y++, o += VW) {
 					uint c = *o;
 
-					col[-y] = (c >> 11) << 19 | (c >> 13) << 16 | ((c >> 5) & 63) << 10 |
+					col[-y] = 0xff000000u | (c >> 11) << 19 | (c >> 13) << 16 | ((c >> 5) & 63) << 10 |
 						  ((c >> 9) & 3) << 8 | (c & 31) << 3 | (c >> 2 & 7);
 				}
 			} else {
@@ -402,12 +402,12 @@ private:
 
 				if (gx < 0) {
 					for (int y = 0; y < VH; y++)
-						col[-y] = 0;
+						col[-y] = 0xff000000u;
 				} else {
 					const byte *g = _game + gx;
 
 					for (int y = 0; y < VH; y++)
-						col[-y] = ym[y] < 0 ? 0 : _pal32[g[ym[y] * _w]];
+						col[-y] = ym[y] < 0 ? 0xff000000u : _pal32[g[ym[y] * _w]] | 0xff000000u;
 				}
 			}
 			if (incur)
@@ -425,7 +425,7 @@ private:
 						continue;
 					byte c = _cur[py * _cw + px];
 					if (c != _ckey)
-						col[-y] = cp[c];
+						col[-y] = cp[c] | 0xff000000u;
 				}
 		}
 	}

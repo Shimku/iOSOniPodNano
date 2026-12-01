@@ -79,7 +79,9 @@
 
 #define N31N_MAGIC		0x4e31334eu	/* "N31N" */
 #define N31N_VER		1u
-#define N31N_MAX_EXTENTS	32000u
+#define N31N_VER3		3u	/* compact: 8 bytes a run, see below */
+#define N31N_MAX_EXTENTS	70000u
+#define N31E_MAGIC		0x4531334eu	/* "N31E": why there is no map */
 #define N31N_BM_BYTES		1088u
 #define PCACHE_SLOTS		8u
 
@@ -669,47 +671,110 @@ static const struct attribute_group *nanda_groups[] = { &nanda_group, NULL };
 
 /* ---- Probe ----------------------------------------------------------- */
 
+/* What the iOS app leaves when it could not make a map ("N31E"). */
+struct n31e_record {
+	u32 magic, version, step, detail;
+	u32 die_blocks, num_ces, dies_per_ce, num_banks;
+	u32 bm_stride, sects_per_page, page_bits, block_bits;
+	u32 row_addr_bytes, full_addr_bytes, ftl_base, disk_lba0;
+};
+
+static void nanda_why(struct device *dev, const void __iomem *map)
+{
+	static const char *const steps[] = {
+		"?", "the volume's first block could not be read",
+		"the volume is not FAT32 or HFS+ (or has a bad size)",
+		"the iPod software's tables could not be walked",
+		"the volume has no written block",
+		"the volume is in too many pieces even for the compact map",
+		"?", "?", "?",
+		"this flash layout is not one Linux can read yet",
+	};
+	struct n31e_record e;
+
+	memcpy_fromio(&e, map, sizeof(e));
+	if (e.magic != N31E_MAGIC) {
+		dev_info(dev, "no storage map from the iOS app (magic 0x%08x): start Linux from the iOS app's list\n",
+			 e.magic);
+		return;
+	}
+	dev_info(dev, "no storage map: the iOS app stopped at step %u (%s), detail %u\n",
+		 e.step, e.step < ARRAY_SIZE(steps) ? steps[e.step] : "?", e.detail);
+	dev_info(dev, "flash: %u CE x %u die x %u banks, %u blocks, page bits %u, block bits %u, %u sectors/page, address %u/%u bytes; volume at FTL 0x%x, disk at 0x%x\n",
+		 e.num_ces, e.dies_per_ce, e.num_banks, e.die_blocks, e.page_bits,
+		 e.block_bits, e.sects_per_page, e.row_addr_bytes,
+		 e.full_addr_bytes, e.ftl_base, e.disk_lba0);
+}
+
+/*
+ * Maps: v1 is the header, the good-bank map and 16-byte runs
+ * {img_lba4k, count4k, vpn_start, ftl_lba0}. v3 (a volume in more pieces
+ * than v1 holds) is the same header and good-bank map, then {ftl_base, 3
+ * reserved}, then 8-byte runs {vpn_start, count4k} that follow each other
+ * from block 0; both CRCs cover everything after the 48-byte header.
+ */
 static int nanda_load_map(struct device *dev, struct nanda *n,
 			  const void __iomem *map, size_t size)
 {
-	size_t ext_bytes;
+	size_t ext_bytes, body;
+	u32 crc, i, blk;
 	u8 *tmp;
-	u32 crc;
 
 	memcpy_fromio(&n->hdr, map, sizeof(n->hdr));
-	if (n->hdr.magic != N31N_MAGIC || n->hdr.version != N31N_VER) {
-		dev_info(dev, "no storage map from the iOS app (magic 0x%08x)\n",
-			 n->hdr.magic);
+	if (n->hdr.magic != N31N_MAGIC ||
+	    (n->hdr.version != N31N_VER && n->hdr.version != N31N_VER3)) {
+		nanda_why(dev, map);
 		return -ENODEV;
 	}
 	if (!n->hdr.num_extents || n->hdr.num_extents > N31N_MAX_EXTENTS ||
 	    !n->hdr.total_sectors512 || !n->hdr.vblk_pages ||
 	    n->hdr.unmapped_vpn == 0) {
-		dev_err(dev, "storage map has bad counts\n");
+		dev_err(dev, "storage map has bad counts (%u runs)\n", n->hdr.num_extents);
 		return -EINVAL;
 	}
-	ext_bytes = n->hdr.num_extents * sizeof(struct n31n_extent);
-	if (sizeof(n->hdr) + ext_bytes > size)
+	if (n->hdr.version == N31N_VER)
+		body = N31N_BM_BYTES + (size_t)n->hdr.num_extents * 16;
+	else
+		body = N31N_BM_BYTES + 16 + (size_t)n->hdr.num_extents * 8;
+	if (offsetof(struct n31n_hdr, good_bank_bm) + body > size) {
+		dev_err(dev, "storage map too big (%u runs)\n", n->hdr.num_extents);
 		return -EINVAL;
-	tmp = vmalloc(N31N_BM_BYTES + ext_bytes);
+	}
+	tmp = vmalloc(body);
 	if (!tmp)
 		return -ENOMEM;
-	memcpy_fromio(tmp, map + offsetof(struct n31n_hdr, good_bank_bm),
-		      N31N_BM_BYTES + ext_bytes);
-	crc = ~crc32_le(~0u, tmp, N31N_BM_BYTES + ext_bytes);
+	memcpy_fromio(tmp, map + offsetof(struct n31n_hdr, good_bank_bm), body);
+	crc = ~crc32_le(~0u, tmp, body);
 	if (crc != n->hdr.crc32) {
 		vfree(tmp);
 		dev_err(dev, "storage map damaged (CRC 0x%08x, expected 0x%08x)\n",
 			crc, n->hdr.crc32);
 		return -EINVAL;
 	}
-	n->ext = devm_kmalloc(dev, ext_bytes, GFP_KERNEL);
+	ext_bytes = n->hdr.num_extents * sizeof(struct n31n_extent);
+	n->ext = vmalloc(ext_bytes);	/* kept: the driver cannot be unbound */
 	if (!n->ext) {
 		vfree(tmp);
 		return -ENOMEM;
 	}
-	memcpy(n->ext, tmp + N31N_BM_BYTES, ext_bytes);
+	if (n->hdr.version == N31N_VER) {
+		memcpy(n->ext, tmp + N31N_BM_BYTES, ext_bytes);
+	} else {
+		const u32 *x = (const u32 *)(tmp + N31N_BM_BYTES);
+		const u32 *r = x + 4;
+		u32 ftl_base = x[0];
+
+		for (i = 0, blk = 0; i < n->hdr.num_extents; i++) {
+			n->ext[i].img_lba4k = blk;
+			n->ext[i].count4k = r[2 * i + 1];
+			n->ext[i].vpn_start = r[2 * i];
+			n->ext[i].ftl_lba0 = ftl_base + blk;
+			blk += r[2 * i + 1];
+		}
+	}
 	vfree(tmp);
+	dev_info(dev, "storage map v%u: %u runs, %u MB\n", n->hdr.version,
+		 n->hdr.num_extents, n->hdr.total_sectors512 >> 11);
 	return 0;
 }
 
@@ -784,8 +849,10 @@ static int nanda_probe(struct platform_device *pdev)
 		else
 			fmc_quiesce(n);
 	}
-	if (!n->mode)
+	if (!n->mode) {
+		dev_err(dev, "no read mode gave the expected flash tag: storage not used\n");
 		return -EIO;
+	}
 	r = read_block(n, 0, &blk0);
 	if (r)
 		return r;

@@ -95,7 +95,7 @@ def tap(e, x, y, after=0.4):
 # keys in twentieths of the 432 px width
 ROWS = [[(c, 2) for c in "qwertyuiop"], [(c, 2) for c in "asdfghjkl-"],
         [("shift", 3)] + [(c, 2) for c in "zxcvbnm"] + [("del", 3)],
-        [("123", 3), ("ctrl", 3), (" ", 6), (".", 2), ("/", 2), ("enter", 4)]]
+        [("123", 3), ("ctrl", 3), (" ", 4), (".", 2), ("/", 2), ("enter", 4), ("back", 2)]]
 KEYS = {}
 for r, row in enumerate(ROWS):
     u = 0
