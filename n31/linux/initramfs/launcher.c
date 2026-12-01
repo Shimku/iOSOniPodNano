@@ -3,7 +3,8 @@
  * launcher: the home screen of Linux on the iPod nano. Held sideways
  * (Home on the right), ten tiles in four rows: Shell, Story, Doom /
  * Music, Paint, Chat / Quake, ScummVM, GBA / Settings.
- * A tap opens one; each comes back here when it ends:
+ * A tap opens one; each comes back here when it ends, and holding Power
+ * for 1 second closes any of them (run()):
  *   Shell  term, the on-screen shell (Home goes back)
  *   Story  term running story (Play or Home goes back)
  *   Doom   doom (quit from its menu)
@@ -48,7 +49,7 @@ struct tile {
 static const struct tile tiles[] = {
 	{ "Shell", "commands", 0xff2d6a4fu, { "term", NULL } },
 	{ "Story", "tiny stories", 0xff5a4fcfu,
-	  { "term", "sh", "-c", "story; printf '\\nPlay or Home: back\\n'; read x", NULL } },
+	  { "term", "sh", "-c", "story; printf '\\nPlay, back key or hold Power 1 s: back\\n'; read x", NULL } },
 	{ "Doom", "Freedoom", 0xffb02e26u, { "doom", NULL } },
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
@@ -261,29 +262,70 @@ static void draw(void)
 		snprintf(line, sizeof(line), "No iPod files: %s", why);
 		ui_text_c(VW / 2, VH - 12, line, 1, 0xffffb000u);
 	} else {
-		ui_text_c(VW / 2, VH - 12, "Hold Home 2 s: back to the iPod", 1, C_DIM);
+		ui_text_c(VW / 2, VH - 12, "Hold Power 1 s: back here.  Hold Home 2 s: iPod", 1, C_DIM);
 	}
 	ui_flush();
 }
 
+/* Back from any tile: hold Power for 1 second. The launcher keeps its own
+ * copy of the button events while a tile runs (every reader of an input
+ * device gets every event), so this works the same way in every tile
+ * without changing them: the tile's process group gets SIGTERM, then
+ * SIGKILL 1.5 s later if it is still there. Power was chosen because
+ * the iPod has shown its Power presses reach programs started from here
+ * (term's keyboard on/off); Home presses did not (unexplained so far;
+ * buttons.c logs every PMU change for "dmesg | grep buttons"). */
+#define BACK_HOLD_MS 1000
+#define BACK_KILL_MS 1500
+
 static void run(int i, int tty, int ts, int bt)
 {
+	unsigned long power_at = 0, term_at = 0;
+	int killed = 0;
 	pid_t p;
 	int status;
 
 	printf("launcher: %s\n", tiles[i].name);
 	fflush(stdout);
+	ui_drain(bt);
 	p = fork();
 	if (p == 0) {
+		setpgid(0, 0);
 		signal(SIGUSR1, SIG_DFL);
 		signal(SIGUSR2, SIG_DFL);
 		setenv("TERM_HOME_EXITS", "1", 1);
 		execvp(tiles[i].argv[0], (char *const *)tiles[i].argv);
 		_exit(127);
 	}
-	if (p > 0)
-		while (waitpid(p, &status, 0) < 0 && errno == EINTR)
-			;
+	if (p > 0) {
+		setpgid(p, p);
+		for (;;) {
+			struct pollfd pf = { bt, POLLIN, 0 };
+			struct input_event e;
+			pid_t r = waitpid(p, &status, WNOHANG);
+
+			if (r == p || (r < 0 && errno != EINTR))
+				break;
+			poll(&pf, bt >= 0 ? 1 : 0, 50);
+			while (bt >= 0 && read(bt, &e, sizeof(e)) == sizeof(e)) {
+				if (e.type != EV_KEY || e.code != KEY_POWER || e.value == 2)
+					continue;
+				power_at = e.value ? (ui_ms() ? ui_ms() : 1) : 0;
+			}
+			if (power_at && !term_at && ui_ms() - power_at >= BACK_HOLD_MS) {
+				printf("launcher: Power held, closing %s\n", tiles[i].name);
+				fflush(stdout);
+				kill(-p, SIGTERM);
+				kill(p, SIGTERM);
+				term_at = ui_ms() ? ui_ms() : 1;
+			}
+			if (term_at && !killed && ui_ms() - term_at >= BACK_KILL_MS) {
+				kill(-p, SIGKILL);
+				kill(p, SIGKILL);
+				killed = 1;
+			}
+		}
+	}
 	/* back: take the screen again */
 	own_screen();
 	if (tty >= 0)

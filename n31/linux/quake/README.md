@@ -70,13 +70,14 @@ time, so moving and firing at once uses Play for fire.
 | JUMP (top right) | jump (also swims up) | back (Escape) |
 | WPN (bottom middle) | next weapon | |
 | Play/Pause | fire | select |
-| Volume + | jump | "yes" |
-| Volume - | next weapon | "no" |
+| Volume + | jump | up a row; "yes" in a yes/no box |
+| Volume - | next weapon | down a row; "no" in a yes/no box |
 | Power | menu | back out |
 | Home | scores while held; held 2 s: back to the iPod | |
 
 Always run is on (forward speed 400). The game ends from its menu (Quit,
-then Volume + for "yes"); the home screen comes back. At the end the log
+then Volume + for "yes"), or by holding Power for 1 second (the
+launcher closes it); the home screen comes back. At the end the log
 says how many frames were drawn and which controls were used.
 
 ## Memory

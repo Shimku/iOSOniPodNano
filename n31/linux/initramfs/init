@@ -36,8 +36,8 @@ banner() {
     echo "$(uname -sr), $(grep MemTotal /proc/meminfo | tr -s ' ')"
     echo "Hold the iPod sideways, Home on the right."
     echo "Shell: Vol +/-: scroll back, Play: enter, Power:"
-    echo "keyboard on/off, Home or 'back' (top right): home screen."
-    echo "Hold Home 2 s: back to the iPod."
+    echo "keyboard on/off, red 'back' key: home screen."
+    echo "Hold Power 1 s: home screen. Hold Home 2 s: back to the iPod."
     echo "story, doom, quake, music, paint, play, vol, usbserial, bt."
     echo "$IPOD_FILES"
 }

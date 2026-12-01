@@ -51,7 +51,7 @@ static void draw(int starting)
 	ui_rect(0, 0, VW, VH, C_BG);
 	ui_rect(0, 0, VW, 24, C_BAR);
 	ui_text(8, 8, "Sailfish (Nemo)", 1, C_GO, 0);
-	snprintf(line, sizeof(line), "%ld MB free  Home: back", mem_mb());
+	snprintf(line, sizeof(line), "%ld MB free  Hold Power 1 s: back", mem_mb());
 	ui_text(VW - 8 - ui_text_w(line, 1), 8, line, 1, C_DIM, 0);
 	if (starting) {
 		ui_text_c(VW / 2, 60, "Sailfish (Nemo)", 2, C_TEXT);

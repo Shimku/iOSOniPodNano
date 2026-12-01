@@ -356,6 +356,23 @@ static int in_game(void)
 	return key_dest == key_game;
 }
 
+/* Quake's menu state (menu.c: a global enum; same values, same size) */
+extern enum { MS_NONE, MS_MAIN, MS_SP, MS_LOAD, MS_SAVE, MS_MP, MS_SETUP, MS_NET, MS_OPTIONS,
+	      MS_VIDEO, MS_KEYS, MS_HELP, MS_QUIT, MS_SERIAL, MS_MODEM, MS_LAN, MS_GAMEOPT,
+	      MS_SEARCH, MS_SLIST } m_state;
+extern qboolean scr_drawdialog;	/* a yes/no question on screen (screen.c) */
+
+/* Volume +/- in the menus: up and down a row (Play picks it). In the
+ * "quit?" box and in yes/no questions ("start a new game?") Volume +
+ * is yes and Volume - is no: Quit in the main menu, then Volume +, goes
+ * back to the home screen. */
+static int menu_key(int up)
+{
+	if (key_dest == key_menu && m_state != MS_QUIT && !scr_drawdialog)
+		return up ? K_UPARROW : K_DOWNARROW;
+	return up ? 'y' : 'n';
+}
+
 static void cmd(const char *c)
 {
 	Cbuf_AddText((char *)c);
@@ -525,7 +542,7 @@ static void read_input(void)
 			if (in_game() || !d)
 				cmd(d ? "+jump\n" : "-jump\n");
 			if (!in_game() || !d)
-				key(d, 'y');
+				key(d, menu_key(1));
 			break;
 		case KEY_VOLUMEDOWN:
 			if (d && in_game()) {
@@ -533,7 +550,7 @@ static void read_input(void)
 				cmd("impulse 10\n");
 			}
 			if (!in_game() || !d)
-				key(d, 'n');
+				key(d, menu_key(0));
 			break;
 		case KEY_POWER:
 			key(d, K_ESCAPE);

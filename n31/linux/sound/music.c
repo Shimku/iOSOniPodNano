@@ -442,7 +442,7 @@ static void draw_message(const char *a, const char *b)
 	draw_bar("Music", NULL);
 	ui_text_c(VW / 2, 80, a, 2, C_TEXT);
 	ui_text_c(VW / 2, 110, b, 1, C_DIM);
-	ui_text_c(VW / 2, 200, "Home: back", 1, C_DIM);
+	ui_text_c(VW / 2, 200, "Hold Power 1 s: back", 1, C_DIM);
 	ui_flush();
 }
 

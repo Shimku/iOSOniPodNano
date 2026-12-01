@@ -163,7 +163,7 @@ static void draw(int busy)
 	ui_rect(0, 0, VW, VH, C_BG);
 	ui_rect(0, 0, VW, 24, C_BAR);
 	ui_text(8, 8, "Settings", 1, C_TEXT, 0);
-	ui_text(VW - 8 - ui_text_w("Home: back", 1), 8, "Home: back", 1, C_DIM, 0);
+	ui_text(VW - 8 - ui_text_w("Hold Power 1 s: back", 1), 8, "Hold Power 1 s: back", 1, C_DIM, 0);
 
 	/* USB serial console */
 	ui_round(8, 30, VW - 16, 68, 10, C_CARD);

@@ -19,7 +19,7 @@
  * work memory (with the key/value cache) and one layer buffer stay in
  * memory, and each layer's weights are read from flash again for every
  * word (read-only, straight from the read-only FTL, no copies kept in the
- * page cache). As many whole layers as fit under the same 6 MB rule stay
+ * page cache). As many whole layers as fit under the same 3 MB rule stay
  * in memory too and are not read again. The prompt goes through one layer
  * at a time, so each layer is read once for the whole prompt. This is
  * slow (every word reads tens of MB), so Chat never picks a streamed model
@@ -30,7 +30,7 @@
  * Which model: the biggest Tiny LLM model file in /mnt/ipod/Apps/Data/TinyLLM/
  * (the Tiny LLM app's folder on the iPod, read-only) that fits in memory,
  * else the small 260K model built into Linux. "Fits" is the low-memory
- * rule Doom uses: the model file, its work memory and 6 MB to spare must
+ * rule Doom uses: the model file, its work memory and 3 MB to spare must
  * all be free before it is opened (MemAvailable plus the kernel's
  * per-CPU free lists, after dropping cached files, which the kernel could
  * drop anyway). The model is then locked in
@@ -88,7 +88,13 @@
 #define IPOD_DIR  "/mnt/ipod/Apps/Data/TinyLLM"
 #define T21_BUILTIN "/usr/share/tiny21/TINY.BIN"
 #define T21_IPOD    "/mnt/ipod/Apps/Data/Tiny21/TINY.BIN"
-#define SPARE_KB  (6u * 1024u)	/* the low-memory rule: 6 MB left over */
+/* The low-memory rule: 3 MB left over after the model and its work memory.
+ * It was 6 MB (Doom's rule). On the iPod (1 Dec, 62 MB Linux with the
+ * Android and Sailfish tiles) llm saw 41.4 to 42.6 MB free and the 42M
+ * (4-bit table) model needs 37.6 MB, so 6 MB never fitted there. 3 MB
+ * was run in NanoEmu with the free memory held down to the iPod's figure
+ * (tests/chat_mem_emu.py): two full stories, no out-of-memory kill. */
+#define SPARE_KB  (3u * 1024u)
 #define MAXM      16
 
 /* When llm runs in term (on a pseudo terminal), its status lines and
@@ -183,7 +189,8 @@ static void t21_banner(void)
 	       "It answers a short list of facts (places, animals, sums,\n"
 	       "words, jokes). Outside that list it makes answers up.\n"
 	       "Creativity %d (%s). Type: creativity 0 to 9\n"
-	       "Stories: type story model. Home or back: leave.\n",
+	       "Stories: type story model. Leave: red back key\n"
+	       "or hold Power 1 s.\n",
 	       t21_creativity, t21_creativity == 0 ? "surest answers" : "more varied wording");
 	say("llm: Tiny 2.1 is a tiny toy that makes answers up outside its facts\n");
 	if (t21)
@@ -417,7 +424,7 @@ static int no_memory_page(const struct model *m, unsigned long avail_kb)
 	ui_text(16, 124, "Nothing was loaded. Closing other programs or", 1, 0xff8b949eu, VW - 32);
 	ui_text(16, 140, "restarting Linux can free memory.", 1, 0xff8b949eu, VW - 32);
 	ui_text(16, 184, "Play: chat with the small built-in model", 1, 0xffe6edf3u, VW - 32);
-	ui_text(16, 200, "Home: back", 1, 0xffe6edf3u, VW - 32);
+	ui_text(16, 200, "Hold Power 1 s: back", 1, 0xffe6edf3u, VW - 32);
 	ui_flush();
 	for (;;) {
 		struct pollfd p = { bt, POLLIN, 0 };
@@ -1073,7 +1080,7 @@ int main(int argc, char **argv)
 	}
 	printf("\nTiny LLM %s%s. These models write children's stories:\n"
 	       "type a beginning, Play/Enter, and it writes on.\n"
-	       "Empty line: a story from nothing. Home: back.\n"
+	       "Empty line: a story from nothing. Hold Power 1 s: back.\n"
 	       "For the Tiny 2.1 toy chatbot, type: chat model\n", size_name(use, name, sizeof(name)),
 	       streamed ? ", streamed from flash (slow)" : "");
 	if (big) {
