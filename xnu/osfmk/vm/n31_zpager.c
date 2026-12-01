@@ -131,7 +131,7 @@ static uint32_t n31_lz4_compress_4k(const uint8_t *src, uint8_t *dst, uint32_t d
         }
         while (ip + mlen < matchlimit && src[ref + mlen] == src[ip + mlen])
             mlen++;
-match_done:
+match_done:;
 
         uint32_t enc_mlen = mlen - LZ4_MIN_MATCH;
         if (enc_mlen >= 15u) {

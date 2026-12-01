@@ -8,7 +8,11 @@ export CFLAGS_DEVELOPMENTARM = -O0
 export CFLAGS_DEBUGARM = -O0
 export CFLAGS_PROFILEARM = -O0
 
+# N31: bcopyinout.s uses unified syntax (ldmfdgt, ldrtne), so it needs clang's
+# integrated assembler; the old arm "as" in Command Line Tools 14 rejects it.
+ifeq (-arch armv6,$(ARCH_FLAGS_ARM))
 bcopyinout.o_SFLAGS_ADD += -no-integrated-as
+endif
 
 ifeq (-arch armv6,$(ARCH_FLAGS_ARM))
 locore.o_SFLAGS_ADD  += -no-integrated-as
