@@ -1,14 +1,82 @@
 #!/bin/sh
-# PID 1 of the Linux with the Android tile (android-extra's linux.bin).
+# PID 1 of the Linux with the Android and Sailfish tiles.
 # The normal start (initramfs/init, here /init.linux: launcher, serial
-# shell) runs as a child, unchanged. When the Android tile (android.c)
+# shell) runs as a child, unchanged. When the Android or Sailfish tile
 # writes an image path to /tmp/android.go, this stops every Linux program
 # and runs Android's stage 1 (/bin/android-boot, android/rootfs/init),
-# which stays PID 1 and hands over to Android's init with switch_root.
-# Nothing is written to the iPod. Back to the iPod from Android: hold Home
-# for 2 s (the kernel restarts the iPod).
+# which stays PID 1 and hands over to that OS with switch_root.
+# Nothing is written to the iPod. Back to the iPod from Android or
+# Sailfish: hold Home for 2 s (the kernel restarts the iPod).
+#
+# Direct Home-tile boot: if the nanoapp left /mnt/ipod/iOS/.boot-once as
+# "android" or "sailfish", go straight to that OS and do not start the
+# Linux home screen. "linux" or no file: Linux home, as before.
 /bin/busybox --install -s
-mount -t devtmpfs devtmpfs /dev 2>/dev/null   # for the & below (/dev/null); /init.linux mounts it again, harmlessly
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs tmpfs /tmp 2>/dev/null
+mkdir -p /mnt/ipod
+
+pick_android() {
+    # optional path as a second word on .boot-once (Android/android-1.6.sqfs
+    # or just android-1.6.sqfs)
+    if [ -n "$1" ]; then
+        case "$1" in
+            Android/*) [ -f "/mnt/ipod/$1" ] && echo "$1" && return ;;
+            *) [ -f "/mnt/ipod/Android/$1" ] && echo "Android/$1" && return ;;
+        esac
+    fi
+    if [ -f /mnt/ipod/Android/.autostart ]; then
+        n=$(head -n 1 /mnt/ipod/Android/.autostart | tr -d '\r')
+        [ -n "$n" ] || n=
+        case "$n" in
+            "") ;;
+            Android/*) [ -f "/mnt/ipod/$n" ] && echo "$n" && return ;;
+            *) [ -f "/mnt/ipod/Android/$n" ] && echo "Android/$n" && return ;;
+        esac
+    fi
+    n=0
+    found=
+    for f in /mnt/ipod/Android/android-*.sqfs; do
+        [ -f "$f" ] || continue
+        n=$((n + 1))
+        found=${f#/mnt/ipod/}
+    done
+    if [ -f /mnt/ipod/Android/android.sqfs ]; then
+        n=$((n + 1))
+        found=Android/android.sqfs
+    fi
+    [ "$n" = 1 ] && [ -n "$found" ] && echo "$found"
+}
+
+go_os() {
+    IMG=$1
+    echo "boot-once: $IMG: starting, no Linux home" > /dev/hvc0
+    echo "Starting $IMG" > /sys/module/nano7_lcd/parameters/status 2>/dev/null
+    exec /bin/android-boot "$IMG" </dev/console >/dev/console 2>&1
+}
+
+if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null; then
+    if [ -f /mnt/ipod/iOS/.boot-once ]; then
+        line=$(head -n 1 /mnt/ipod/iOS/.boot-once | tr -d '\r')
+        set -- $line
+        cmd=$1
+        path=$2
+        case "$cmd" in
+            android)
+                IMG=$(pick_android "$path")
+                [ -n "$IMG" ] && go_os "$IMG"
+                # several images and no default: Linux home, then the Android list
+                ;;
+            sailfish)
+                [ -f /mnt/ipod/Sailfish/sailfish.sqfs ] && go_os Sailfish/sailfish.sqfs
+                ;;
+        esac
+    fi
+    umount /mnt/ipod 2>/dev/null
+fi
+
 trap 'reboot -f' TERM
 trap 'poweroff -f' USR2
 /init.linux &
