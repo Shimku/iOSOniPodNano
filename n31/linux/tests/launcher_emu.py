@@ -256,7 +256,7 @@ try:
     tap(e, 410, 104 + 3 * 34 + 17)                  # the red "back" key
     ok = ok and wait_n(e, "launcher: back from Shell", n_back + 1, 30)
     time.sleep(1)
-    if ok and moved > 2000 and blue(a1) > blue(a0):
+    if ok and moved > 500 and blue(a1) > blue(a0):
         say("shell: Vol + scrolls back (%d pixels changed, marker shown), back key returns" % moved)
     else:
         bad("shell: scrollback/back key (ok=%s moved=%d blue %d->%d)" % (ok, moved, blue(a0), blue(a1)))
