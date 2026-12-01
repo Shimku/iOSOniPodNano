@@ -83,9 +83,15 @@ TKMAKE  := $(MAKE) -C $(AKSRC) O=$(TKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JO
            KBUILD_BUILD_USER=nano7 KBUILD_BUILD_HOST=linux-android \
            KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
 
+# The Linux home has no Android or Sailfish row: the Android and Sailfish
+# Home tiles (NanoApps apps/ios) start them directly through the boot slot
+# (pack_linux.py, shim.c, android/tile/init). OS_ROWS=1 puts the rows back
+# (tests/android_tile_emu.py --rows).
+OS_ROWS ?= 0
+
 $(TOUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	mkdir -p $(TOUT)
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -DANDROID_TILE -I$(OUT) -Isound -o $@ $<
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra $(if $(filter 1,$(OS_ROWS)),-DANDROID_TILE) -I$(OUT) -Isound -o $@ $<
 	$(CROSS)strip $@
 $(TOUT)/android: android/tile/android.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	mkdir -p $(TOUT)

@@ -31,9 +31,11 @@ TINY_URL      := https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da7698e
 TINY_SHA256   := stories260K.bin:b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696 \
                  tok512.bin:037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312
 TLLM_DIR      := $(OUT)/tinyllm
-# Tiny 2.1 (WollyMonjac/Tiny-2.1). The weight file is not in git;
-# point TINY21_BIN at a copy of dos/TINY.BIN whose SHA-256 matches.
-TINY21_BIN    ?= /var/tmp/nano/chat-work/src/Tiny-2.1/dos/TINY.BIN
+# Tiny 2.1 (WollyMonjac/Tiny-2.1, MIT). The weight file is not in git: it is
+# downloaded at build time from a fixed commit and checked, like the other
+# models; TINY21_BIN can point at a local copy whose SHA-256 matches.
+TINY21_URL    := https://raw.githubusercontent.com/WollyMonjac/Tiny-2.1/49348445661ffc9106f243afb4eafe499a51e286/dos/TINY.BIN
+TINY21_BIN    ?= $(DL)/tiny21/TINY.BIN
 TINY21_SHA256 := 4b603237070ad9084433537bf8d6c7470d0fc583e6a4f1f03c00cd17264e7095
 
 # Doom: doomgeneric (GPL-2.0) at a fixed commit, and the Freedoom 0.13.0
@@ -190,6 +192,10 @@ TLLM_FLAGS_neon  := -mfloat-abi=softfp -mfpu=neon-vfpv4
 $(OUT)/tllm-%.o: $(OUT)/tinyllm-emb4/tllm.c $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -c -O2 -ffp-contract=off -Wall -Wextra $(TLLM_FLAGS_$*) \
 	  $(if $(filter plain,$*),,$(call TLLM_RENAME,$*)) -I$(OUT)/tinyllm-emb4 -o $@ $<
+
+$(DL)/tiny21/TINY.BIN:
+	mkdir -p $(DL)/tiny21
+	curl -fsSL --retry 3 -o $@.part $(TINY21_URL) && mv $@.part $@
 
 $(OUT)/TINY.BIN: $(TINY21_BIN)
 	echo "$(TINY21_SHA256)  $(TINY21_BIN)" | sha256sum -c -

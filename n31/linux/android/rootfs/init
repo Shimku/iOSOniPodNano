@@ -75,11 +75,13 @@ say "storage read-ahead ${RA} KB, swappiness $(cat /proc/sys/vm/swappiness)"
 # for here, for Android only. An empty file Android/noboost on the iPod (made
 # in Finder) keeps 342 MHz.
 BOOST=/sys/module/nano7_cpufreq/parameters/ios_boost
+# The clock is read from the register (cpuinfo_cur_freq): ios_boost switches
+# it directly, so scaling_cur_freq (cpufreq's own record) would still say 342.
 if [ -e /mnt/ipod/Android/noboost ] || [ "$(arg android.boost)" = 0 ]; then
-    say "CPU stays at $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz (Android/noboost)"
+    say "CPU stays at $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null || echo 0) / 1000)) MHz (Android/noboost)"
 elif [ -w $BOOST ]; then
     echo 1 > $BOOST
-    say "CPU $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
+    say "CPU $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
 fi
 say "$(cat /lower/android.release 2>/dev/null) from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
 say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
@@ -228,7 +230,7 @@ if [ "$(arg android.status)" != 0 ] && [ -w $ST ]; then
 B=/ram/bin/busybox; ST=/ram/sys/module/nano7_lcd/parameters/status; P=/ram/proc
 REL=$1; t=0; home=0; n=0
 read -r t0 r < $P/uptime; t0=${t0%%.*}
-read -r cpu < /ram/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null
+read -r cpu < /ram/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null
 cpu=${cpu:+$((cpu / 1000)) MHz}; cpu=${cpu:-? MHz}
 while [ $t -lt 1200 ]; do
     a=0; st=0; sf=0

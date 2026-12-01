@@ -23,8 +23,11 @@
  *    whether it touches other dividers at the same time) is not known.
  *
  * So this driver is careful:
- *  - It always reports the current clock (scaling_cur_freq,
- *    cpuinfo_cur_freq), read from the register.
+ *  - cpuinfo_cur_freq is always the current clock, read from the
+ *    register. scaling_cur_freq is cpufreq's own record: ios_boost below
+ *    changes the register directly, so until cpuinfo_cur_freq is read once
+ *    (which brings the record up to date), scaling_cur_freq still shows
+ *    the old clock.
  *  - It changes the clock only after "echo 1 >
  *    /sys/module/nano7_cpufreq/parameters/enable"; until then every change
  *    is refused. The default governor is "userspace", which changes

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Android from the launcher tile, in NanoEmu, and what a person can do
-with it: android-extra's linux.bin (make android-tile) with the images
-in Android/ on a test flash volume.
+"""Android started the way the Android Home tile starts it, in NanoEmu, and
+what a person can do with it: the tile linux.bin (make android-tile, or
+sailfish-tile with --bundle) with the images in Android/ on a test flash
+volume.
 
   tests/android_tile_emu.py REL AOUT QEMU [--level off|bt] [--imgs DIR] [--minutes N] [--quick]
+      [--bundle FILE] [--rows]
 
 Steps (screenshots in AOUT/tile-test-REL-LEVEL/shots, results in result.json):
- 1 Linux's home screen with the Android tile (11 tiles); tap Android:
-   the list of images; tap REL; Start.
+ 1 The Home tile's start: "android Android/android-REL.sqfs" goes into the
+   bundle's boot slot (tests/n7slot.py, as the iOS app does after its CRC
+   check), and Linux's PID 1 must go straight to Android with no Linux home.
+   --rows instead taps the Linux home's Android row, list and Start (only
+   for a launcher built with OS_ROWS=1).
  2 Android boots from the image (times, free memory as in android_emu.py).
  3 Buttons: Play = Menu (a menu opens), Power = Back (it closes),
    Volume + (Android's volume panel and its beep through /dev/eac ->
@@ -30,7 +35,10 @@ LV = opt("--level", "off")
 IMGS = os.path.abspath(opt("--imgs", AOUT))
 MINUTES = float(opt("--minutes", "6"))
 QUICK = "--quick" in sys.argv
+ROWS = "--rows" in sys.argv
 T = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, T)
+import n7slot  # noqa: E402
 W = os.path.join(AOUT, "tile-test-%s-%s" % (REL, LV))
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
@@ -245,32 +253,48 @@ def fg(e):
     return ""
 
 
-bundle = os.path.join(AOUT, "linux-tile.bin" if LV == "off" else "linux-tile-bt.bin")
+bundle = os.path.abspath(opt("--bundle", os.path.join(AOUT, "linux-tile.bin" if LV == "off" else "linux-tile-bt.bin")))
+if not ROWS:
+    # what the Android Home tile does: the image goes into the boot slot
+    b = n7slot.write_target(bytearray(open(bundle, "rb").read()), "android Android/android-%s.sqfs" % REL)
+    bundle = os.path.join(W, "linux-slot.bin")
+    open(bundle, "wb").write(b)
 e = Emu(bundle)
 try:
-    ok = e.wait(r"launcher: ready", 60)
-    time.sleep(2)
-    e.shot("01-linux-home")
-    step("linux_home", ok, "launcher ready at %.0f s" % e.t())
-    v = e.run("grep MemAvailable /proc/meminfo", 20) or []   # Linux side: busybox grep
-    R["linux_free"] = " ".join(l.strip() for l in v if "MemAvailable" in l)
-    say("Linux launcher: " + R["linux_free"])
-    e.tap(149 + 67, 176 + 24)                     # the Android tile (4th row, middle)
-    ok = e.wait(r"android: \d+ image", 15)
-    time.sleep(1)
-    e.shot("02-android-list")
-    m = re.search(r"android: (\d+) image", e.text())
-    step("tile_list", ok and m and int(m.group(1)) == len(imgs), "%s image(s) listed, %d on the volume" % (m.group(1) if m else "?", len(imgs)))
-    i = imgs.index("android-%s.sqfs" % REL)
-    e.tap(200, 30 + i * 26 + 12)
-    time.sleep(1)
-    e.shot("03-selected")
-    e.tap(292 + 66, 190 + 20)                     # Start
-    t_start = e.t()
-    ok = e.wait(r"android-tile: Android/android-%s\.sqfs" % re.escape(REL), 15)
-    time.sleep(0.5)
-    e.shot("04-starting")
-    step("tile_start", ok, "PID 1 got the image at %.0f s" % e.t())
+    if ROWS:
+        ok = e.wait(r"launcher: ready", 60)
+        time.sleep(2)
+        e.shot("01-linux-home")
+        step("linux_home", ok, "launcher ready at %.0f s" % e.t())
+        v = e.run("grep MemAvailable /proc/meminfo", 20) or []   # Linux side: busybox grep
+        R["linux_free"] = " ".join(l.strip() for l in v if "MemAvailable" in l)
+        say("Linux launcher: " + R["linux_free"])
+        e.tap(149 + 67, 176 + 24)                     # the Android tile (4th row, middle)
+        ok = e.wait(r"android: \d+ image", 15)
+        time.sleep(1)
+        e.shot("02-android-list")
+        m = re.search(r"android: (\d+) image", e.text())
+        step("tile_list", ok and m and int(m.group(1)) == len(imgs), "%s image(s) listed, %d on the volume" % (m.group(1) if m else "?", len(imgs)))
+        i = imgs.index("android-%s.sqfs" % REL)
+        e.tap(200, 30 + i * 26 + 12)
+        time.sleep(1)
+        e.shot("03-selected")
+        e.tap(292 + 66, 190 + 20)                     # Start
+        t_start = e.t()
+        ok = e.wait(r"android-tile: Android/android-%s\.sqfs" % re.escape(REL), 15)
+        time.sleep(0.5)
+        e.shot("04-starting")
+        step("tile_start", ok, "PID 1 got the image at %.0f s" % e.t())
+    else:
+        ok = e.wait(r"nano7-boot: Android/android-%s\.sqfs: starting, no Linux home" % re.escape(REL), 60)
+        t_start = e.t()
+        shim = re.search(r"\[linux-shim\] boot target: (.*)", e.text())
+        step("slot_shim", bool(shim) and shim.group(1).strip() == "android Android/android-%s.sqfs" % REL,
+             "shim read: %s" % (shim.group(1).strip() if shim else "nothing"))
+        time.sleep(0.5)
+        e.shot("01-starting")
+        step("slot_start", ok and "launcher: ready" not in e.text(),
+             "PID 1 went to Android at %.0f s, no Linux home" % e.t())
     home = e.wait(r"Displayed (activity )?com\.android\.launcher", MINUTES * 60)
     t_home = e.t()
     marks = {}

@@ -17,7 +17,7 @@ SQ, BIN, Q, W = (os.path.abspath(a) for a in sys.argv[1:5])
 opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 MINUTES = float(opt("--minutes", "8"))
 SCRIPT = opt("--script", None)
-T = "/workspace/ios-nano-android/n31/linux/tests"
+T = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"

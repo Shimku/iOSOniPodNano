@@ -1,7 +1,7 @@
 # Sailfish (Nemo) on the nano (sailfish/README.md).
 # The Linux with the Android and Sailfish tiles: android-tile's linux.bin
 # (Android's kernel parts: squashfs, overlay, zram, binder) with the
-# launcher built with -DANDROID_TILE -DSAILFISH_TILE and /bin/sailfish
+# launcher (with -DANDROID_TILE -DSAILFISH_TILE only for OS_ROWS=1, see android.mk) and /bin/sailfish
 # (sailfish/tile/sailfish.c). Sailfish uses Android's PID 1 and stage 1
 # unchanged (android/tile/init, android/rootfs/init): the Sailfish tile
 # writes Sailfish/sailfish.sqfs to /tmp/android.go.
@@ -19,7 +19,7 @@ SKMAKE  := $(MAKE) -C $(AKSRC) O=$(SKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JO
 
 $(SOUT)/launcher: initramfs/launcher.c initramfs/ui.h sound/nanosnd.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	mkdir -p $(SOUT)
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -DANDROID_TILE -DSAILFISH_TILE -I$(OUT) -Isound -o $@ $<
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra $(if $(filter 1,$(OS_ROWS)),-DANDROID_TILE -DSAILFISH_TILE) -I$(OUT) -Isound -o $@ $<
 	$(CROSS)strip $@
 $(SOUT)/sailfish: sailfish/tile/sailfish.c initramfs/ui.h $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
 	mkdir -p $(SOUT)

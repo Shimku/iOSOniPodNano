@@ -1,35 +1,44 @@
 #!/bin/sh
 # PID 1 of the Linux with the Android and Sailfish tiles.
-# The normal start (initramfs/init, here /init.linux: launcher, serial
-# shell) runs as a child, unchanged. When the Android or Sailfish tile
-# writes an image path to /tmp/android.go, this stops every Linux program
-# and runs Android's stage 1 (/bin/android-boot, android/rootfs/init),
-# which stays PID 1 and hands over to that OS with switch_root.
-# Nothing is written to the iPod. Back to the iPod from Android or
-# Sailfish: hold Home for 2 s (the kernel restarts the iPod).
 #
-# Direct Home-tile boot: if the nanoapp left /mnt/ipod/iOS/.boot-once as
-# "android" or "sailfish", go straight to that OS and do not start the
-# Linux home screen. "linux" or no file: Linux home, as before.
+# Direct start from the iPod's Home Screen: the Android, Sailfish and Linux
+# tiles (NanoApps apps/ios, BOOT_TARGET) say what to start in memory, not
+# in a file: the iOS app writes "N7BOOT:<os> [image]" into the bundle's boot
+# slot, and shim.c copies it into the device tree, which Linux shows as
+# /sys/firmware/devicetree/base/chosen/nano7,boot:
+#   android Android/android-1.6.sqfs   that image, no Linux home
+#   android                            Android/.autostart, or the only image
+#   sailfish                           Sailfish/sailfish.sqfs, no Linux home
+#   linux, or nothing                  the Linux home, as before
+# Nothing is written to the iPod and nothing is left behind for the next
+# start. If the chosen image is missing, the Linux home comes up and says so
+# in the status lines.
+#
+# The Linux home (initramfs/init, here /init.linux: launcher, serial shell)
+# runs as a child, unchanged. If a launcher tile writes an image path to
+# /tmp/android.go, this stops every Linux program and runs stage 1
+# (/bin/android-boot, android/rootfs/init), which stays PID 1 and hands over
+# to that OS with switch_root. Back to the iPod from Android or Sailfish:
+# hold Home for 2 s (the kernel restarts the iPod).
 /bin/busybox --install -s
 mount -t proc proc /proc 2>/dev/null
 mount -t sysfs sysfs /sys 2>/dev/null
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mount -t tmpfs tmpfs /tmp 2>/dev/null
 mkdir -p /mnt/ipod
+ST=/sys/module/nano7_lcd/parameters/status
 
 pick_android() {
-    # optional path as a second word on .boot-once (Android/android-1.6.sqfs
-    # or just android-1.6.sqfs)
+    # a path from the tile (Android/android-1.6.sqfs or android-1.6.sqfs)
     if [ -n "$1" ]; then
         case "$1" in
             Android/*) [ -f "/mnt/ipod/$1" ] && echo "$1" && return ;;
             *) [ -f "/mnt/ipod/Android/$1" ] && echo "Android/$1" && return ;;
         esac
+        return
     fi
     if [ -f /mnt/ipod/Android/.autostart ]; then
         n=$(head -n 1 /mnt/ipod/Android/.autostart | tr -d '\r')
-        [ -n "$n" ] || n=
         case "$n" in
             "") ;;
             Android/*) [ -f "/mnt/ipod/$n" ] && echo "$n" && return ;;
@@ -38,54 +47,59 @@ pick_android() {
     fi
     n=0
     found=
-    for f in /mnt/ipod/Android/android-*.sqfs; do
+    for f in /mnt/ipod/Android/android-*.sqfs /mnt/ipod/Android/android.sqfs; do
         [ -f "$f" ] || continue
         n=$((n + 1))
         found=${f#/mnt/ipod/}
     done
-    if [ -f /mnt/ipod/Android/android.sqfs ]; then
-        n=$((n + 1))
-        found=Android/android.sqfs
-    fi
-    [ "$n" = 1 ] && [ -n "$found" ] && echo "$found"
+    [ "$n" = 1 ] && echo "$found"
 }
 
 go_os() {
-    IMG=$1
-    echo "boot-once: $IMG: starting, no Linux home" > /dev/hvc0
-    echo "Starting $IMG" > /sys/module/nano7_lcd/parameters/status 2>/dev/null
-    exec /bin/android-boot "$IMG" </dev/console >/dev/console 2>&1
+    echo "nano7-boot: $1: starting, no Linux home" > /dev/hvc0
+    echo "Starting $1" > $ST 2>/dev/null
+    exec /bin/android-boot "$1" </dev/console >/dev/console 2>&1
 }
 
-if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null; then
-    if [ -f /mnt/ipod/iOS/.boot-once ]; then
-        line=$(head -n 1 /mnt/ipod/iOS/.boot-once | tr -d '\r')
-        set -- $line
-        cmd=$1
-        path=$2
-        case "$cmd" in
-            android)
+target=$(tr -d '\000' < /sys/firmware/devicetree/base/chosen/nano7,boot 2>/dev/null)
+target=${target#N7BOOT:}
+set -- $target
+what=$1
+path=$2
+echo "nano7-boot: target '${what:-linux}' ${path:+image $path}" > /dev/hvc0
+missing=
+case "$what" in
+    android|sailfish)
+        if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null; then
+            if [ "$what" = android ]; then
                 IMG=$(pick_android "$path")
                 [ -n "$IMG" ] && go_os "$IMG"
-                # several images and no default: Linux home, then the Android list
-                ;;
-            sailfish)
+                missing="Android: ${path:-no image chosen} not found"
+            else
                 [ -f /mnt/ipod/Sailfish/sailfish.sqfs ] && go_os Sailfish/sailfish.sqfs
-                ;;
-        esac
-    fi
-    umount /mnt/ipod 2>/dev/null
-fi
+                missing="Sailfish: Sailfish/sailfish.sqfs not found"
+            fi
+            umount /mnt/ipod 2>/dev/null
+        else
+            missing="$what: the iPod's disk is not readable (no map)"
+        fi
+        echo "nano7-boot: $missing; Linux home instead" > /dev/hvc0
+        ;;
+esac
 
 trap 'reboot -f' TERM
 trap 'poweroff -f' USR2
 /init.linux &
+if [ -n "$missing" ]; then
+    ( sleep 4; echo "$missing|Linux home instead" > $ST 2>/dev/null
+      sleep 20; echo "" > $ST 2>/dev/null ) &
+fi
 while :; do
     sleep 1
     [ -s /tmp/android.go ] && IMG=$(cat /tmp/android.go) && [ -n "$IMG" ] && break
 done
 echo "android-tile: $IMG: stopping Linux programs" > /dev/hvc0
-echo "Android: $IMG|stopping the Linux programs" > /sys/module/nano7_lcd/parameters/status 2>/dev/null
+echo "Android: $IMG|stopping the Linux programs" > $ST 2>/dev/null
 kill -TERM -1 2>/dev/null
 sleep 1
 kill -KILL -1 2>/dev/null

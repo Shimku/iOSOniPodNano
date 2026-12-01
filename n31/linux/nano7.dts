@@ -21,6 +21,15 @@
 	chosen {
 		bootargs = "earlycon console=tty0 console=hvc0 rdinit=/init panic=10 oops=panic";
 		stdout-path = "serial0";
+		/* Home tiles: shim.c copies "N7BOOT:<os> [image]" here from the
+		 * bundle's boot slot (pack_linux.py); left as is, it means the Linux
+		 * home (android/tile/init). 96 bytes: the tag, then zeros. */
+		nano7,boot = [4e 37 42 4f 4f 54 3a 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00];
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
