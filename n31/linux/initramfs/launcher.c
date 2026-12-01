@@ -52,7 +52,7 @@ static const struct tile tiles[] = {
 	{ "Doom", "Freedoom", 0xffb02e26u, { "doom", NULL } },
 	{ "Music", "iPod songs", 0xffd9480fu, { "music", NULL } },
 	{ "Paint", "draw", 0xff1f6feb, { "paint", NULL } },
-	{ "Chat", "bigger stories", 0xff0f7b6cu, { "term", "llm", NULL } },
+	{ "Chat", "questions + stories", 0xff0f7b6cu, { "term", "llm", NULL } },
 	{ "Quake", "LibreQuake", 0xff7a4a1eu, { "quake", NULL } },
 	{ "ScummVM", "adventures", 0xff2c5d8au, { "scummvm", NULL } },
 	{ "GBA", "Game Boy Adv.", 0xff6a3fa0u, { "gba", NULL } },

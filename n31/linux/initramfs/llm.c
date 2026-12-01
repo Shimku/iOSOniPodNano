@@ -81,10 +81,13 @@
 #include <unistd.h>
 
 #include "tllm.h"
+#include "tiny21.h"
 #include "ui.h"
 
 #define BUILTIN   "/usr/share/tinyllm/model.bin"
 #define IPOD_DIR  "/mnt/ipod/Apps/Data/TinyLLM"
+#define T21_BUILTIN "/usr/share/tiny21/TINY.BIN"
+#define T21_IPOD    "/mnt/ipod/Apps/Data/Tiny21/TINY.BIN"
 #define SPARE_KB  (6u * 1024u)	/* the low-memory rule: 6 MB left over */
 #define MAXM      16
 
@@ -106,6 +109,129 @@ static void say(const char *fmt, ...)
 		vdprintf(con, fmt, ap);
 		va_end(ap);
 	}
+}
+
+/* Tiny 2.1 (question in, reply out). Default when Chat is opened. Story
+ * models are still here: type "story model". */
+static Tiny21 *t21;
+static char t21_path[300];
+static int t21_mode = 1;	/* interactive Chat starts on Tiny 2.1 if it loaded */
+static int t21_creativity;	/* 0 = greedy, the default */
+
+static void t21_letter(int c, void *user)
+{
+	char b[2] = { (char)c, 0 };
+
+	(void)user;
+	say("%s", b);
+}
+
+static int open_tiny21(void)
+{
+	char err[200];
+	const char *paths[] = { T21_IPOD, T21_BUILTIN, NULL };
+	int i;
+
+	if (t21)
+		return 0;
+	for (i = 0; paths[i]; i++) {
+		t21 = tiny21_open_file(paths[i], err, sizeof(err));
+		if (t21) {
+			snprintf(t21_path, sizeof(t21_path), "%s", paths[i]);
+			tiny21_set_creativity(t21, t21_creativity);
+			return 0;
+		}
+		if (err[0] && access(paths[i], F_OK) == 0)
+			say("llm: Tiny 2.1 file %s not used: %s\n", paths[i], err);
+	}
+	say("llm: Tiny 2.1 not loaded: %s\n", err[0] ? err : "no file");
+	return -1;
+}
+
+static void close_tiny21(void)
+{
+	tiny21_close(t21);
+	t21 = NULL;
+	t21_path[0] = 0;
+}
+
+static void answer_tiny21(const char *line)
+{
+	char q[T21_MAXQ + 1], out[T21_CTX + 1];
+	double secs = 0, first = 0;
+	int n;
+
+	if (!t21)
+		return;
+	if (!tiny21_clean(line, q, sizeof(q)))
+		return;
+	printf("\n");
+	tiny21_set_creativity(t21, t21_creativity);
+	n = tiny21_think(t21, q, out, sizeof(out), t21_letter, NULL, &secs, &first);
+	if (n < 0) {
+		say("\nllm: Tiny 2.1 failed to answer\n");
+		return;
+	}
+	say("\n[%d letters, %.1f letters/s; first letter after %.2f s]\n", n,
+	    secs > 0 && n > 1 && (secs - first) > 0 ? (n - 1) / (secs - first) :
+	    (secs > 0 && n > 0 ? n / secs : 0.0), first);
+}
+
+static void t21_banner(void)
+{
+	printf("\nTiny 2.1: a tiny toy. Type a question, then Play/Enter.\n"
+	       "It answers a short list of facts (places, animals, sums,\n"
+	       "words, jokes). Outside that list it makes answers up.\n"
+	       "Creativity %d (%s). Type: creativity 0 to 9\n"
+	       "Stories: type story model. Home or back: leave.\n",
+	       t21_creativity, t21_creativity == 0 ? "surest answers" : "more varied wording");
+	say("llm: Tiny 2.1 is a tiny toy that makes answers up outside its facts\n");
+	if (t21)
+		say("llm: Tiny 2.1 ready (%d wide, %d layers, %s, %zu KB file + %zu KB work)\n",
+		    tiny21_dim(t21), tiny21_layers(t21), t21_path,
+		    (tiny21_file_bytes(t21) + 1023) / 1024,
+		    (tiny21_work_bytes(t21) + 1023) / 1024);
+	if (con >= 0)
+		dprintf(con, "llm: ready\n");
+}
+
+static int t21_command(const char *line)
+{
+	int c;
+
+	if (!strcasecmp(line, "story model") || !strcasecmp(line, "stories") ||
+	    !strcasecmp(line, "small model") || !strcasecmp(line, "big model"))
+		return 0;	/* handled by the story-model loop, if that mode is on */
+	if (!strcasecmp(line, "chat model") || !strcasecmp(line, "tiny 2.1") ||
+	    !strcasecmp(line, "tiny21") || !strcasecmp(line, "tiny model")) {
+		if (!t21 && open_tiny21()) {
+			printf("Tiny 2.1 is not available.\n");
+			return 1;
+		}
+		t21_mode = 1;
+		tiny21_set_creativity(t21, t21_creativity);
+		printf("\nBack to Tiny 2.1.\n");
+		t21_banner();
+		return 1;
+	}
+	if (!strncasecmp(line, "creativity", 10)) {
+		const char *s = line + 10;
+
+		while (*s == ' ' || *s == '=')
+			s++;
+		if (*s >= '0' && *s <= '9' && s[1] == 0) {
+			c = *s - '0';
+			t21_creativity = c;
+			if (t21)
+				tiny21_set_creativity(t21, c);
+			printf("Creativity %d (%s).\n", c,
+			       c == 0 ? "surest answers" : "more varied wording");
+			return 1;
+		}
+		printf("Type: creativity 0 to 9  (0 is the surest answers).\n");
+		return 1;
+	}
+	return 0;
 }
 
 struct model {
@@ -770,7 +896,7 @@ static void speed_note(const struct model *m, int n_res)
 
 int main(int argc, char **argv)
 {
-	struct model ms[MAXM], builtin, *use = NULL, *big = NULL, *small;
+	struct model ms[MAXM], builtin, *use = NULL, *big = NULL, *small = NULL;
 	const char *want = NULL, *once = NULL, *want_eng = NULL;
 	unsigned long avail;
 	char name[32], line[400];
@@ -803,9 +929,21 @@ int main(int argc, char **argv)
 			trace = 1;
 		else if (!strcmp(argv[i], "-n") && i + 1 < argc)
 			max_new = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-T") && i + 1 < argc) {
+			i++;
+			if (!strcmp(argv[i], "tiny21") || !strcmp(argv[i], "chat"))
+				t21_mode = 1;
+			else if (!strcmp(argv[i], "stories") || !strcmp(argv[i], "story"))
+				t21_mode = 0;
+			else {
+				fprintf(stderr, "llm: -T wants tiny21 or stories\n");
+				return 2;
+			}
+		} else if (!strcmp(argv[i], "-c") && i + 1 < argc)
+			t21_creativity = atoi(argv[++i]);
 		else {
 			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]"
-				" [-S] [-R N] [-a] [-b] [-n N] [-v]\n");
+				" [-S] [-R N] [-a] [-b] [-n N] [-v] [-T tiny21|stories] [-c 0-9]\n");
 			return 2;
 		}
 	}
@@ -819,6 +957,16 @@ int main(int argc, char **argv)
 		con = open("/dev/console", O_WRONLY | O_NOCTTY);
 	drop_caches();
 	avail = mem_available_kb();
+	if (open_tiny21())
+		t21_mode = 0;
+	if (t21 && seed)
+		tiny21_set_seed(t21, seed);
+	if (t21)
+		tiny21_set_creativity(t21, t21_creativity);
+	/* -m or -p without -T tiny21 keeps the old story-model path so the
+	 * existing Chat tests still work. Interactive Chat starts on Tiny 2.1. */
+	if ((want || once) && t21_mode != 1)
+		t21_mode = 0;
 	if (probe(BUILTIN, &builtin))
 		builtin.path[0] = 0;
 	if (want) {
@@ -832,6 +980,13 @@ int main(int argc, char **argv)
 	}
 	if (list) {
 		printf("memory available: %lu KB; rule: model + work + %u KB\n", avail, SPARE_KB);
+		if (t21)
+			printf("Tiny 2.1 %s: file %zu KB + work %zu KB = %zu KB: fits (chat, default in Chat)\n",
+			       t21_path, (tiny21_file_bytes(t21) + 1023) / 1024,
+			       (tiny21_work_bytes(t21) + 1023) / 1024,
+			       (tiny21_file_bytes(t21) + tiny21_work_bytes(t21) + 1023) / 1024);
+		else
+			printf("Tiny 2.1: not loaded\n");
 		for (int i = 0; i < n; i++) {
 			printf("%-5s %s: file %u KB + work %u KB = %lu KB: %s\n", size_name(&ms[i], name, sizeof(name)),
 			       ms[i].path, ms[i].info.file_bytes / 1024, ms[i].info.work_bytes / 1024, ms[i].need_kb,
@@ -855,56 +1010,80 @@ int main(int argc, char **argv)
 			say("llm: skipping the %s model %s: needs %lu KB + %u KB, %lu KB available\n",
 			       size_name(&ms[i], name, sizeof(name)), ms[i].path, ms[i].need_kb, SPARE_KB, avail);
 	}
+	/* one-shot Tiny 2.1 does not load a story model */
+	if (once && t21_mode && t21) {
+		printf("%s", once);
+		say("%s", once);
+		answer_tiny21(once);
+		close_tiny21();
+		return 0;
+	}
 	if (!use && n) {
 		/* name the smallest one: it is the nearest to fitting */
 		say("llm: not enough memory for %s (needs %lu KB + %u KB to spare, %lu KB available)\n",
 		    ms[n - 1].path, ms[n - 1].need_kb, SPARE_KB, avail);
-		if (once || !no_memory_page(&ms[n - 1], avail))
+		if (t21 && t21_mode && !once && !want) {
+			/* Chat still opens Tiny 2.1; stories can still try the built-in later */
+			say("llm: story models do not fit; Tiny 2.1 still runs\n");
+		} else if (once || !no_memory_page(&ms[n - 1], avail))
 			return 3;
 	}
 	if (!use) {
-		if (!builtin.path[0])
+		if (t21 && t21_mode && !once && !want) {
+			/* continue without a story model; "story model" can still try the built-in */
+		} else if (!builtin.path[0]) {
 			return 1;
-		use = &builtin;
+		} else {
+			use = &builtin;
+		}
 	}
 	/* Chat never picks a streamed model by itself; it offers the biggest
 	 * one that fits streamed, if it is bigger than the one in use (of two
 	 * files of the same model, the one with less to read per word) */
-	for (int i = 0; i < n && !want; i++)
-		if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
-		    ms[i].params > use->params && (!big || ms[i].params > big->params ||
-		    (ms[i].params == big->params && ms[i].layer_kb < big->layer_kb)))
-			big = &ms[i];
-	if (streamed) {
-		speed_note(use, stream_res(use, avail, res_cap));
-		if (open_stream(use, stream_res(use, avail, res_cap)))
+	if (use) {
+		for (int i = 0; i < n && !want; i++)
+			if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
+			    ms[i].params > use->params && (!big || ms[i].params > big->params ||
+			    (ms[i].params == big->params && ms[i].layer_kb < big->layer_kb)))
+				big = &ms[i];
+		if (streamed) {
+			speed_note(use, stream_res(use, avail, res_cap));
+			if (open_stream(use, stream_res(use, avail, res_cap)))
+				return 1;
+		} else if (open_model(use)) {
 			return 1;
-	} else if (open_model(use)) {
-		return 1;
+		}
+		small = use;
+		say("llm: Tiny LLM %s (%u x %u layers, %s%s), %lu KB available before loading\n",
+		       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path,
+		       streamed ? ", streamed" : "", avail);
+		say("llm: engine %s (%s)\n", eng->name, eng->what);
+		say("llm: memory available now %lu KB\n", mem_available_kb());
 	}
-	small = use;
-	say("llm: Tiny LLM %s (%u x %u layers, %s%s), %lu KB available before loading\n",
-	       size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path,
-	       streamed ? ", streamed" : "", avail);
-	say("llm: engine %s (%s)\n", eng->name, eng->what);
-	say("llm: memory available now %lu KB\n", mem_available_kb());
 	if (once) {
 		printf("%s", once);
 		answer(once, use);
 		return 0;
 	}
+	if (big)
+		say("llm: offering %s, streamed (type \"big model\" after \"story model\")\n", big->path);
+	if (t21_mode && t21) {
+		t21_banner();
+		goto chat_loop;
+	}
 	printf("\nTiny LLM %s%s. These models write children's stories:\n"
 	       "type a beginning, Play/Enter, and it writes on.\n"
-	       "Empty line: a story from nothing. Home: back.\n", size_name(use, name, sizeof(name)),
+	       "Empty line: a story from nothing. Home: back.\n"
+	       "For the Tiny 2.1 toy chatbot, type: chat model\n", size_name(use, name, sizeof(name)),
 	       streamed ? ", streamed from flash (slow)" : "");
 	if (big) {
 		printf("\nAlso here: the %s model. It does not fit in memory, so it\n"
 		       "is read from flash for every word: much slower.\n"
 		       "To use it, type: big model\n", size_name(big, name, sizeof(name)));
-		say("llm: offering %s, streamed (type \"big model\")\n", big->path);
 	}
 	if (con >= 0)
 		dprintf(con, "llm: ready\n");
+chat_loop:
 	for (;;) {
 		size_t k;
 
@@ -916,6 +1095,38 @@ int main(int argc, char **argv)
 		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r'))
 			line[--k] = 0;
 		say("%s", line);
+		if (t21 && (!strcasecmp(line, "chat model") || !strcasecmp(line, "tiny 2.1") ||
+		    !strcasecmp(line, "tiny21") || !strcasecmp(line, "tiny model") ||
+		    !strncasecmp(line, "creativity", 10))) {
+			if (t21_command(line))
+				continue;
+		}
+		if (t21 && t21_mode && (!strcasecmp(line, "story model") || !strcasecmp(line, "stories"))) {
+			if (!use) {
+				if (!builtin.path[0] || open_model(&builtin)) {
+					printf("Story models do not fit, and the built-in model did not load.\n");
+					continue;
+				}
+				use = &builtin;
+				small = use;
+				say("llm: using the built-in model\n");
+			}
+			t21_mode = 0;
+			printf("\nStory models. Type a beginning, Play/Enter, and it writes on.\n"
+			       "These models write children's stories; they do not answer questions.\n"
+			       "To go back to Tiny 2.1, type: chat model\n");
+			if (big)
+				printf("Also here: the %s model. To use it, type: big model\n",
+				       size_name(big, name, sizeof(name)));
+			say("llm: Tiny LLM %s (%u x %u layers, %s%s)\n",
+			    size_name(use, name, sizeof(name)), use->info.dim, use->info.n_layers, use->path,
+			    streamed ? ", streamed" : "");
+			continue;
+		}
+		if (t21_mode && t21) {
+			answer_tiny21(line);
+			continue;
+		}
 		if (big && !strcasecmp(line, "big model") && !streamed) {
 			int nr;
 
@@ -954,5 +1165,6 @@ int main(int argc, char **argv)
 		}
 		answer(line, use);
 	}
+	close_tiny21();
 	return 0;
 }

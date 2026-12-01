@@ -31,6 +31,10 @@ TINY_URL      := https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da7698e
 TINY_SHA256   := stories260K.bin:b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696 \
                  tok512.bin:037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312
 TLLM_DIR      := $(OUT)/tinyllm
+# Tiny 2.1 (WollyMonjac/Tiny-2.1). The weight file is not in git;
+# point TINY21_BIN at a copy of dos/TINY.BIN whose SHA-256 matches.
+TINY21_BIN    ?= /var/tmp/nano/chat-work/src/Tiny-2.1/dos/TINY.BIN
+TINY21_SHA256 := 4b603237070ad9084433537bf8d6c7470d0fc583e6a4f1f03c00cd17264e7095
 
 # Doom: doomgeneric (GPL-2.0) at a fixed commit, and the Freedoom 0.13.0
 # release (BSD-3-Clause; the WAD goes onto the iPod, not into Linux)
@@ -187,9 +191,13 @@ $(OUT)/tllm-%.o: $(OUT)/tinyllm-emb4/tllm.c $(SYSROOT)/lib/libc.a
 	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -c -O2 -ffp-contract=off -Wall -Wextra $(TLLM_FLAGS_$*) \
 	  $(if $(filter plain,$*),,$(call TLLM_RENAME,$*)) -I$(OUT)/tinyllm-emb4 -o $@ $<
 
-$(OUT)/llm: initramfs/llm.c initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< \
-	  $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o
+$(OUT)/TINY.BIN: $(TINY21_BIN)
+	echo "$(TINY21_SHA256)  $(TINY21_BIN)" | sha256sum -c -
+	cp -f $(TINY21_BIN) $@
+
+$(OUT)/llm: initramfs/llm.c initramfs/tiny21.c initramfs/tiny21.h initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< initramfs/tiny21.c \
+	  $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o -lm
 	$(CROSS)strip $@
 
 # ---- Doom (doomgeneric + doom/doom_nano7.c) ----
@@ -319,9 +327,9 @@ include gba/gba.mk
 include android/android.mk
 include sailfish/sailfish.mk
 
-$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/quake $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin \
+$(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/quake $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin $(OUT)/TINY.BIN \
   $(OUT)/settings initramfs/usbserial initramfs/usbconsole $(BT_DEPS) $(SVM_DEPS) $(OUT)/gba.xz $(OUT)/quake.xz initramfs/xzrun
-	sed "s#@SETTINGS@#$(OUT)/settings#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#; s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@XZRUN@#$(CURDIR)/initramfs/xzrun#; s#@QUAKEXZ@#$(OUT)/quake.xz#; s#@GBAXZ@#$(OUT)/gba.xz#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" initramfs/files.list > $@
+	sed "s#@SETTINGS@#$(OUT)/settings#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#; s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@LLM@#$(OUT)/llm#; s#@LAUNCHER@#$(OUT)/launcher#; s#@MUSIC@#$(OUT)/music#; s#@PLAY@#$(OUT)/play#; s#@BUSYBOX@#$(BBSRC)/busybox#; s#@INIT@#$(CURDIR)/initramfs/init#; s#@PAINT@#$(OUT)/paint#; s#@TERM@#$(OUT)/term#; s#@STORY@#$(OUT)/story#; s#@DOOM@#$(OUT)/doom#; s#@XZRUN@#$(CURDIR)/initramfs/xzrun#; s#@QUAKEXZ@#$(OUT)/quake.xz#; s#@GBAXZ@#$(OUT)/gba.xz#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#; s#@TINY21@#$(OUT)/TINY.BIN#" initramfs/files.list > $@
 	$(BT_LIST) >> $@
 	$(SVM_LIST) >> $@
 
@@ -356,6 +364,23 @@ $(OUT)/shim.bin: shim.S shim.c shim.ld pack_linux.py
 
 $(OUT)/linux-nano7.bin: $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb pack_linux.py
 	python3 pack_linux.py $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7.dtb $@
+
+# 58 MB level (Bluetooth on: 4 MB less memory). Test only; the kit ships the 62 MB bundle.
+$(OUT)/nano7-bt.dts: nano7.dts
+	sed 's#reg = <0x08000000 0x03e00000>#reg = <0x08000000 0x03a00000>#' nano7.dts > $@
+$(OUT)/nano7-bt.dtb: $(OUT)/nano7-bt.dts $(KOUT)/arch/arm/boot/zImage
+	$(KOUT)/scripts/dtc/dtc -I dts -O dtb -o $@ $(OUT)/nano7-bt.dts
+$(OUT)/linux-nano7-bt.bin: $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7-bt.dtb pack_linux.py
+	python3 pack_linux.py $(OUT)/shim.bin $(KOUT)/arch/arm/boot/zImage $(OUT)/nano7-bt.dtb $@
+
+# Tiny 2.1 Chat (tests/tiny21_emu.py). --speed: -icount instructions per letter.
+tiny21-test: $(OUT)/linux-nano7.bin $(OUT)/linux-nano7-bt.bin
+	rm -rf $(OUT)/tiny21-test
+	python3 tests/tiny21_emu.py $(OUT)/linux-nano7.bin $(OUT)/linux-nano7-bt.bin $(QEMU) $(OUT)/tiny21-test $(TLLM_MODELS)
+
+tiny21-speed: $(OUT)/linux-nano7.bin
+	rm -rf $(OUT)/tiny21-speed
+	python3 tests/tiny21_emu.py $(OUT)/linux-nano7.bin $(OUT)/linux-nano7.bin $(QEMU) $(OUT)/tiny21-speed $(TLLM_MODELS) --speed
 
 # Test only: a shim that leaves timers, interrupts and the DSI bridge dirty
 # before Linux starts (see SHIM_TEST_DIRTY in shim.c). Never for the iPod.

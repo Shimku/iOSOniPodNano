@@ -19,7 +19,8 @@ Bluetooth off (the larger memory level), one boot:
   stream:  the 110M (4-bit) streamed with every read printed (-v): the
            read pattern, MB per word and the flash driver's page reads per
            word; again with no layers kept; the 110M with int8 layers
-  chat:    the Chat tile still picks the 42M (4-bit table) by itself and
+  chat:    the Chat tile starts on Tiny 2.1; "story model" still picks the
+           42M (4-bit table) by itself and
            offers the 110M; "big model" shows the speed warning and
            switches; an answer is written (stops after 60 words); "small
            model" goes back; "big model" again and Home in the middle of
@@ -271,9 +272,13 @@ def main_boot():
             offer = e.has("llm: offering " + Q4)
             e.shot("01-chat-offers-110M")
             if "42M (4-bit table)" in used and offer:
-                say("chat: the tile picked the 42M (4-bit table) and offers the 110M")
+                say("chat: story models still picked the 42M (4-bit table) and offer the 110M")
             else:
                 bad("chat: %s / offer %s" % (used, offer))
+            type_text(e, "story model")
+            e.button("spc")
+            if not e.wait("Story models", 30):
+                bad("chat: 'story model' did not switch")
             n_s = e.count("llm: streamed:")
             type_text(e, "big model")
             e.button("spc")

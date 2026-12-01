@@ -9,13 +9,13 @@ three in Apps/Data/TinyLLM on a test flash volume. Then it boots Linux once:
   list:     "llm -l": the 42M model (int8) does not fit the low-memory
             rule, the 42M with the 4-bit table and the 15M do
   too big:  "llm -m tllm42M.bin" says "not enough memory" and loads nothing
-  chat:     the Chat tile picks the 42M (4-bit table); a beginning typed on
-            the on-screen keyboard, Play: the answer streams (screenshot
-            while it writes), then the tokens/s line; Home goes back
-  again:    the Chat tile a second time still fits the 42M (4-bit table)
-  low mem:  with 40 MB held in a RAM disk, the Chat tile shows the "Not
-            enough memory" page; Play chats with the built-in 260K model;
-            Home goes back
+  chat:     the Chat tile starts on Tiny 2.1; "story model" then picks the
+            42M (4-bit table); a beginning typed on the on-screen keyboard,
+            Play: the answer streams, then the tokens/s line; Home goes back
+  again:    the Chat tile a second time still loaded the 42M (4-bit table)
+  low mem:  with 40 MB held in a RAM disk, the Chat tile still opens Tiny 2.1
+            (story models do not fit); "story model" then uses the built-in
+            260K model; Home goes back
   flash:    the flash file is unchanged
 With --speed it instead boots NanoEmu with -icount shift=0 (one guest
 instruction per nanosecond of guest time), so the tokens/s that llm prints
@@ -201,6 +201,11 @@ try:
             return None
         time.sleep(1)
         e.shot(first_shot)
+        type_text(e, "story model")
+        e.button("spc")
+        if not e.wait("Story models", 30):
+            bad("%s: 'story model' did not switch" % tag)
+            return None
         type_text(e, text)
         e.shot(first_shot + "-typed")
         e.button("spc")                         # Play = Enter
@@ -257,33 +262,37 @@ try:
                 "dd if=/dev/zero of=/tmp/ballast/x bs=1M count=40 2>/dev/null; { llm -l | head -n 1; }")
     say("low mem: " + " ".join(l.strip() for l in out))
     n_page = count(e, "llm: not enough memory")
+    n_ready = count(e, "llm: ready")
     tap(e, *CHAT)
-    if wait_n(e, "llm: not enough memory", n_page + 1, 60):
+    if wait_n(e, "llm: not enough memory", n_page + 1, 60) and wait_n(e, "llm: ready", n_ready + 1, 60):
         time.sleep(1.5)
-        e.shot("05-not-enough-memory")
+        e.shot("05-low-memory-tiny21")
         page = [l for l in e.lines() if l.startswith("llm: not enough memory")][-1].strip()
         say("low mem: " + page)
         if "tllm15M.bin" not in page:
-            bad("low mem: the page should name the smallest model (15M)")
-        n_rates, n_ready = len(rate_lines(e)), count(e, "llm: ready")
-        e.button("spc")                         # Play: the built-in model
-        ok = e.wait("llm: using the built-in model", 10) and wait_n(e, "llm: ready", n_ready + 1, 60)
+            bad("low mem: should name the smallest story model (15M)")
+        if not any("story models do not fit; Tiny 2.1 still runs" in l for l in e.lines()) and            not any("Tiny 2.1 ready" in l for l in e.lines()):
+            bad("low mem: Tiny 2.1 should still open")
+        n_rates = len(rate_lines(e))
+        type_text(e, "story model")
+        e.button("spc")
+        ok = e.wait("llm: using the built-in model", 30) or e.wait("Story models", 5)
         used = [l for l in e.lines() if l.startswith("llm: Tiny LLM")]
-        if ok and "/usr/share/tinyllm/model.bin" in used[-1]:
+        if ok and used and "/usr/share/tinyllm/model.bin" in used[-1]:
             time.sleep(1)
             type_text(e, "a dog")
             e.button("spc")
             if wait_n(e, "tokens/s; first word after", n_rates + 1, 120):
                 time.sleep(1)
                 e.shot("06-built-in-model")
-                say("low mem: Play chats with the built-in model: " + rate_lines(e)[n_rates].strip())
+                say("low mem: 'story model' uses the built-in model: " + rate_lines(e)[n_rates].strip())
             else:
                 bad("low mem: no answer from the built-in model")
         else:
-            bad("low mem: Play did not start the built-in model: %s" % used[-1:])
+            bad("low mem: 'story model' did not start the built-in model: %s" % used[-1:])
         home("low mem")
     else:
-        bad("low mem: no 'Not enough memory' page")
+        bad("low mem: no 'not enough memory' / Tiny 2.1 ready")
     e.run("umount /tmp/ballast")
     e.shot("07-home-after-chat")
 finally:
