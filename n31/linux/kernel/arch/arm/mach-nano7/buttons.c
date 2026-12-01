@@ -13,6 +13,7 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/io.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -33,7 +34,7 @@ struct nano7_btn {
 	struct delayed_work work;
 	u8 r7_idle, r8_idle;
 	u32 pmu, pending, pending_cnt, reported, stops_lost, garbled, garbled_run;
-	unsigned long home_since;
+	ktime_t home_since;	/* when Home went down (clocksource time), 0 if up */
 };
 
 /* one user of I2C1 at a time: the poll below and nano7_pmu_set_verify() */
@@ -290,9 +291,14 @@ static void nano7_btn_poll(struct work_struct *w)
 	b->reported = cur;
 
 	if (cur & BIT(0)) {
+		/* Timed with the clocksource, not jiffies: with the periodic
+		 * 100 Hz tick a busy system (Android 4.0 swapping in NanoEmu,
+		 * 1 Dec) loses ticks, and a 2.6 s hold counted as under 2 s. */
+		ktime_t now = ktime_get();
+
 		if (!b->home_since)
-			b->home_since = jiffies ? jiffies : 1;
-		else if (time_after(jiffies, b->home_since + msecs_to_jiffies(HOME_HOLD_MS))) {
+			b->home_since = now ? now : 1;
+		else if (ktime_ms_delta(now, b->home_since) >= HOME_HOLD_MS) {
 			pr_emerg("nano7: Home held for 2 seconds, restarting the iPod\n");
 			emergency_restart();
 		}

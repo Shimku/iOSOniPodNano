@@ -5,7 +5,7 @@ sailfish-tile with --bundle) with the images in Android/ on a test flash
 volume.
 
   tests/android_tile_emu.py REL AOUT QEMU [--level off|bt] [--imgs DIR] [--minutes N] [--quick]
-      [--bundle FILE] [--rows]
+      [--bundle FILE] [--rows] [--slow-installd]
 
 Steps (screenshots in AOUT/tile-test-REL-LEVEL/shots, results in result.json):
  1 The Home tile's start: "android Android/android-REL.sqfs" goes into the
@@ -36,10 +36,11 @@ IMGS = os.path.abspath(opt("--imgs", AOUT))
 MINUTES = float(opt("--minutes", "6"))
 QUICK = "--quick" in sys.argv
 ROWS = "--rows" in sys.argv
+SLOW_INSTALLD = "--slow-installd" in sys.argv   # stage 1 starts installd 12 s late (the 1.6 race)
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
 import n7slot  # noqa: E402
-W = os.path.join(AOUT, "tile-test-%s-%s" % (REL, LV))
+W = os.path.join(AOUT, "tile-test-%s-%s%s" % (REL, LV, "-slowinstalld" if "--slow-installd" in sys.argv else ""))
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
@@ -93,6 +94,10 @@ mb = int(sum(os.path.getsize(os.path.join(IMGS, f)) for f in imgs) / 1e6) + 40
 adds = []
 for f in imgs:
     adds += ["--add", os.path.join(IMGS, f) + "=Android/" + f]
+if SLOW_INSTALLD:
+    empty = os.path.join(W, "test-slowinstalld")
+    open(empty, "w").close()
+    adds += ["--add", empty + "=Android/test-slowinstalld"]
 subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)] + adds,
                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 os.unlink(os.path.join(d, "volume.img"))
@@ -104,7 +109,8 @@ WAV = os.path.join(W, "audio.wav")
 class Emu:
     def __init__(self, bundle):
         self.n = 0
-        self.inp, self.log, self.qmp = (os.path.join(W, x) for x in ("in.txt", "log.txt", "qmp.sock"))
+        self.inp, self.log = (os.path.join(W, x) for x in ("in.txt", "log.txt"))
+        self.qmp = "/tmp/n7qmp-%d.sock" % os.getpid()   # a Unix socket path may be only 104 bytes on macOS
         open(self.inp, "w").close()
         if os.path.exists(self.qmp):
             os.unlink(self.qmp)

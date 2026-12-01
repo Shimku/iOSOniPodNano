@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Direct Home-tile boot in NanoEmu: /iOS/.boot-once on a test volume,
-the sailfish-tile linux.bin, and an Android or Sailfish image.
+"""What a Home tile starts, in NanoEmu: the target goes into the bundle's boot
+slot (tests/n7slot.py, as the iOS app does after its CRC check), and Linux's
+PID 1 (android/tile/init) must start exactly that, with no Linux home.
 
-  tests/boot_once_emu.py BIN QEMU OUTDIR --once android|linux|sailfish
-      [--img FILE] [--level off|bt] [--minutes N] [--add FILE=PATH ...]
+  tests/tile_target_emu.py BIN QEMU OUTDIR --target TARGET [--img FILE]
+      [--level off|bt] [--minutes N] [--add FILE=PATH ...]
 
+TARGET: "android Android/android-1.6.sqfs", "android", "sailfish", "chat",
+"linux" or "none" (slot left empty). With the lean linux.bin (make
+os-tiles) "linux", "none" and a missing image end on os/no-home's "nothing
+to start" screen; a missing image must never start another one.
 The flash file must be unchanged afterwards. CPU: cortex-a7 with
 neon=off,vfp-d32=off, as the other Android tests.
 """
@@ -12,14 +17,17 @@ import hashlib, json, os, re, socket, subprocess, sys, time
 
 BIN, Q, W = (os.path.abspath(a) for a in sys.argv[1:4])
 opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-ONCE = opt("--once", "android")
+TARGET = opt("--target", "none")
+WHAT = TARGET.split()[0]
 IMG = opt("--img", "")
 MINUTES = float(opt("--minutes", "4"))
 T = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, T)
+import n7slot  # noqa: E402
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
-R = {"once": ONCE, "bin": BIN, "steps": {}, "marks": {}}
+R = {"target": TARGET, "bin": BIN, "steps": {}, "marks": {}}
 
 
 def say(m):
@@ -32,16 +40,13 @@ def step(k, ok, note=""):
 
 
 adds = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--add"]
-if IMG and ONCE == "android" and not any("=Android/" in a for a in adds):
+if IMG and WHAT == "android" and not any("=Android/" in a for a in adds):
     adds.append(IMG + "=Android/" + os.path.basename(IMG))
-if IMG and ONCE == "sailfish" and not any("=Sailfish/" in a for a in adds):
+if IMG and WHAT == "sailfish" and not any("=Sailfish/" in a for a in adds):
     adds.append(IMG + "=Sailfish/sailfish.sqfs")
 
 d = os.path.join(W, "vol")
 os.makedirs(d, exist_ok=True)
-boot = os.path.join(d, "boot-once.txt")
-open(boot, "w").write(ONCE + "\n")
-adds = [boot + "=iOS/.boot-once"] + adds
 mb = 48
 for a in adds:
     src = a.split("=", 1)[0]
@@ -55,9 +60,16 @@ os.path.exists(os.path.join(d, "volume.img")) and os.unlink(os.path.join(d, "vol
 store = os.path.join(d, "store.bin")
 sha_before = hashlib.sha256(open(store, "rb").read()).hexdigest()
 
+# the tile's choice, in the boot slot (nothing on the test volume says it)
+b = bytearray(open(BIN, "rb").read())
+if TARGET != "none":
+    n7slot.write_target(b, TARGET)
+BIN = os.path.join(W, "linux-slot.bin")
+open(BIN, "wb").write(b)
+
 log = os.path.join(W, "emu.log")
 inp = os.path.join(W, "emu.in")
-qmp = os.path.join(W, "emu.qmp")
+qmp = "/tmp/n7qmp-%d.sock" % os.getpid()   # a Unix socket path may be only 104 bytes on macOS
 open(inp, "w").close()
 if os.path.exists(qmp):
     os.unlink(qmp)
@@ -110,10 +122,13 @@ def shot(name):
 
 # What we look for
 MARKS = {
-    "boot_once": "boot-once:",
+    "target": "nano7-boot: target",
     "stage1": "android-stage1:",
+    "chat": "nano7-boot: chat: starting",
+    "missing": "Linux home instead",
+    "no_home": "no-home: nothing to start",
     "linux_home": "Linux on the iPod nano 7G",
-    "launcher": "launcher:",
+    "launcher": "launcher: ready",
     "android_home": "Displayed com.android.launcher",
     "android_home2": "Displayed activity com.android.launcher",
     "sfos": "lipstick",
@@ -129,18 +144,17 @@ try:
             if k not in seen and pat in txt:
                 seen[k] = round(time.time() - t0, 1)
                 say("%s at %.1f s" % (k, seen[k]))
-        if ONCE in ("android", "sailfish"):
-            if "stage1" in seen and "linux_home" not in seen:
-                # enough to prove we skipped the Linux home; wait a little for a shot
-                if time.time() - t0 >= seen["stage1"] + 8:
-                    break
+        if "stage1" in seen and WHAT in ("android", "sailfish"):
             if "android_home" in seen or "android_home2" in seen or "sfos" in seen:
                 time.sleep(5)
                 break
-        else:
-            if "linux_home" in seen or "launcher" in seen:
-                if time.time() - t0 >= list(seen.values())[0] + 6:
-                    break
+            if time.time() - t0 >= seen["stage1"] + 40:
+                break
+        if "chat" in seen and time.time() - t0 >= seen["chat"] + 15:
+            break
+        if ("no_home" in seen or "linux_home" in seen or "launcher" in seen) and \
+                time.time() - t0 >= min(v for k, v in seen.items() if k in ("no_home", "linux_home", "launcher")) + 8:
+            break
         if "panic" in seen:
             break
         time.sleep(1)
@@ -160,24 +174,39 @@ txt = text()
 sha_after = hashlib.sha256(open(store, "rb").read()).hexdigest()
 step("flash_unchanged", sha_before == sha_after, "" if sha_before == sha_after else "store changed")
 
-if ONCE == "android":
-    step("skipped_linux_home", "stage1" in seen and "linux_home" not in seen and "launcher" not in txt.split("android-stage1:")[0] if "android-stage1:" in txt else False,
-         "stage1=%s linux_home=%s" % (seen.get("stage1"), seen.get("linux_home")))
-    step("android_stage1", "stage1" in seen, "at %s s" % seen.get("stage1"))
-    # home is nice but not required for this test (1.6 is ~25 s; short runs may stop at stage1)
-    if "android_home" in seen or "android_home2" in seen:
-        step("android_home", True, "at %s s" % (seen.get("android_home") or seen.get("android_home2")))
-elif ONCE == "sailfish":
-    step("skipped_linux_home", "stage1" in seen and "linux_home" not in seen,
-         "stage1=%s linux_home=%s" % (seen.get("stage1"), seen.get("linux_home")))
-    step("sailfish_stage1", "stage1" in seen, "at %s s" % seen.get("stage1"))
+m = re.search(r"\[linux-shim\] boot target: (.*)", txt)
+want = TARGET if TARGET != "none" else None
+step("slot", (m.group(1).strip() if m else None) == want, "shim read: %s" % (m.group(1).strip() if m else "nothing"))
+# is what the tile asked for on the test volume?
+on_vol = {a.split("=", 1)[1] for a in adds}
+named = TARGET.split()[1] if len(TARGET.split()) > 1 else None
+if WHAT == "android":
+    img_ok = (named in on_vol or "Android/" + str(named) in on_vol) if named else any(v.startswith("Android/") for v in on_vol)
+elif WHAT == "sailfish":
+    img_ok = "Sailfish/sailfish.sqfs" in on_vol
 else:
-    step("linux_home", "linux_home" in seen or "launcher" in seen,
-         "home=%s launcher=%s" % (seen.get("linux_home"), seen.get("launcher")))
+    img_ok = True
+if WHAT in ("android", "sailfish") and img_ok:
+    step("stage1_no_home", "stage1" in seen and "linux_home" not in seen and "no_home" not in seen,
+         "stage1 at %s s" % seen.get("stage1"))
+    if named:
+        step("the_chosen_image", ("android-stage1:" in txt) and (named in txt.split("android-stage1:", 1)[1][:4000]),
+             "stage 1 started %s" % named)
+elif WHAT in ("android", "sailfish"):
+    step("missing_said", "missing" in seen, "PID 1 said the image is missing")
+    step("no_other_image", "stage1" not in seen, "stage 1 did not start (stage1 at %s)" % seen.get("stage1"))
+    step("nothing_to_start", "no_home" in seen or "linux_home" in seen, "no-home at %s" % seen.get("no_home"))
+elif WHAT == "chat":
+    step("chat_started", "chat" in seen, "at %s s" % seen.get("chat"))
+    step("no_home_chat", "no_home" not in seen and "linux_home" not in seen and "stage1" not in seen, "")
+    step("chat_alive", "chat" in seen and not re.search(r"term: .*(error|failed)|llm: .*(error|cannot)", txt), "")
+else:
+    step("nothing_to_start", "no_home" in seen or "linux_home" in seen or "launcher" in seen,
+         "no_home=%s linux_home=%s" % (seen.get("no_home"), seen.get("linux_home")))
     step("no_android", "stage1" not in seen, "stage1 at %s" % seen.get("stage1"))
 
 step("no_panic", "panic" not in seen, "panic at %s" % seen.get("panic"))
 open(os.path.join(W, "result.json"), "w").write(json.dumps(R, indent=2) + "\n")
 fail = [k for k, v in R["steps"].items() if not v["ok"]]
-print("RESULT %s %s" % (ONCE, "PASS" if not fail else "FAIL " + ",".join(fail)))
+print("RESULT %s %s" % (TARGET, "PASS" if not fail else "FAIL " + ",".join(fail)))
 sys.exit(1 if fail else 0)

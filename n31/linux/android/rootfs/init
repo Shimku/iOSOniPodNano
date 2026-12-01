@@ -105,6 +105,42 @@ REL=$(cat /lower/android.release 2>/dev/null)
 for f in /usr/share/android/*.kl; do
     [ -f "$f" ] && mkdir -p /newroot/system/usr/keylayout && cp "$f" /newroot/system/usr/keylayout/
 done
+# Zygote waits until installd listens. At first boot system_server asks
+# installd to make every app's data folder and compile its code (these SDK
+# images have no pre-dexopt). If it asks before installd listens, it does
+# not ask again ("Installer: connection failed", 1.6 in NanoEmu, 1 Dec):
+# no app has its folder or its code, the launcher dies first, and the
+# screen stays black. zygote starts system_server, so zygote waits (at most
+# 30 s, then starts anyway) for installd's socket to be listening in
+# /proc/net/unix. Android's own sh (1.6 to 2.3) has no [ and no $(...),
+# so the wait runs in this busybox, bound into Android's root from RAM.
+mkdir -p /ram/bin /newroot/nano
+[ -x /ram/bin/busybox ] || cp /bin/busybox /ram/bin/busybox
+: > /newroot/nano/busybox && mount --bind /ram/bin/busybox /newroot/nano/busybox
+cat > /newroot/nano/zygote-wait.sh <<'EOS'
+# zygote, once installd listens (android/rootfs/init)
+i=0
+while [ $i -lt 300 ]; do
+    /nano/busybox awk '$NF == "/dev/socket/installd" && $4 == "00010000" { f = 1 } END { exit !f }' /proc/net/unix && break
+    /nano/busybox sleep 0.1
+    i=$((i + 1))
+done
+[ $i -lt 300 ] && /system/bin/log -p i -t nano7 "zygote: installd listens after $((i * 100)) ms" \
+               || /system/bin/log -p w -t nano7 "zygote: installd still not listening after 30 s, starting anyway"
+exec "$@"
+EOS
+if grep -q '^service zygote /system/bin/app_process' /newroot/init.rc; then
+    sed -i 's#^service zygote /system/bin/app_process#service zygote /nano/busybox sh /nano/zygote-wait.sh /system/bin/app_process#' /newroot/init.rc
+    say "zygote waits for installd"
+fi
+# Test only (tests/android_tile_emu.py --slow-installd): an empty file
+# Android/test-slowinstalld starts installd 12 s late, which is that race
+# made sure: without the wait above, system_server finds no installd.
+if [ -e /mnt/ipod/Android/test-slowinstalld ]; then
+    printf '/nano/busybox sleep 12\nexec /system/bin/installd\n' > /newroot/nano/slow-installd.sh
+    sed -i 's#^service installd /system/bin/installd#service installd /nano/busybox sh /nano/slow-installd.sh#' /newroot/init.rc
+    say "test: installd starts 12 s late"
+fi
 # sound: Android writes 44.1 kHz stereo PCM to /dev/eac (the emulator's
 # sound device); here that is a FIFO read by eacpipe, which plays it on
 # the nano's ALSA card at the kernel's ear-safe level (starts at -36 dB,

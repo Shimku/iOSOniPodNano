@@ -75,7 +75,8 @@ sha_before = hashlib.sha256(open(store, "rb").read()).hexdigest()
 
 class Emu:
     def __init__(self):
-        self.inp, self.log, self.qmp = (os.path.join(W, n) for n in ("in.txt", "log.txt", "qmp.sock"))
+        self.inp, self.log = (os.path.join(W, n) for n in ("in.txt", "log.txt"))
+        self.qmp = "/tmp/n7qmp-%d.sock" % os.getpid()   # a Unix socket path may be only 104 bytes on macOS
         open(self.inp, "w").close()
         if os.path.exists(self.qmp):
             os.unlink(self.qmp)

@@ -72,7 +72,8 @@ check "explicit path wins" "Android/android-2.2.sqfs" "android-2.2.sqfs" '
 check "explicit full path" "Android/android-1.6.sqfs" "Android/android-1.6.sqfs" '
     touch "$t/Android/android-1.6.sqfs" "$t/Android/android-2.2.sqfs"
 '
-check "missing explicit falls through to autostart" "Android/android-2.2.sqfs" "nope.sqfs" '
+# a tile names one image: that one or none (PID 1 says it is missing), never another
+check "missing explicit: none, not the .autostart one" "" "nope.sqfs" '
     touch "$t/Android/android-1.6.sqfs" "$t/Android/android-2.2.sqfs"
     echo android-2.2.sqfs > "$t/Android/.autostart"
 '
