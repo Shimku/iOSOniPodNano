@@ -4,7 +4,7 @@ Android SDK system image (downloaded at build time and checked; neither it
 nor anything taken from it is kept in git).
 
   mkandroid.py REL OUTDIR [--dl DIR] [--keep-apps]
-  -> OUTDIR/android-REL.sqfs  (squashfs, lz4, 64 KB blocks)
+  -> OUTDIR/android-REL.sqfs  (squashfs, lz4, 16 KB blocks)
      OUTDIR/android-REL.txt   what was changed
 
 The root is the image's ramdisk with its system partition at /system.
@@ -588,9 +588,12 @@ def main():
         xattr = ["-xattrs"]
         notes.append("SELinux labels for %d entries from /file_contexts.bin (squashfs xattrs)" % len(lab))
     pseudo(root, meta, pf, nulls)
-    # fixed times, owners and modes from the image: the same file on Linux and macOS
+    # fixed times, owners and modes from the image: the same file on Linux and macOS.
+    # 16 KB blocks (was 64 KB): short of memory, Android reads its image again and
+    # again, and each page it needs costs a whole block (NanoEmu, 2.3 at 62 MB:
+    # 107 MB read and home in 32 s with 16 KB, 197 MB and 46 s with 64 KB)
     subprocess.run([tool("mksquashfs", ["/usr/local/bin", "/opt/homebrew/bin"]), root, sq,
-                    "-comp", "lz4", "-b", "65536", "-noappend"] + xattr + ["-all-root",
+                    "-comp", "lz4", "-b", "16384", "-noappend"] + xattr + ["-all-root",
                     "-pseudo-override", "-pf", pf, "-all-time", "1262304000", "-mkfs-time", "1262304000",
                     "-no-progress", "-quiet"], check=True)
     open(os.path.join(out, "android-%s.txt" % rel), "w").write("\n".join(notes) + "\n")
