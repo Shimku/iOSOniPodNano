@@ -14,8 +14,11 @@
  *  - iOS itself changes this register: its own frequency scaling uses
  *    PLL1 / 2 = 342 MHz when busy and PLL2 / 2 = 133 MHz when idle (source
  *    and divider bits 0x1001 and 0x2001; oc.md and nano7_power.c).
- *  - 684 MHz (PLL1 / 1, 0x40009000) appears only as a proposed experiment
- *    in oc.md; no iOS, NanoApps or nano7kit code is known to use it.
+ *  - 684 MHz (PLL1 / 1): the iOS port (xnu/pexpert/arm/pe_s5l8740_n31.c,
+ *    n31_boost_cpu_clock()) switches to it at every start on real iPods,
+ *    with the bus dividers changed first; see ios_boost below. The plain
+ *    table entry (max684) changes only the CPU divider and so also doubles
+ *    the bus clocks: keep it off.
  *  - iOS makes the switch from code in IRAM, and its exact sequence (and
  *    whether it touches other dividers at the same time) is not known.
  *
@@ -32,6 +35,8 @@
  *    do, and keeps every other bit.
  */
 #include <linux/cpufreq.h>
+#include <linux/delay.h>
+#include <linux/irqflags.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -94,6 +99,86 @@ static int nano7_target(struct cpufreq_policy *policy, unsigned int i)
 	isb();
 	return 0;
 }
+
+/*
+ * The iOS port's own switch to 684 MHz (xnu/pexpert/arm/pe_s5l8740_n31.c,
+ * n31_boost_cpu_clock(), nfzerox; it runs at every iOS start on real iPods,
+ * which is why iOS there runs at twice Linux's speed): only from the exact
+ * stock state (CPU PLL1 / 2 = 342 MHz, bus dividers 0x00404240, PLL1
+ * 0x03000558 locked and on, no other divider fed from PLL1 at +0x08..+0x18
+ * and no +0x08..+0x1c source field 1), first the bus dividers /2,/2,/4 ->
+ * /4,/4,/8 (0x00424642) so the buses keep their rates, then the CPU
+ * divider /2 -> /1. Each write is read back within 200 us, as there; on a
+ * failure the old values go back. Unlike the iOS port, +0x1c (NAND and DRAM
+ * clocks) and ACTLR are left alone. Android's stage 1 asks for it
+ * (echo 1 > /sys/module/nano7_cpufreq/parameters/ios_boost).
+ */
+#define CLK_DIV		0x04
+#define CLK_LOCK	0x40
+#define CLK_EN		0x44
+static bool clk_wr(u32 off, u32 val)
+{
+	int i;
+
+	writel(val, clk + off);
+	dsb(sy);
+	for (i = 0; i < 200; i++) {
+		if (readl(clk + off) == val)
+			return true;
+		udelay(1);
+	}
+	return false;
+}
+
+static int boost_set(const char *val, const struct kernel_param *kp)
+{
+	u32 sys, div, pll, en, lck, o, v;
+	bool on;
+	int ret = kstrtobool(val, &on);
+	unsigned long f;
+
+	if (ret)
+		return ret;
+	if (!on || !clk)
+		return 0;
+	sys = readl(clk + CPU_CLK);
+	div = readl(clk + CLK_DIV);
+	pll = readl(clk + PLL1_CON);
+	en = readl(clk + CLK_EN);
+	lck = readl(clk + CLK_LOCK);
+	if ((sys & 0x300fu) == 0x1000u) {
+		pr_info("nano7-cpufreq: already at 684 MHz\n");
+		return 0;
+	}
+	if ((sys & 0x300fu) != 0x1001u || div != 0x00404240u || pll != 0x03000558u ||
+	    (en & 0x30003u) != 0x30003u || (lck & 3u) != 3u) {
+		pr_info("nano7-cpufreq: 684 MHz skipped, not the stock state (%08x %08x %08x %08x %08x)\n",
+			sys, div, pll, en, lck);
+		return 0;
+	}
+	for (o = 0x08; o <= 0x1c; o += 4) {
+		v = readl(clk + o);
+		if ((((v >> 28) & 3u) == 1u && o != 0x1c) || (((v >> 12) & 3u) == 1u)) {
+			pr_info("nano7-cpufreq: 684 MHz skipped, +%02x is fed from PLL1 (%08x)\n", o, v);
+			return 0;
+		}
+	}
+	local_irq_save(f);
+	if (clk_wr(CLK_DIV, 0x00424642u) && clk_wr(CPU_CLK, sys & ~DIV_MASK)) {
+		local_irq_restore(f);
+		pr_info("nano7-cpufreq: CPU 342 -> 684 MHz (the iOS port's switch), buses unchanged\n");
+		return 0;
+	}
+	clk_wr(CPU_CLK, sys);
+	clk_wr(CLK_DIV, div);
+	local_irq_restore(f);
+	pr_info("nano7-cpufreq: 684 MHz switch did not read back; back to 342 MHz\n");
+	return 0;
+}
+
+static const struct kernel_param_ops boost_ops = { .set = boost_set };
+module_param_cb(ios_boost, &boost_ops, NULL, 0200);
+MODULE_PARM_DESC(ios_boost, "write 1: 684 MHz the way the iOS port does it");
 
 static int nano7_init(struct cpufreq_policy *policy)
 {

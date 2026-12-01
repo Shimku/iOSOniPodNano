@@ -58,7 +58,11 @@ def changed(a, b, limit=4.0):
     """two screenshots differ (mean absolute pixel difference above limit)"""
     from PIL import Image, ImageChops, ImageStat
     try:
-        d = ImageChops.difference(Image.open(a).convert("RGB"), Image.open(b).convert("RGB"))
+        # the bottom 48 rows hold the start status lines (android-hw-diag),
+        # which go away 60 s after home: not part of Android's picture
+        A, B = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
+        box = (0, 0, A.size[0], A.size[1] - 48)
+        d = ImageChops.difference(A.crop(box), B.crop(box))
         return sum(ImageStat.Stat(d).mean) / 3 > limit
     except Exception:
         return False
@@ -102,7 +106,7 @@ class Emu:
         self.p = subprocess.Popen(
             [Q, "-M", m, "-cpu", CPU, "-device", "loader,file=%s,addr=0x0a000000,force-raw=on" % bundle,
              "-device", "loader,file=%s/map.bin,addr=0x0be80000,force-raw=on" % d,
-             "-display", "none", "-qmp", "unix:%s,server,nowait" % self.qmp],
+             "-display", "none", "-qmp", "unix:%s,server,nowait" % self.qmp] + os.environ.get("QEMU_EXTRA", "").split(),
             cwd=W, env=env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         for _ in range(100):
             try:
@@ -201,6 +205,8 @@ def mem(e, tag):
     out = e.run("cat /proc/meminfo", 40) or []
     keep = ("MemFree", "MemAvailable", "SwapTotal", "SwapFree")
     v = " ".join(re.sub(r"\s+", " ", l.strip()) for l in out if l.strip().startswith(keep))
+    ds = e.run("cat /proc/diskstats; cat /proc/vmstat", 40) or []
+    v += " | " + " ".join(re.sub(r"\s+", " ", l.strip()) for l in ds if re.search(r" (nanda|loop0|zram0) |^(pswpin|pswpout|pgmajfault|pgpgin) ", l))
     R["mem"].append((tag, e.t(), v))
     say("%s at %.0f s: %s" % (tag, e.t(), v))
     return v

@@ -54,7 +54,32 @@ if [ "$ZRAM" -gt 0 ] 2>/dev/null && [ -e /sys/block/zram0 ]; then
     echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null
     echo $((ZRAM * 1024 * 1024)) > /sys/block/zram0/disksize && mkswap /dev/zram0 >/dev/null && swapon /dev/zram0 && \
         say "zram swap ${ZRAM} MB (lz4)"
-    echo 100 > /proc/sys/vm/swappiness
+    # 100 as before: 200 (prefer swap to dropping file pages) cut 2.3's
+    # storage reads from 414 to 46 MB but swapped its working set in and out
+    # (600,000 faults, home 124 s instead of 60-70 s; emulator, 1 Dec)
+    echo ${SWAPPINESS:-100} > /proc/sys/vm/swappiness
+fi
+# storage reads (emulator, by home: 2.3 400-750 MB, 4.0 over 850 MB from a
+# 58-94 MB image): under memory pressure every read-ahead page is thrown away
+# again before it is used. Small read-ahead on the image's loop device and
+# the flash; keep squashfs's inode and directory caches longer.
+RA=$(arg android.readahead); RA=${RA:-16}
+for q in /sys/block/loop*/queue/read_ahead_kb /sys/block/nanda/queue/read_ahead_kb; do
+    [ -w "$q" ] && echo $RA > "$q"
+done
+echo 50 > /proc/sys/vm/vfs_cache_pressure
+echo 0 > /proc/sys/vm/watermark_boost_factor 2>/dev/null
+say "storage read-ahead ${RA} KB, swappiness $(cat /proc/sys/vm/swappiness)"
+# CPU: Linux starts at the clock RetailOS left (342 MHz); the iOS port runs
+# the same iPod at 684 MHz (its switch, in kernel/.../nano7-cpufreq.c). Asked
+# for here, for Android only. An empty file Android/noboost on the iPod (made
+# in Finder) keeps 342 MHz.
+BOOST=/sys/module/nano7_cpufreq/parameters/ios_boost
+if [ -e /mnt/ipod/Android/noboost ] || [ "$(arg android.boost)" = 0 ]; then
+    say "CPU stays at $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz (Android/noboost)"
+elif [ -w $BOOST ]; then
+    echo 1 > $BOOST
+    say "CPU $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
 fi
 say "$(cat /lower/android.release 2>/dev/null) from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
 say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
