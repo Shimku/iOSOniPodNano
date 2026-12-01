@@ -48,7 +48,13 @@ export PKG_CONFIG_LIBDIR="$ROOT/usr/lib/pkgconfig:$ROOT/usr/share/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$ROOT"
 export PKG_CONFIG_PATH=
 export CC=$HOSTT-gcc AR=$HOSTT-ar RANLIB=$HOSTT-ranlib STRIP=$HOSTT-strip
-CF="--host=$HOSTT --build=$(uname -m)-linux-gnu --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-shared --enable-static"
+# the machine this runs on (autoconf's --build): unchanged on Linux; on a Mac,
+# "arm64-linux-gnu" is not a name old config.sub scripts know
+case "$(uname -s)" in
+Darwin) BUILDT=$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin ;;
+*) BUILDT=$(uname -m)-linux-gnu ;;
+esac
+CF="--host=$HOSTT --build=$BUILDT --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-shared --enable-static"
 
 fetch() {   # name url sha256 [dir]
     f="$DL/$1"

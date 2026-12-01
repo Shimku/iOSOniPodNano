@@ -94,6 +94,23 @@ KMAKE   := $(MAKE) -C $(KSRC) O=$(KOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(JOBS
            KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP=$(BUILD_TIME)
 UCC     := $(CURDIR)/tools/musl-cc
 
+# ---- building on macOS ----
+# The kernel's host programs need Linux headers macOS lacks: <elf.h> (musl's
+# own copy, MIT, from the musl source this build downloads anyway),
+# <byteswap.h> and two Linux-only names (tools/macos), and macOS's uuid_t
+# kept out of modpost's way. Also needed there (Homebrew): GNU make 4 (gmake)
+# and GNU sed and install first on PATH (gnu-sed, coreutils), and meson for
+# the Bluetooth userland's glib. On Linux none of this applies.
+ifeq ($(shell uname -s),Darwin)
+HOSTINC := $(OUT)/hostinc
+HOST_PREREQ := $(HOSTINC)/elf.h
+export HOSTCFLAGS := -I$(HOSTINC) -I$(CURDIR)/tools/macos -include $(CURDIR)/tools/macos/darwin-host.h \
+                     -D_UUID_T -D__GETHOSTUUID_H
+$(HOSTINC)/elf.h: $(OUT)/.src-musl
+	mkdir -p $(HOSTINC)
+	cp $(MUSLSRC)/include/elf.h $@
+endif
+
 all: $(OUT)/linux-nano7.bin
 
 $(shell mkdir -p $(OUT))
@@ -108,7 +125,7 @@ define fetch
 endef
 
 $(OUT)/.src-linux: kernel/0001-arm-add-mach-nano7.patch kernel/0002-usb-dwc2-s5l8740-params.patch \
-  kernel/0003-bluetooth-btbcm-features-optional.patch
+  kernel/0003-bluetooth-btbcm-features-optional.patch $(HOST_PREREQ)
 	$(call fetch,$(LINUX_URL),$(LINUX_SHA256))
 	rm -rf $(KSRC) && tar -C $(OUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
 	cp -r kernel/arch $(KSRC)/
@@ -332,6 +349,7 @@ include scummvm/scummvm.mk
 include gba/gba.mk
 include android/android.mk
 include sailfish/sailfish.mk
+include os/os.mk
 
 $(OUT)/initramfs.list: initramfs/files.list initramfs/init $(BBSRC)/busybox $(OUT)/paint $(OUT)/term $(OUT)/story $(OUT)/doom $(OUT)/quake $(OUT)/play $(OUT)/launcher $(OUT)/music $(OUT)/llm $(TLLM_DIR)/model-260K.bin $(OUT)/TINY.BIN \
   $(OUT)/settings initramfs/usbserial initramfs/usbconsole $(BT_DEPS) $(SVM_DEPS) $(OUT)/gba.xz $(OUT)/quake.xz initramfs/xzrun

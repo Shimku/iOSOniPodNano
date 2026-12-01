@@ -11,7 +11,7 @@ Each 4 KB sector carries its FTL tag (meta[2] = FTL block number).
 
 Usage: tests/nand_store.py OUTDIR [--seed N] [--bad-map] [--model FILE]
                           [--add FILE=PATH ...] [--mb N]
-  OUTDIR/volume.img    the FAT32 volume (made with mkfs.fat and mtools)
+  OUTDIR/volume.img    the FAT32 volume (made with mkfs.fat, or mformat, and mtools)
   OUTDIR/store.bin     NanoEmu nand-store= file
   OUTDIR/map.bin       manifest, loaded at 0x0be80000
   OUTDIR/files.sha256  sha256 of every file on the volume (path relative)
@@ -42,9 +42,16 @@ VOL_MB = int(sys.argv[sys.argv.index("--mb") + 1]) if "--mb" in sys.argv else 48
 img = os.path.join(out, "volume.img")
 with open(img, "wb") as f:
     f.truncate(VOL_MB << 20)
-subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", "-n", "IPOD", "-S", "4096",
-                "-s", "1", "-i", "1d07a110", "--invariant", img],
-               check=True, stdout=subprocess.DEVNULL)
+if os.path.exists("/usr/sbin/mkfs.fat"):
+    subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", "-n", "IPOD", "-S", "4096",
+                    "-s", "1", "-i", "1d07a110", "--invariant", img],
+                   check=True, stdout=subprocess.DEVNULL)
+else:
+    # no dosfstools (a Mac): mtools' mformat with the same FAT32 layout:
+    # 4096-byte sectors, one sector per cluster, the same serial and label
+    subprocess.run(["mformat", "-i", img, "-F", "-M", "4096", "-c", "1",
+                    "-N", "1d07a110", "-v", "IPOD", "::"],
+                   check=True, stdout=subprocess.DEVNULL)
 tree = {
     "iPod_Control/Device/SysInfo": b"ModelNumStr: test\n",
     "iOS/README.txt": b"Files for the iOS app go here.\n",

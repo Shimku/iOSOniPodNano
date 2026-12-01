@@ -1,0 +1,32 @@
+# gen_init_cpio list of the OS tiles' linux.bin (os/os.mk): what Android,
+# Sailfish and Chat need, nothing else. os.mk fills in the placeholders.
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+dir /proc 755 0 0
+dir /sys 755 0 0
+dir /tmp 1777 0 0
+dir /root 700 0 0
+dir /etc 755 0 0
+dir /bin 755 0 0
+dir /sbin 755 0 0
+dir /mnt 755 0 0
+dir /usr 755 0 0
+dir /usr/bin 755 0 0
+dir /usr/sbin 755 0 0
+dir /usr/share 755 0 0
+file /bin/busybox @BUSYBOX@ 755 0 0
+slink /bin/sh busybox 777 0 0
+file /init @TILEINIT@ 755 0 0
+file /init.linux @NOHOME@ 755 0 0
+file /bin/android-boot @STAGE1@ 755 0 0
+file /bin/eacpipe @EACPIPE@ 755 0 0
+dir /usr/share/android 755 0 0
+file /usr/share/android/iPod_nano_buttons.kl @KEYLAYOUT@ 644 0 0
+file /bin/term @TERM@ 755 0 0
+file /bin/llm @LLM@ 755 0 0
+dir /usr/share/tinyllm 755 0 0
+file /usr/share/tinyllm/model.bin @MODEL@ 644 0 0
+dir /usr/share/tiny21 755 0 0
+file /usr/share/tiny21/TINY.BIN @TINY21@ 644 0 0
+file /bin/usbserial @USBSERIAL@ 755 0 0
+file /bin/usbconsole @USBCONSOLE@ 755 0 0

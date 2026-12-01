@@ -9,6 +9,8 @@
 #   android Android/android-1.6.sqfs   that image, no Linux home
 #   android                            Android/.autostart, or the only image
 #   sailfish                           Sailfish/sailfish.sqfs, no Linux home
+#   chat                               the Chat program full screen (term llm),
+#                                      started again if it closes
 #   linux, or nothing                  the Linux home, as before
 # Nothing is written to the iPod and nothing is left behind for the next
 # start. If the chosen image is missing, the Linux home comes up and says so
@@ -58,8 +60,24 @@ pick_android() {
 go_os() {
     echo "nano7-boot: $1: starting, no Linux home" > /dev/hvc0
     echo "Starting $1" > $ST 2>/dev/null
+    # stage 1 sends the log over USB itself: stop this one (the port stays)
+    [ -f /tmp/usbconsole.pid ] && kill -- -"$(cat /tmp/usbconsole.pid)" 2>/dev/null
     exec /bin/android-boot "$1" </dev/console >/dev/console 2>&1
 }
+
+# The USB serial log (kernel log, and Android's, to a Mac with
+# kit/mac/nano-usb-log.sh): an empty file iOS/usblog on the iPod turns it
+# on at every start, before the OS (the Linux home's Settings switch does
+# the same for one session only).
+if [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null; then
+    usblog=
+    [ -e /mnt/ipod/iOS/usblog ] && usblog=1
+    umount /mnt/ipod 2>/dev/null
+    if [ -n "$usblog" ]; then
+        echo "nano7-boot: iOS/usblog: USB serial log on" > /dev/hvc0
+        usbserial on > /dev/hvc0 2>&1
+    fi
+fi
 
 target=$(tr -d '\000' < /sys/firmware/devicetree/base/chosen/nano7,boot 2>/dev/null)
 target=${target#N7BOOT:}
@@ -84,6 +102,19 @@ case "$what" in
             missing="$what: the iPod's disk is not readable (no map)"
         fi
         echo "nano7-boot: $missing; Linux home instead" > /dev/hvc0
+        ;;
+    chat)
+        # what the Linux home's init sets up for its programs, then Chat alone
+        mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
+        hostname ipod-nano
+        [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null
+        echo "nano7-boot: chat: starting, no Linux home" > /dev/hvc0
+        trap 'reboot -f' TERM
+        trap 'poweroff -f' USR2
+        while :; do
+            term llm </dev/null >/dev/hvc0 2>&1
+            sleep 1
+        done
         ;;
 esac
 

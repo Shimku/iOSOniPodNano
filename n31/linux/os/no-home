@@ -1,0 +1,18 @@
+#!/bin/sh
+# /init.linux of the OS tiles' linux.bin (os/os.mk). That Linux has no home
+# screen: PID 1 (android/tile/init) comes here only when the tile's OS could
+# not start (its image is missing, or the iPod's files could not be read).
+# Say so on the panel and on the serial console, keep a shell on the serial
+# console for whoever is debugging, and wait for Home (hold 2 s: the kernel
+# restarts the iPod).
+/bin/busybox --install -s
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
+ST=/sys/module/nano7_lcd/parameters/status
+msg="Nothing to start|Copy the image to the iPod,|then try the tile again.|Hold Home 2 s: back to the iPod"
+echo "$msg" > $ST 2>/dev/null
+echo "$msg" | tr '|' '\n' > /dev/tty1 2>/dev/null
+echo "no-home: nothing to start; a shell on the serial console" > /dev/hvc0
+while true; do
+    setsid sh -c 'exec sh -i </dev/hvc0 >/dev/hvc0 2>&1'
+    sleep 1
+done

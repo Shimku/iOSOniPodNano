@@ -3,7 +3,7 @@
 # The OS tiles kit (os-tiles-2): plain file copies onto the iPod's disk in
 # Disk Mode, nothing else. No firmware, no install, no restore.
 #
-#   sh copy-os-tiles.sh           copy the Android, Linux and Sailfish Home
+#   sh copy-os-tiles.sh           copy the Android, Sailfish and Chat Home
 #                                 tiles, the iOS app without its Linux row,
 #                                 and iOS/linux.bin (starts the tile's OS
 #                                 straight away, no Linux home)
@@ -18,8 +18,9 @@
 # - there is room on the iPod.
 # Every file it replaces is first saved to
 # ~/nano7-tests/ipod-originals/os-tiles-2/<time>/ and checked; every file it
-# copies is read back and checked. It also takes away iOS/.boot-once, the
-# file the first tiles kit wrote (saved first, like everything else).
+# copies is read back and checked. It also takes away what the first tiles
+# kit left that no longer belongs: iOS/.boot-once and its Linux tile
+# (Apps/Linux.nanoapp), both saved first like everything else.
 # Android and Sailfish images are not in this kit: the ones already in the
 # Android and Sailfish folders are used.
 #
@@ -34,7 +35,7 @@ SAVE_TOP=$ORIG/os-tiles-2
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120
 SPARE_MB=10
-STALE="iOS/.boot-once"
+STALE="iOS/.boot-once Apps/Linux.nanoapp/manifest.napp Apps/Linux.nanoapp/app.hbapp Apps/Linux.nanoapp/icon.bin"
 
 die() {
 	echo "STOPPED: $*"
@@ -111,8 +112,10 @@ if [ "$MODE" = check ]; then
 		else st="different (not this kit's)"; fi
 		printf '  %-34s %s\n' "$p" "$st"
 	done
-	if [ -e "$VOL/$STALE" ]; then echo "  $STALE                    there (the first tiles kit's file; this kit takes it away)"
-	else echo "  $STALE                    not there (good)"; fi
+	for p in $STALE; do
+		if [ -e "$VOL/$p" ]; then printf '  %-34s %s\n' "$p" "there (left by the first tiles kit; this kit takes it away)"
+		else printf '  %-34s %s\n' "$p" "not there (good)"; fi
+	done
 	n=0
 	for f in "$VOL"/Android/android*.sqfs; do
 		[ -f "$f" ] || continue
@@ -144,7 +147,7 @@ if [ "$MODE" = undo ]; then
 		esac
 	done < "$RECORD"
 	[ $bad = 0 ] || die "some files could not be put back (above); the saved copies are in $SAVE"
-	for d in Android Linux Sailfish; do
+	for d in Android Sailfish Chat Linux; do
 		rmdir "$VOL/Apps/$d.nanoapp" 2>/dev/null && echo "  Apps/$d.nanoapp: taken away (was not there before)"
 	done
 	mv -f "$RECORD" "$RECORD.undone-$(date +%Y%m%d-%H%M%S)"
@@ -178,7 +181,7 @@ mkdir -p "$SAVE" || die "could not make $SAVE"
 } > "$RECORD.new" || die "could not write $RECORD"
 
 echo "Saving what is on the iPod now..."
-for p in $(echo "$LIST" | awk '{ print $2 }') "$STALE"; do
+for p in $(echo "$LIST" | awk '{ print $2 }') $STALE; do
 	if [ -f "$VOL/$p" ]; then
 		h=$(sha "$VOL/$p")
 		copy_checked "$VOL/$p" "$SAVE/$p" "$h" || die "could not save $p to $SAVE"
@@ -194,11 +197,14 @@ echo "$LIST" | while read -r h p; do
 	copy_checked "$KIT/iPod/$p" "$VOL/$p" "$h" || { echo "  $p: copy did not read back right"; exit 1; }
 	echo "  $p"
 done || die "a copy failed (above). sh copy-os-tiles.sh --undo puts back what was there"
-if [ -f "$VOL/$STALE" ]; then
-	rm -f "$VOL/$STALE" && echo "  $STALE: taken away (saved)"
-fi
+for p in $STALE; do
+	if [ -f "$VOL/$p" ]; then
+		rm -f "$VOL/$p" && echo "  $p: taken away (saved)"
+	fi
+done
+rmdir "$VOL/Apps/Linux.nanoapp" 2>/dev/null
 sync
 echo "Done. Eject the iPod (diskutil eject \"$VOL\"), then on its Home Screen:"
-echo "  Android: pick a version (or it starts the only one). Linux, Sailfish: start at once."
+echo "  Android: pick a version (or it starts the only one). Sailfish, Chat: start at once."
 echo "  Back to the iPod from any of them: hold Home 2 s."
 echo "OSTILES2_COPY_OK"

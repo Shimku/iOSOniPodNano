@@ -21,7 +21,7 @@ make_kit() { # DIR
 	mkdir -p "$k/iPod/iOS"
 	cp "$SCRIPT" "$k/"
 	printf 'new linux.bin\n' > "$k/iPod/iOS/linux.bin"
-	for a in iOS Android Linux Sailfish; do
+	for a in iOS Android Sailfish Chat; do
 		mkdir -p "$k/iPod/Apps/$a.nanoapp"
 		for f in manifest.napp app.hbapp icon.bin; do printf 'new %s %s\n' "$a" "$f" > "$k/iPod/Apps/$a.nanoapp/$f"; done
 	done
@@ -30,12 +30,13 @@ make_kit() { # DIR
 
 make_ipod() { # DIR: an iPod after the first tiles kit
 	v=$1
-	mkdir -p "$v/iOS" "$v/Apps/iOS.nanoapp" "$v/Apps/Android.nanoapp" "$v/Android" "$v/Sailfish"
+	mkdir -p "$v/iOS" "$v/Apps/iOS.nanoapp" "$v/Apps/Android.nanoapp" "$v/Apps/Linux.nanoapp" "$v/Android" "$v/Sailfish"
 	printf 'old linux.bin\n' > "$v/iOS/linux.bin"
 	printf 'android\n' > "$v/iOS/.boot-once"
 	for f in manifest.napp app.hbapp icon.bin; do
 		printf 'old iOS %s\n' "$f" > "$v/Apps/iOS.nanoapp/$f"
 		printf 'old Android %s\n' "$f" > "$v/Apps/Android.nanoapp/$f"
+		printf 'old Linux %s\n' "$f" > "$v/Apps/Linux.nanoapp/$f"
 	done
 	printf 'img\n' > "$v/Android/android-1.6.sqfs"
 	printf 'img\n' > "$v/Android/android-2.3.sqfs"
@@ -66,6 +67,7 @@ run_with() { # SHELL...
 	while read -r h p; do [ "$(sha "$W/ipod/$p")" = "$h" ] || good=1; done < "$W/want.txt"
 	ok $good "$sh_name: every kit file on the iPod, read back right"
 	[ ! -e "$W/ipod/iOS/.boot-once" ]; ok $? "$sh_name: the first kit's iOS/.boot-once taken away"
+	[ ! -e "$W/ipod/Apps/Linux.nanoapp" ]; ok $? "$sh_name: the first kit's Linux tile taken away"
 	[ -f "$W/ipod/Apps/keep-me.txt" ] && [ -f "$W/ipod/Android/android-2.3.sqfs" ]; ok $? "$sh_name: other files untouched"
 
 	out=$($sh_name "$K" 2>&1); r=$?
@@ -74,7 +76,8 @@ run_with() { # SHELL...
 	out=$($sh_name "$K" --undo 2>&1); r=$?
 	echo "$out" | grep -q OSTILES2_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES2_UNDO_OK"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: undo put back exactly what was there"
-	[ ! -d "$W/ipod/Apps/Linux.nanoapp" ] && [ ! -d "$W/ipod/Apps/Sailfish.nanoapp" ]; ok $? "$sh_name: undo took away the new app folders"
+	[ ! -d "$W/ipod/Apps/Chat.nanoapp" ] && [ ! -d "$W/ipod/Apps/Sailfish.nanoapp" ]; ok $? "$sh_name: undo took away the new app folders"
+	[ -f "$W/ipod/Apps/Linux.nanoapp/app.hbapp" ]; ok $? "$sh_name: undo brought back the old Linux tile"
 
 	# backup older than 2 hours: refused, nothing changed
 	touch -t 202001010000 "$W/backups/20261201-1200/backup.json"
@@ -84,7 +87,7 @@ run_with() { # SHELL...
 	touch "$W/backups/20261201-1200/backup.json"
 
 	# a damaged kit file: refused before anything is saved or copied
-	printf 'x' >> "$W/kit/iPod/Apps/Linux.nanoapp/app.hbapp"
+	printf 'x' >> "$W/kit/iPod/Apps/Chat.nanoapp/app.hbapp"
 	out=$($sh_name "$K" 2>&1); r=$?
 	[ $r != 0 ] && echo "$out" | grep -q 'damaged'; ok $? "$sh_name: damaged kit file refused"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: nothing changed after the refusal"

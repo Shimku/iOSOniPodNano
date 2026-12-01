@@ -16,6 +16,17 @@ Needs the bare-metal `arm-none-eabi-` GCC (14.2 used), `make`, `curl`,
 
     make                    # -> build/linux/linux-nano7.bin
     make run                # boot it in NanoEmu (console on stdout)
+    make os-tiles           # -> build/linux/os/linux-os.bin: what the
+                            #    Android, Sailfish and Chat Home tiles start
+
+On a Mac (tested on Apple silicon): `brew install make gnu-sed coreutils
+squashfs mtools` and put GNU make, sed and install first on the PATH
+(`/opt/homebrew/opt/{make,gnu-sed,coreutils}/libexec/gnubin`); the
+Bluetooth userland also needs `meson`. The Makefile does the rest on its
+own: the kernel's host programs get `<elf.h>` (musl's copy, from the musl
+source this build downloads anyway) and the few Linux-only names in
+`tools/macos`. Build NanoEmu (`third_party/NanoEmu/emulator/build.sh`)
+with the Mac's own sed, not GNU sed.
 
 The sources are downloaded at build time at fixed versions and checked
 against their SHA-256 (see the top of the Makefile); none of them is kept

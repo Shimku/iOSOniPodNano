@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Put the OS tiles kit (os-tiles-2) together from what was built:
-#   iOS/linux.bin   make sailfish-tile (linux-sailfish.bin: Android and
-#                   Sailfish, the 62 MB level)
+#   iOS/linux.bin   make os-tiles (build/linux/os/linux-os.bin: Android,
+#                   Sailfish and Chat only, the 62 MB level)
 #   Apps/*.nanoapp  NanoApps claude/os-tiles: ./start package ios, android,
-#                   linux, sailfish (build/packages/*.zip)
+#                   sailfish, chat (build/packages/*.zip)
 # plus copy-os-tiles.sh, README.txt (kit/os-tiles-README.txt) and
 # SHA256SUMS.txt. No Android or Sailfish image is in the kit.
 #
@@ -16,17 +16,17 @@ PKG=$2
 OUT=$3
 KITSRC=$(cd "$(dirname "$0")" && pwd)
 [ -f "$BIN" ] || { echo "no $BIN"; exit 1; }
-for a in ios android linux sailfish; do
+for a in ios android sailfish chat; do
 	[ -f "$PKG/$a.zip" ] || { echo "no $PKG/$a.zip (./start package $a in NanoApps)"; exit 1; }
 done
 [ ! -e "$OUT" ] || { echo "$OUT exists; pick a new folder"; exit 1; }
 mkdir -p "$OUT/iPod/iOS" "$OUT/iPod/Apps"
 cp "$BIN" "$OUT/iPod/iOS/linux.bin"
-for a in ios android linux sailfish; do
+for a in ios android sailfish chat; do
 	unzip -q "$PKG/$a.zip" -d "$OUT/iPod/Apps"
 done
-for n in iOS Android Linux Sailfish; do
-	[ -f "$OUT/iPod/Apps/$n.nanoapp/app.hbapp" ] || { echo "the $a package has no $n.nanoapp/app.hbapp"; exit 1; }
+for n in iOS Android Sailfish Chat; do
+	[ -f "$OUT/iPod/Apps/$n.nanoapp/app.hbapp" ] || { echo "the packages have no $n.nanoapp/app.hbapp"; exit 1; }
 done
 cp "$KITSRC/copy-os-tiles.sh" "$OUT/"
 cp "$KITSRC/os-tiles-README.txt" "$OUT/README.txt"
