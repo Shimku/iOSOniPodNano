@@ -17,7 +17,9 @@
 arg() { for a in $(cat /proc/cmdline); do case "$a" in "$1="*) echo "${a#*=}";; esac; done; }
 IMG=${1:-$(arg android.img)}; IMG=${IMG:-Android/android.sqfs}
 ZRAM=$(arg android.zram)
-say() { echo "android-stage1: $*"; echo "android-stage1: $*" > /dev/tty1 2>/dev/null; }
+ST=/sys/module/nano7_lcd/parameters/status
+say() { echo "android-stage1: $*"; echo "android-stage1: $*" > /dev/tty1 2>/dev/null
+        [ -w $ST ] && echo "Android stage 1|$*" | cut -c1-120 > $ST 2>/dev/null; }
 fail() { say "$*"; say "staying in the stage-1 shell"; exec sh; }
 mkdir -p /mnt/ipod /lower /ram /newroot
 [ -b /dev/nanda ] || fail "no iPod storage (no map from the iOS app)"
@@ -183,6 +185,63 @@ case "$REL" in "Android 2.2"*)
       done ) </dev/null >/dev/console 2>&1 &
     say "2.2 start-up watchdog: ${BW} s" ;;
 esac
+# Diagnostics for a start on the iPod (no serial cable there): status lines
+# at the bottom of the panel, every 3 s, from a watcher left in the old root
+# (time, free memory, swap, flash read, the last log line), and the same
+# lines in the kernel log every 12 s. They go away 60 s after Android's
+# home screen is up. android.status=0 turns them off. If the USB serial
+# console was on (Linux Settings), the whole kernel log (Android's log is
+# in it, logger_lite) keeps going to the computer during Android.
+mkdir -p /ram/proc /ram/sys /ram/bin
+grep -q " /ram/proc " /proc/mounts || mount -t proc proc /ram/proc
+mount -t sysfs sysfs /ram/sys 2>/dev/null
+[ -x /ram/bin/busybox ] || cp /bin/busybox /ram/bin/busybox
+if [ "$(arg android.status)" != 0 ] && [ -w $ST ]; then
+    cat > /ram/nano-status.sh <<'EOS'
+# cheap on purpose (Android is short of memory and CPU while it starts):
+# shell built-ins for /proc, two programs (dmesg, awk) a round, every 3 s
+B=/ram/bin/busybox; ST=/ram/sys/module/nano7_lcd/parameters/status; P=/ram/proc
+REL=$1; t=0; home=0; n=0
+read -r t0 r < $P/uptime; t0=${t0%%.*}
+read -r cpu < /ram/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null
+cpu=${cpu:+$((cpu / 1000)) MHz}; cpu=${cpu:-? MHz}
+while [ $t -lt 1200 ]; do
+    a=0; st=0; sf=0
+    while read -r k v r; do
+        case $k in MemAvailable:) a=$v ;; SwapTotal:) st=$v ;; SwapFree:) sf=$v ;; esac
+    done < $P/meminfo
+    f=0
+    while read -r m1 m2 dn r1 r2 sec r; do [ "$dn" = nanda ] && f=$sec; done < $P/diskstats
+    pf=0
+    while read -r k v; do [ "$k" = pgmajfault ] && pf=$v; done < $P/vmstat
+    m="free $((a / 1024)).$((a % 1024 * 10 / 1024)) MB  swap $(((st - sf) / 1024))/$((st / 1024)) MB"
+    f="$((f / 2048)) MB read"
+    x=$($B dmesg | $B awk '/Out of memory|oom-kill/ { o++ } !/nano7-buttons|nano7 status/ { l = $0 }
+        END { sub(/^\[[^]]*\] */, "", l); printf "%d|%s", o, substr(l, 1, 40) }')
+    oom=${x%%|*}; last=${x#*|}
+    if [ $home = 0 ] && [ -e $P/1/root/dev/.nano7-booted ]; then home=$t; fi
+    if [ $home != 0 ]; then
+        l1="$REL: HOME at $home s (now $t s)"
+        [ $((t - home)) -ge 60 ] && { echo "" > $ST; echo "nano7 status: $l1, $m, flash $f, oom $oom" >&9; exit 0; }
+    else
+        l1="$REL starting: $t s  CPU $cpu"
+    fi
+    echo "$l1|$m|flash $f  faults $pf  oom $oom|$last" > $ST
+    n=$((n + 1))
+    [ $((n % 4)) = 1 ] && echo "nano7 status: $l1, $m, flash $f, faults $pf, oom $oom" >&9
+    $B sleep 3
+    read -r t r < $P/uptime; t=$((${t%%.*} - t0))
+done
+EOS
+    ( exec /ram/bin/busybox sh /ram/nano-status.sh "$REL" ) </dev/null >/dev/null 2>&1 9>/dev/kmsg &
+fi
+# the USB serial console's log, if it was on (Linux Settings > USB serial):
+# the Linux programs that sent it were stopped, so send it from here
+if [ -c /dev/ttyGS0 ]; then
+    ( exec /ram/bin/busybox awk -F';' '/^ / { next } { split($1, h, ","); m = $0; sub(/^[^;]*;/, "", m)
+        printf("[%5d.%06d] %s\r\n", h[3] / 1000000, h[3] % 1000000, m); fflush() }' ) </dev/kmsg >/dev/ttyGS0 2>/dev/null &
+    say "kernel and Android log: USB serial console"
+fi
 umount /proc /sys 2>/dev/null
 umount -l /dev 2>/dev/null
 exec switch_root /newroot /init

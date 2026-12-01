@@ -217,7 +217,14 @@ static void nano7_btn_poll(struct work_struct *w)
 		cur |= BIT(4);
 	mutex_lock(&pmu_mutex);
 	ok = pmu_read(b, 7, r, 2);
-	if (ok && ((r[0] ^ b->r7_idle) & ~0x30u || (r[1] ^ b->r8_idle) & ~0x02u)) {
+	/* Reg 7 bit 3 (0x08) is set while Home is down on Nikita's iPod: his
+	 * dmesg (1 Dec) shows "ignored a garbled PMU read 2a 0e" once per
+	 * Home press with idle 32 0e, i.e. bit 4 (Home) and bit 3 changed
+	 * together. Counting that as garbled dropped every short Home press
+	 * (only a press over 0.5 s got through, after the idle bits were
+	 * relearned), which is why apps never saw Home. Bit 3 is not a
+	 * button: it is allowed to change and is otherwise ignored. */
+	if (ok && ((r[0] ^ b->r7_idle) & ~0x38u || (r[1] ^ b->r8_idle) & ~0x02u)) {
 		/* Only the button bits (reg 7 0x30, reg 8 0x02) should ever
 		 * change. A sample with any other bit off its idle value is
 		 * most likely a garbled transfer: the I2C waits above are
@@ -234,7 +241,7 @@ static void nano7_btn_poll(struct work_struct *w)
 		b->pending_cnt = 0;
 		b->garbled++;
 		if (++b->garbled_run >= 25) {
-			b->r7_idle = (b->r7_idle & 0x30u) | (r[0] & ~0x30u);
+			b->r7_idle = (b->r7_idle & 0x38u) | (r[0] & ~0x38u);
 			b->r8_idle = (b->r8_idle & 0x02u) | (r[1] & ~0x02u);
 			b->garbled_run = 0;
 			pr_info("nano7-buttons: PMU idle bits now %02x %02x\n", b->r7_idle, b->r8_idle);

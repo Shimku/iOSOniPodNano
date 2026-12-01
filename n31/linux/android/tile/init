@@ -17,6 +17,7 @@ while :; do
     [ -s /tmp/android.go ] && IMG=$(cat /tmp/android.go) && [ -n "$IMG" ] && break
 done
 echo "android-tile: $IMG: stopping Linux programs" > /dev/hvc0
+echo "Android: $IMG|stopping the Linux programs" > /sys/module/nano7_lcd/parameters/status 2>/dev/null
 kill -TERM -1 2>/dev/null
 sleep 1
 kill -KILL -1 2>/dev/null

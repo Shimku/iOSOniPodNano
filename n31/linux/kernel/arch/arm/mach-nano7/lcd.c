@@ -25,6 +25,10 @@
  */
 #include <linux/io.h>
 #include <linux/delay.h>
+#include <linux/font.h>
+#include <linux/moduleparam.h>
+#include <linux/spinlock.h>
+#include <linux/string.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -36,10 +40,111 @@
 #define HOLD_US		20000
 
 struct nano7_lcd {
-	void __iomem *lcd, *bridge, *host;
+	void __iomem *lcd, *bridge, *host, *fbv;
 	u32 fb;
 	struct delayed_work work;
 };
+
+/*
+ * Status lines at the bottom of the panel (Android start diagnostics).
+ * Android's stage 1 writes up to 4 lines, separated by '|', to
+ * /sys/module/nano7_lcd/parameters/status; an empty string hides them.
+ * They are drawn into the framebuffer just before each frame is sent, so
+ * they stay on top of whatever Linux or Android draws. nano7_lcd_band is
+ * the height in pixels they take (fb565_lite leaves those rows alone).
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "nano7_lcd."
+#define ST_LINES	4
+#define ST_COLS		40
+static DEFINE_SPINLOCK(st_lock);
+static char st_text[ST_LINES][ST_COLS + 1];
+static int st_n;
+int nano7_lcd_band;
+EXPORT_SYMBOL_GPL(nano7_lcd_band);
+
+static int st_set(const char *val, const struct kernel_param *kp)
+{
+	char tmp[ST_LINES][ST_COLS + 1] = { };
+	int n = 0, c = 0;
+	unsigned long f;
+
+	for (; *val && n < ST_LINES; val++) {
+		if (*val == '|' || *val == '\n') {
+			n++;
+			c = 0;
+			continue;
+		}
+		if (c < ST_COLS)
+			tmp[n][c++] = (*val >= 32 && *val < 127) ? *val : '?';
+	}
+	if (n < ST_LINES && c)
+		n++;
+	while (n && !tmp[n - 1][0])
+		n--;
+	spin_lock_irqsave(&st_lock, f);
+	memcpy(st_text, tmp, sizeof(tmp));
+	st_n = n;
+	spin_unlock_irqrestore(&st_lock, f);
+	return 0;
+}
+
+static int st_get(char *buf, const struct kernel_param *kp)
+{
+	int i, len = 0;
+
+	for (i = 0; i < st_n; i++)
+		len += scnprintf(buf + len, PAGE_SIZE - len, "%s%s", i ? "|" : "", st_text[i]);
+	return len + scnprintf(buf + len, PAGE_SIZE - len, "\n");
+}
+
+static const struct kernel_param_ops st_ops = { .set = st_set, .get = st_get };
+module_param_cb(status, &st_ops, NULL, 0644);
+MODULE_PARM_DESC(status, "up to 4 status lines at the bottom of the panel, '|' between lines");
+
+static void st_draw(struct nano7_lcd *p)
+{
+	static const struct font_desc *font;
+	char t[ST_LINES][ST_COLS + 1];
+	int n, i, x, r, lh;
+	unsigned long f;
+
+	if (!p->fbv)
+		return;
+	if (!font)
+		font = find_font("ProFont6x11");
+	if (!font)
+		return;
+	spin_lock_irqsave(&st_lock, f);
+	memcpy(t, st_text, sizeof(t));
+	n = st_n;
+	spin_unlock_irqrestore(&st_lock, f);
+	lh = font->height + 1;
+	nano7_lcd_band = n * lh;
+	if (!n)
+		return;
+	for (i = 0; i < n; i++) {
+		int y0 = H - (n - i) * lh;
+
+		for (r = 0; r < lh; r++) {
+			u32 __iomem *row = p->fbv + (y0 + r) * W * 4;
+			const u8 *g;
+
+			for (x = 0; x < W; x++) {
+				int col = x / font->width, cx = x % font->width;
+				u8 ch = col < ST_COLS ? (u8)t[i][col] : 0;
+				u32 px = 0x00101010;
+
+				if (r < font->height && ch > 32) {
+					g = (const u8 *)font->data + ch * font->height;
+					if (g[r] & (0x80 >> cx))
+						px = i ? 0x00ffffff : 0x00ffd040;
+				}
+				writel_relaxed(px, row + x);
+			}
+		}
+	}
+}
 
 static void dsi_wait(struct nano7_lcd *p, u32 mask)
 {
@@ -65,6 +170,8 @@ static void nano7_lcd_refresh(struct work_struct *w)
 	if (readl_poll_timeout(p->bridge + 0x8c, v, !(v & 3), 100, 30000))
 		writel(0, p->bridge + 0x80);
 
+	st_draw(p);
+	wmb();
 	writel(0x002107ff, p->lcd + 0x20);		/* 32-bit, opaque */
 	writel(p->fb, p->lcd + 0x24);
 	writel(W, p->lcd + 0x28);			/* stride in pixels */
@@ -97,6 +204,7 @@ static int nano7_lcd_probe(struct platform_device *pdev)
 		return -ENXIO;
 	if (of_property_read_u32(pdev->dev.of_node, "apple,fb-address", &p->fb))
 		return -EINVAL;
+	p->fbv = ioremap_wc(p->fb, W * H * 4);	/* status lines only */
 	INIT_DELAYED_WORK(&p->work, nano7_lcd_refresh);
 	platform_set_drvdata(pdev, p);
 	schedule_delayed_work(&p->work, 0);

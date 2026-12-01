@@ -21,14 +21,40 @@ static struct fb_info *info;
 static void __iomem *hw;
 static u32 hw_stride;
 
+/* rows the panel's status lines use (mach-nano7/lcd.c), left alone here */
+extern int nano7_lcd_band;
+
+/*
+ * Only rows that changed since the last copy are converted: the panel
+ * memory is uncached, and writing all of it 30 times a second is about
+ * 3 million slow stores a second on the iPod (the emulator does not
+ * show that cost). A row's sum is cheap: it reads cached RAM.
+ */
+static u32 row_sum[1024];
+
 static int fb565_thread(void *unused)
 {
+	int last_band = -1;
+
 	while (!kthread_should_stop()) {
 		const u16 *src = (const u16 *)info->screen_buffer;
 		u32 x, y, w = info->var.xres, h = info->var.yres;
+		int band = READ_ONCE(nano7_lcd_band);
+		bool all = band != last_band;	/* first frame, or the status lines came or went */
 
-		for (y = 0; y < h; y++) {
+		last_band = band;
+		if (band > 0 && band < h)
+			h -= band;
+		for (y = 0; y < h && y < ARRAY_SIZE(row_sum); y++) {
 			u32 __iomem *d = hw + y * hw_stride;
+			const u32 *s32 = (const u32 *)(src + y * w);
+			u32 sum = 0x9e3779b9;
+
+			for (x = 0; x < w / 2; x++)
+				sum = (sum ^ s32[x]) * 0x01000193 + x;
+			if (sum == row_sum[y] && !all)
+				continue;
+			row_sum[y] = sum;
 
 			for (x = 0; x < w; x++) {
 				u32 p = src[y * w + x];
