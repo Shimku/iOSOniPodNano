@@ -1,12 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# The OS tiles kit (os-tiles-2): plain file copies onto the iPod's disk in
+# The OS tiles kit (os-tiles-3): plain file copies onto the iPod's disk in
 # Disk Mode, nothing else. No firmware, no install, no restore.
 #
 #   sh copy-os-tiles.sh           copy the Android, Sailfish and Chat Home
 #                                 tiles, the iOS app without its Linux row,
-#                                 and iOS/linux.bin (starts the tile's OS
-#                                 straight away, no Linux home)
+#                                 iOS/linux.bin (starts the tile's OS
+#                                 straight away, no Linux home) and
+#                                 Chat's TinyTalk 2 model file
 #   sh copy-os-tiles.sh --check   only look: what is on the iPod now
 #   sh copy-os-tiles.sh --undo    put back exactly what was there before
 #
@@ -17,7 +18,7 @@
 # - every file to copy matches its check number (SHA256SUMS.txt here);
 # - there is room on the iPod.
 # Every file it replaces is first saved to
-# ~/nano7-tests/ipod-originals/os-tiles-2/<time>/ and checked; every file it
+# ~/nano7-tests/ipod-originals/os-tiles-3/<time>/ and checked; every file it
 # copies is read back and checked. It also takes away what the first tiles
 # kit left that no longer belongs: iOS/.boot-once and its Linux tile
 # (Apps/Linux.nanoapp), both saved first like everything else.
@@ -28,10 +29,12 @@
 # IPOD_TEST_DIR=1 (accept a plain folder as the iPod), IPOD_FREE_KB.
 set -u
 
+NAME=os-tiles-3
+TAG=OSTILES3
 KIT=$(cd "$(dirname "$0")" && pwd)
 SUMS="$KIT/SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
-SAVE_TOP=$ORIG/os-tiles-2
+SAVE_TOP=$ORIG/$NAME
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120
 SPARE_MB=10
@@ -125,7 +128,7 @@ if [ "$MODE" = check ]; then
 	if [ -f "$VOL/Sailfish/sailfish.sqfs" ]; then echo "  Sailfish/sailfish.sqfs            the Sailfish tile starts it"
 	else echo "  (no Sailfish/sailfish.sqfs: the Sailfish tile will say so)"; fi
 	[ -f "$RECORD" ] && echo "Last copy: $(sed -n 's/^made //p' "$RECORD") (sh copy-os-tiles.sh --undo puts back what was there)"
-	echo "OSTILES2_CHECK_DONE (nothing was changed)"
+	echo "${TAG}_CHECK_DONE (nothing was changed)"
 	exit 0
 fi
 
@@ -150,9 +153,12 @@ if [ "$MODE" = undo ]; then
 	for d in Android Sailfish Chat Linux; do
 		rmdir "$VOL/Apps/$d.nanoapp" 2>/dev/null && echo "  Apps/$d.nanoapp: taken away (was not there before)"
 	done
+	for d in Apps/Data/TinyTalk Apps/Data; do
+		rmdir "$VOL/$d" 2>/dev/null && echo "  $d: taken away (empty, was not there before)"
+	done
 	mv -f "$RECORD" "$RECORD.undone-$(date +%Y%m%d-%H%M%S)"
 	sync
-	echo "OSTILES2_UNDO_OK (the saved copies stay in $SAVE)"
+	echo "${TAG}_UNDO_OK (the saved copies stay in $SAVE)"
 	exit 0
 fi
 
@@ -207,4 +213,4 @@ sync
 echo "Done. Eject the iPod (diskutil eject \"$VOL\"), then on its Home Screen:"
 echo "  Android: pick a version (or it starts the only one). Sailfish, Chat: start at once."
 echo "  Back to the iPod from any of them: hold Home 2 s."
-echo "OSTILES2_COPY_OK"
+echo "${TAG}_COPY_OK"

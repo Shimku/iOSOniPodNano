@@ -21,6 +21,9 @@ make_kit() { # DIR
 	mkdir -p "$k/iPod/iOS"
 	cp "$SCRIPT" "$k/"
 	printf 'new linux.bin\n' > "$k/iPod/iOS/linux.bin"
+	mkdir -p "$k/iPod/Apps/Data/TinyTalk"
+	printf 'TTK2 model\n' > "$k/iPod/Apps/Data/TinyTalk/TINYTALK2.BIN"
+	printf 'credit\n' > "$k/iPod/Apps/Data/TinyTalk/README.txt"
 	for a in iOS Android Sailfish Chat; do
 		mkdir -p "$k/iPod/Apps/$a.nanoapp"
 		for f in manifest.napp app.hbapp icon.bin; do printf 'new %s %s\n' "$a" "$f" > "$k/iPod/Apps/$a.nanoapp/$f"; done
@@ -57,11 +60,11 @@ run_with() { # SHELL...
 	K="$W/kit/copy-os-tiles.sh"
 
 	out=$($sh_name "$K" --check 2>&1); r=$?
-	echo "$out" | grep -q OSTILES2_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
+	echo "$out" | grep -q OSTILES3_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: --check left the iPod as it was"
 
 	out=$($sh_name "$K" 2>&1); r=$?
-	echo "$out" | grep -q OSTILES2_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES2_COPY_OK"
+	echo "$out" | grep -q OSTILES3_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES3_COPY_OK"
 	good=0
 	( cd "$W/kit" && sed 's/^\([0-9a-f]*\)  iPod\//\1  /' SHA256SUMS.txt ) > "$W/want.txt"
 	while read -r h p; do [ "$(sha "$W/ipod/$p")" = "$h" ] || good=1; done < "$W/want.txt"
@@ -74,10 +77,20 @@ run_with() { # SHELL...
 	[ $r != 0 ] && echo "$out" | grep -q 'already copied'; ok $? "$sh_name: second copy refused"
 
 	out=$($sh_name "$K" --undo 2>&1); r=$?
-	echo "$out" | grep -q OSTILES2_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES2_UNDO_OK"
+	echo "$out" | grep -q OSTILES3_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES3_UNDO_OK"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: undo put back exactly what was there"
 	[ ! -d "$W/ipod/Apps/Chat.nanoapp" ] && [ ! -d "$W/ipod/Apps/Sailfish.nanoapp" ]; ok $? "$sh_name: undo took away the new app folders"
+	[ ! -d "$W/ipod/Apps/Data" ]; ok $? "$sh_name: undo took away the new model folder"
 	[ -f "$W/ipod/Apps/Linux.nanoapp/app.hbapp" ]; ok $? "$sh_name: undo brought back the old Linux tile"
+
+	# an earlier os-tiles-2 copy (its own record) does not block this kit
+	mkdir -p "$W/orig/os-tiles-2"
+	printf 'made 20261201-1300\n' > "$W/orig/os-tiles-2/last-copy.txt"
+	out=$($sh_name "$K" 2>&1); r=$?
+	echo "$out" | grep -q OSTILES3_COPY_OK; ok $(( r + $? )) "$sh_name: copies over an earlier os-tiles-2"
+	out=$($sh_name "$K" --undo 2>&1); r=$?
+	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $(( r + $? )) "$sh_name: and undo puts back what was there"
+	[ -f "$W/orig/os-tiles-2/last-copy.txt" ]; ok $? "$sh_name: the os-tiles-2 record left alone"
 
 	# backup older than 2 hours: refused, nothing changed
 	touch -t 202001010000 "$W/backups/20261201-1200/backup.json"

@@ -1,4 +1,15 @@
-OS tiles kit (os-tiles-2)
+OS tiles kit (os-tiles-3)
+
+New since os-tiles-2
+  - Chat has a second, chattier model, TinyTalk 2 (TheREZOR, CC BY-NC-SA
+    4.0, non-commercial): small talk that remembers the conversation.
+    It is the default in Chat; its model file (19.7 MB) is in this kit at
+    Apps/Data/TinyTalk/TINYTALK2.BIN with a README.txt crediting it.
+    Type "tiny model" for Tiny 2.1, "talk model" to come back, "new chat"
+    to forget the conversation. In the emulator a short reply took about
+    18 s (emulator time, not measured on the iPod).
+  - Use this kit instead of os-tiles-2. If you already copied os-tiles-2,
+    you can copy this one over it; its --undo then puts os-tiles-2 back.
 
 What it does
   Your Home Screen gets three tiles next to iOS: Android, Sailfish and Chat.
@@ -6,7 +17,8 @@ What it does
     2.2, 2.3 ...) and starts the one you tap, straight into Android. With
     only one image it starts that one at once.
   - Sailfish: starts Sailfish/sailfish.sqfs straight away.
-  - Chat: the chatbot (Tiny 2.1), full screen.
+  - Chat: the chatbot, full screen (TinyTalk 2, or Tiny 2.1 without its
+    file).
   The iOS app no longer lists Linux: each OS has its own tile. Linux is
   only the engine underneath (as on every Android phone); its home screen,
   games, paint and music are gone from this linux.bin. The first tiles
@@ -32,14 +44,14 @@ Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
   cd ~/nano7/nano7kit-nabase
   ./start nabase backup                        (must end with NABASE_BACKUP_OK)
-  sh ~/nano7-tests/os-tiles-2/copy-os-tiles.sh --check
-  sh ~/nano7-tests/os-tiles-2/copy-os-tiles.sh  (last line OSTILES2_COPY_OK)
+  sh ~/nano7-tests/os-tiles-3/copy-os-tiles.sh --check
+  sh ~/nano7-tests/os-tiles-3/copy-os-tiles.sh  (last line OSTILES3_COPY_OK)
   diskutil eject /Volumes/IPOD
 
 Take it off again
-  sh ~/nano7-tests/os-tiles-2/copy-os-tiles.sh --undo   (OSTILES2_UNDO_OK)
+  sh ~/nano7-tests/os-tiles-3/copy-os-tiles.sh --undo   (OSTILES3_UNDO_OK)
   puts back exactly the files that were there before (saved in
-  ~/nano7-tests/ipod-originals/os-tiles-2/).
+  ~/nano7-tests/ipod-originals/os-tiles-3/).
 
 What to check on the iPod
   1. Home Screen: three new round icons (green robot, blue fish, purple
@@ -51,5 +63,8 @@ What to check on the iPod
      First try with an empty file Android/noboost (342 MHz: one thing
      changed at a time), then again without it (684 MHz).
   4. Sailfish tile: Sailfish starts (if Sailfish/sailfish.sqfs is there).
-  5. Chat tile: the chatbot, full screen.
+  5. Chat tile: the chatbot, full screen; the first lines should say
+     "TinyTalk 2 ready". Ask "what sound does a dog make?" and note how
+     long the answer takes (a photo of the timing line in [brackets]).
+     Then ask something else: it should remember the first question.
   6. Hold Home 2 s in each: back to the iPod.

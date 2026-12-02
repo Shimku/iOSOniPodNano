@@ -1,27 +1,35 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Put the OS tiles kit (os-tiles-2) together from what was built:
+# Put the OS tiles kit (os-tiles-3) together from what was built:
 #   iOS/linux.bin   make os-tiles (build/linux/os/linux-os.bin: Android,
 #                   Sailfish and Chat only, the 62 MB level)
 #   Apps/*.nanoapp  NanoApps claude/os-tiles: ./start package ios, android,
 #                   sailfish, chat (build/packages/*.zip)
+#   Apps/Data/TinyTalk/TINYTALK2.BIN  Chat's TinyTalk 2 model
+#                   (tools/tinytalk2.py fetch + convert; CC BY-NC-SA 4.0,
+#                   so its README.txt with the credit goes next to it)
 # plus copy-os-tiles.sh, README.txt (kit/os-tiles-README.txt) and
 # SHA256SUMS.txt. No Android or Sailfish image is in the kit.
 #
-#   sh kit/make-os-tiles-kit.sh LINUX_BIN NANOAPPS_PACKAGES_DIR OUT_DIR
+#   sh kit/make-os-tiles-kit.sh LINUX_BIN NANOAPPS_PACKAGES_DIR TINYTALK2_BIN OUT_DIR
 set -eu
-[ $# = 3 ] || { sed -n '3,11p' "$0"; exit 2; }
+[ $# = 4 ] || { sed -n '3,14p' "$0"; exit 2; }
 BIN=$1
 PKG=$2
-OUT=$3
+TT=$3
+OUT=$4
 KITSRC=$(cd "$(dirname "$0")" && pwd)
 [ -f "$BIN" ] || { echo "no $BIN"; exit 1; }
+[ -f "$TT" ] || { echo "no $TT (tools/tinytalk2.py fetch, then convert)"; exit 1; }
+head -c 4 "$TT" | grep -q TTK2 || { echo "$TT is not a TTK2 file"; exit 1; }
 for a in ios android sailfish chat; do
 	[ -f "$PKG/$a.zip" ] || { echo "no $PKG/$a.zip (./start package $a in NanoApps)"; exit 1; }
 done
 [ ! -e "$OUT" ] || { echo "$OUT exists; pick a new folder"; exit 1; }
-mkdir -p "$OUT/iPod/iOS" "$OUT/iPod/Apps"
+mkdir -p "$OUT/iPod/iOS" "$OUT/iPod/Apps/Data/TinyTalk"
 cp "$BIN" "$OUT/iPod/iOS/linux.bin"
+cp "$TT" "$OUT/iPod/Apps/Data/TinyTalk/TINYTALK2.BIN"
+cp "$KITSRC/tinytalk2-README.txt" "$OUT/iPod/Apps/Data/TinyTalk/README.txt"
 for a in ios android sailfish chat; do
 	unzip -q "$PKG/$a.zip" -d "$OUT/iPod/Apps"
 done
