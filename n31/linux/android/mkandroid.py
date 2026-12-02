@@ -57,7 +57,12 @@ KEEP_APPS = {"Launcher", "Launcher2", "Launcher3", "SystemUI", "SettingsProvider
              "Keyguard", "PrintSpooler", "BackupRestoreConfirmation", "CertInstaller",
              "KeyChain", "ProxyHandler", "SharedStorageBackup",
              "UserDictionaryProvider",   # LatinIME 1.6 dies without user_dictionary
-             "Browser", "AlarmClock", "DeskClock"}   # stock apps to try (usability pass)
+             "Browser", "AlarmClock", "DeskClock",   # stock apps to try (usability pass)
+             # the SDK images' first-boot app: sets device_provisioned=1 and disables itself.
+             # Without it the Home key did nothing in 1.6 to 4.0 (KeyguardViewMediator
+             # treats an unprovisioned device as input-restricted; NanoEmu, 2 Dec). It runs
+             # at every start here, as /data is in RAM. Not in 1.6 (see below).
+             "SdkSetup"}
 PROPS = {
     "ro.sf.lcd_density": "120",          # 240 x 432 on 1.5": ldpi
     "dalvik.vm.heapsize": "24m",         # CDD 2.x: at least 16 MB per app (ldpi/mdpi)
@@ -523,6 +528,10 @@ def main():
                                                   "SharedStorageBackup", "BackupRestoreConfirmation",
                                                   "MediaProvider", "DownloadProvider", "TelephonyProvider",
                                                   "UserDictionaryProvider", "Term"))
+                # 1.6: with SdkSetup the keys and touches stopped working in 2 of 3
+                # starts (NanoEmu, 2 Dec; the old images were fine): left out there,
+                # so Home does nothing in 1.6 (Back, Menu, Volume work)
+                drop = drop or (base == "SdkSetup" and rel in ("1.5", "1.6"))
                 if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider" and not lean)):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):

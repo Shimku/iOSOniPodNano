@@ -150,6 +150,15 @@ if [ -e /mnt/ipod/Android/test-slowinstalld ]; then
     sed -i 's#^service installd /system/bin/installd#service installd /nano/busybox sh /nano/slow-installd.sh#' /newroot/init.rc
     say "test: installd starts 12 s late"
 fi
+# Test only (tests/android_tile_emu.py --slow-sm): an empty file
+# Android/test-slowsm starts servicemanager 8 s late, so every service that
+# calls it comes first: the start-up race the kernel's binder now waits out
+# (android/kernel/0005-binder-wait-for-context-manager.patch).
+if [ -e /mnt/ipod/Android/test-slowsm ]; then
+    printf '/nano/busybox sleep 8\nexec /system/bin/servicemanager\n' > /newroot/nano/slow-sm.sh
+    sed -i 's#^service servicemanager /system/bin/servicemanager#service servicemanager /nano/busybox sh /nano/slow-sm.sh#' /newroot/init.rc
+    say "test: servicemanager starts 8 s late"
+fi
 # sound: Android writes 44.1 kHz stereo PCM to /dev/eac (the emulator's
 # sound device); here that is a FIFO read by eacpipe, which plays it on
 # the nano's ALSA card at the kernel's ear-safe level (starts at -36 dB,
@@ -200,6 +209,23 @@ sleep 5
 kill $p 2>/dev/null
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanoboot\n\non property:dev.bootcomplete=1\n    start nanoboot\n' >> /newroot/init.rc
+# 4.x: the SDK's setup app (it sets device_provisioned; without that the
+# Home key does nothing) disables itself, which kills it before it can
+# finish, and 4.0 then starts no home screen at all (NanoEmu, 2 Dec; a fast
+# machine finishes first). 15 s and 40 s after boot completed: if the
+# launcher does not have the focus, ask for the home screen.
+case "$REL" in "Android 4."*)
+    cat > /newroot/nano-home.sh <<'EOS'
+for t in 15 25; do
+    /nano/busybox sleep $t
+    dumpsys window windows 2>/dev/null | /nano/busybox grep -q 'mCurrentFocus.*com.android.launcher' && exit 0
+    log -p w -t nano7 "no launcher yet: asking for the home screen"
+    am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1
+done
+EOS
+    printf '\nservice nanohome /system/bin/sh /nano-home.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanohome\n' >> /newroot/init.rc
+    say "home screen check after boot (4.x)" ;;
+esac
 fi
 # ---- end of Android only ----
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"

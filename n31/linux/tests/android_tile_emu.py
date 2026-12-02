@@ -37,10 +37,11 @@ MINUTES = float(opt("--minutes", "6"))
 QUICK = "--quick" in sys.argv
 ROWS = "--rows" in sys.argv
 SLOW_INSTALLD = "--slow-installd" in sys.argv   # stage 1 starts installd 12 s late (the 1.6 race)
+SLOW_SM = "--slow-sm" in sys.argv               # stage 1 starts servicemanager 8 s late (the binder race)
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
 import n7slot  # noqa: E402
-W = os.path.join(AOUT, "tile-test-%s-%s%s" % (REL, LV, "-slowinstalld" if "--slow-installd" in sys.argv else ""))
+W = os.path.join(AOUT, "tile-test-%s-%s%s%s" % (REL, LV, "-slowinstalld" if SLOW_INSTALLD else "", "-slowsm" if SLOW_SM else ""))
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
@@ -81,6 +82,18 @@ def say(m):
     print("  " + m, flush=True)
 
 
+def until(e, name, ok, sec):
+    """screenshots every 2 s until ok(shot) or sec seconds: 4.0 under memory
+    pressure takes 10 s or more to finish a fade (run 2 Dec: the menu still
+    fading 9 s after Back, the volume panel up 19 s after Volume +)"""
+    end = time.time() + sec
+    while True:
+        s = e.shot(name)
+        if ok(s) or time.time() > end:
+            return s
+        time.sleep(2)
+
+
 def step(k, ok, note=""):
     R["steps"][k] = {"ok": bool(ok), "note": note}
     say("%s %s %s" % ("PASS" if ok else "FAIL", k, note))
@@ -98,6 +111,10 @@ if SLOW_INSTALLD:
     empty = os.path.join(W, "test-slowinstalld")
     open(empty, "w").close()
     adds += ["--add", empty + "=Android/test-slowinstalld"]
+if SLOW_SM:
+    empty = os.path.join(W, "test-slowsm")
+    open(empty, "w").close()
+    adds += ["--add", empty + "=Android/test-slowsm"]
 subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)] + adds,
                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 os.unlink(os.path.join(d, "volume.img"))
@@ -383,9 +400,9 @@ try:
     # and the app list were still fading out 3 s after the key): wait longer
     SLOW = 3 if REL >= "4" else 1
     e.key("p")                                    # Power = Back
-    time.sleep(3 * SLOW)
-    s7 = e.shot("07-power-back")
-    step("key_power_back", changed(s6, s7) and not changed(home_shot, s7), "Power: the menu closes again")
+    t0 = time.time()
+    s7 = until(e, "07-power-back", lambda s: changed(s6, s) and not changed(home_shot, s), 30)
+    step("key_power_back", changed(s6, s7) and not changed(home_shot, s7), "Power: the menu closes again (%.0f s)" % (time.time() - t0))
     e.ptap(120, 410)                              # the all-apps button in the dock (2.3 Launcher2)
     time.sleep(6)
     s7b = e.shot("07b-touch-all-apps")
@@ -396,11 +413,24 @@ try:
     time.sleep(1.5)
     s8 = e.shot("08-volume-up")
     step("key_volume", changed(home_shot, s8), "Volume +: the volume panel shows")
-    time.sleep(10 if REL >= "4" else 4)           # 4.0 hides the panel late (run 00:15)
+    # the volume panel goes by itself (4.0: late, run 00:15); then Home from the app list
+    until(e, "08b-panel-gone", lambda s: not changed(home_shot, s), 40)
+    e.ptap(120, 410)
+    s9a = until(e, "09a-all-apps", lambda s: changed(home_shot, s), 20)
     e.key("home")
-    time.sleep(3 * SLOW)
-    s9 = e.shot("09-home-key")
-    step("key_home", not changed(home_shot, s9), "Home: back on the home screen")
+    t0 = time.time()
+    s9 = until(e, "09-home-key", lambda s: not changed(home_shot, s), 30)
+    step("key_home", changed(home_shot, s9a) and not changed(home_shot, s9),
+         "Home: from the app list back to the home screen (%.0f s)" % (time.time() - t0))
+    if not R["steps"]["key_home"]["ok"]:
+        # why (1.6 and 2.2 runs on 2 Dec: Home did nothing on a slow start, fine on a fast one)
+        db = "/data/data/com.android.providers.settings/databases/settings.db"
+        diag = (e.run("sqlite3 %s \"select name, value from secure where name='device_provisioned'\"" % db, 60) or [])
+        diag += [l for l in (e.run("dumpsys window", 120) or []) if re.search(r"(?i)keyguard|lock|mScreenOn|mHomePressed|mShowing|provision", l)]
+        diag += [l for l in (e.run("dumpsys power", 120) or []) if re.search(r"mStayOn|mPowerState|mScreenOffTime|mUserState|mWakeLock", l)]
+        R["home_diag"] = [l.strip()[:200] for l in diag if l.strip()]
+        for l in R["home_diag"][:30]:
+            print("  home-diag:", l[:180])
     # sound through Android's own mixer: AudioFlinger -> /dev/eac -> eacpipe ->
     # ALSA (the capture is the emulator's I2S output, before the codec's gain)
     f0 = wav_frames()
