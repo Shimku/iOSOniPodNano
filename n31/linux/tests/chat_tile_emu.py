@@ -3,10 +3,14 @@
 the bundle's boot slot (tests/n7slot.py), the os-tiles linux.bin, TinyTalk
 2's file on the test flash volume at Apps/Data/TinyTalk/TINYTALK2.BIN.
 
-  tests/chat_tile_emu.py LINUX_BIN QEMU WORKDIR MODEL [--level off|bt] [--no-model]
+  tests/chat_tile_emu.py LINUX_BIN QEMU WORKDIR MODEL [--level off|bt] [--no-model] [--story FILE]... [--leave back]
 
 --no-model: no file on the volume; Chat must use Tiny 2.1 (built in) instead
 and the memory step is skipped (Tiny 2.1 answers one question at a time).
+--story FILE: also a Tiny LLM story model at Apps/Data/TinyLLM/ (an iPod
+that had the Linux kit has tllm42M-4bit.bin there, 2 Dec); adds the
+"story" step.
+--leave back: leave with Chat's red back key instead of holding Home.
 
   start:    PID 1 starts Chat alone (no Linux home)
   ready:    llm says "TinyTalk 2 ready" (it found and loaded the file)
@@ -14,8 +18,12 @@ and the memory step is skipped (Tiny 2.1 answers one question at a time).
             reply and its timing line
   memory:   a second question: the chat's token count grows (it keeps the
             first turn)
-  back:     hold Home 2.5 s: the kernel restarts the iPod
-  always:   no panic, flash file unchanged
+  story:    with --story: "story model" loads a story model then (not at the
+            start) and it writes on from a beginning
+  back:     hold Home 2.5 s: back to the iPod (Chat ends on the press and
+            the iPod restarts, or the kernel's 2 s check does; --leave back:
+            the red back key: Chat ends and the iPod restarts)
+  always:   no panic, nothing killed for memory, flash file unchanged
 Screenshots in WORKDIR/shots. Replies are sampled (temperature 0.8, as
 on the iPod), so their words are not checked, only that they come.
 """
@@ -24,6 +32,8 @@ import hashlib, json, os, re, socket, subprocess, sys, time
 BIN, Q, W, MODEL = (os.path.abspath(a) for a in sys.argv[1:5])
 LV = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "off"
 NOMODEL = "--no-model" in sys.argv
+LEAVE = sys.argv[sys.argv.index("--leave") + 1] if "--leave" in sys.argv else "home"
+STORIES = [os.path.abspath(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--story"]
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
 import n7slot  # noqa: E402
@@ -46,8 +56,11 @@ def step(k, ok, note=""):
 
 
 d = os.path.join(W, "vol")
-subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(int(os.path.getsize(MODEL) / 1e6) + 48)]
-               + ([] if NOMODEL else ["--add", MODEL + "=Apps/Data/TinyTalk/TINYTALK2.BIN"]), check=True, stdout=subprocess.DEVNULL)
+mb = int((os.path.getsize(MODEL) + sum(os.path.getsize(f) for f in STORIES)) / 1e6) + 48
+subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)]
+               + ([] if NOMODEL else ["--add", MODEL + "=Apps/Data/TinyTalk/TINYTALK2.BIN"])
+               + sum((["--add", f + "=Apps/Data/TinyLLM/" + os.path.basename(f)] for f in STORIES), []),
+               check=True, stdout=subprocess.DEVNULL)
 os.path.exists(os.path.join(d, "volume.img")) and os.unlink(os.path.join(d, "volume.img"))
 store = os.path.join(d, "store.bin")
 sha_before = hashlib.sha256(open(store, "rb").read()).hexdigest()
@@ -167,9 +180,30 @@ try:
         m2 = ask(e, "and a cat", "03-second")
         step("memory", bool(m1 and m2) and int(m2.group(4)) > int(m1.group(4)),
              "tokens %s then %s" % (m1.group(4) if m1 else "?", m2.group(4) if m2 else "?"))
-    e.key("home", hold=2.6)
-    ok = e.wait(r"Home held for 2 seconds, restarting the iPod", 20)
-    step("hold_home_restart", bool(ok), "")
+    if STORIES:
+        start = len(e.text())
+        e.type("story model")
+        e.tap(*KEYS["enter"])
+        ms = e.wait(r"llm: Tiny LLM (\S+)[^\n]*\n", 300, start)
+        e.shot("04-story-model")
+        start2 = len(e.text())
+        if ms:
+            e.type("the dog")
+            e.tap(*KEYS["enter"])
+        ma = ms and e.wait(r"\[(\d+) (?:words|tokens|letters)[^\]]*\]", 900, start2)
+        e.shot("05-story")
+        step("story", bool(ms and ma), "%s; %s" % (ms.group(0).strip() if ms else "no story model loaded",
+                                                   ma.group(0) if ma else "no answer line"))
+    if LEAVE == "back":
+        e.tap(*KEYS["back"])
+        ok = e.wait(r"nano7-boot: chat ended, restarting the iPod", 20) and e.wait(r"reboot: Restarting system", 20)
+        step("back_key_restart", bool(ok), "")
+    else:
+        # Chat leaves on Home at once now (term's TERM_HOME_EXITS): the iPod
+        # restarts on the press, or after 2 s from the kernel's own check
+        e.key("home", hold=2.6)
+        ok = e.wait(r"(?s)Home held for 2 seconds, restarting the iPod|chat ended, restarting the iPod.*?reboot: Restarting system", 20)
+        step("hold_home_restart", bool(ok), ok.group(0).splitlines()[0] if ok else "")
 finally:
     txt = e.text()
     try:
@@ -181,6 +215,8 @@ finally:
     except Exception:
         e.p.kill()
     step("no_panic", "Kernel panic" not in txt, "")
+    oom = [l for l in txt.splitlines() if re.search(r"Out of memory|oom-kill|signal 9", l)]
+    step("no_oom", not oom, " | ".join(oom)[:300])
     step("flash_unchanged", hashlib.sha256(open(store, "rb").read()).hexdigest() == sha_before, "")
     json.dump(R, open(os.path.join(W, "result.json"), "w"), indent=1)
     print("RESULT %s" % ("PASS" if not fails else "FAIL " + ",".join(fails)))

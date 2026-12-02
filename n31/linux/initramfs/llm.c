@@ -1015,13 +1015,56 @@ static void speed_note(const struct model *m, int n_res)
 			mb / EST_READ_HI + sums_lo, mb / EST_READ_LO + sums_hi);
 }
 
+/*
+ * The biggest story model that fits now, memory measured now (with
+ * TinyTalk 2 and Tiny 2.1 already loaded), else the built-in one. Chat's
+ * two chat modes call this only when a story model is asked for. Before,
+ * Chat measured memory once, before TinyTalk 2 went in, and loaded the
+ * story model that "fitted" that figure on top of it: on an iPod that had
+ * the Linux kit's 42M model, Chat was killed for memory (signal 9) at
+ * every start (photo, 2 Dec).
+ */
+static struct model *story_load(struct model *ms, int n, struct model *builtin, unsigned long *avail)
+{
+	char name[32];
+
+	drop_caches();
+	*avail = mem_available_kb();
+	for (int i = 0; i < n; i++) {
+		if (ms[i].need_kb + SPARE_KB > *avail) {
+			say("llm: skipping the %s model %s: needs %lu KB + %u KB, %lu KB available\n",
+			    size_name(&ms[i], name, sizeof(name)), ms[i].path, ms[i].need_kb, SPARE_KB, *avail);
+			continue;
+		}
+		if (!open_model(&ms[i]))
+			return &ms[i];
+	}
+	if (builtin->path[0] && !open_model(builtin))
+		return builtin;
+	return NULL;
+}
+
+/* the biggest model that fits only streamed and is bigger than the one in
+ * use (of two files of the same model, the one with less to read per word) */
+static struct model *pick_big(struct model *ms, int n, const struct model *use, unsigned long avail)
+{
+	struct model *big = NULL;
+
+	for (int i = 0; i < n; i++)
+		if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
+		    ms[i].params > use->params && (!big || ms[i].params > big->params ||
+		    (ms[i].params == big->params && ms[i].layer_kb < big->layer_kb)))
+			big = &ms[i];
+	return big;
+}
+
 int main(int argc, char **argv)
 {
 	struct model ms[MAXM], builtin, *use = NULL, *big = NULL, *small = NULL;
 	const char *want = NULL, *once = NULL, *want_eng = NULL;
 	unsigned long avail;
 	char name[32], line[400];
-	int n, list = 0, force_stream = 0, res_cap = -1, streamed = 0;
+	int n, list = 0, force_stream = 0, res_cap = -1, streamed = 0, lazy;
 
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-m") && i + 1 < argc)
@@ -1084,7 +1127,8 @@ int main(int argc, char **argv)
 		t21_mode = 0;
 	/* interactive Chat starts on TinyTalk 2 when it is there and fits;
 	 * -p, -m and -T keep their meaning (-T talk asks for it) */
-	if (!open_tinytalk(mem_available_kb(), SPARE_KB) && ((!want && !once) || tt_mode))
+	if (((!want && !once) || tt_mode || list) && !open_tinytalk(mem_available_kb(), SPARE_KB) &&
+	    ((!want && !once) || tt_mode))
 		tt_mode = 1;
 	else if (tt_mode && !tt) {
 		say("llm: TinyTalk 2 is not available\n");
@@ -1100,6 +1144,12 @@ int main(int argc, char **argv)
 	 * existing Chat tests still work. Interactive Chat starts on Tiny 2.1. */
 	if ((want || once) && t21_mode != 1)
 		t21_mode = 0;
+	/* what is free now, with TinyTalk 2 and Tiny 2.1 in memory */
+	drop_caches();
+	avail = mem_available_kb();
+	/* Chat's two chat modes load a story model only when one is asked
+	 * for (story_load above) */
+	lazy = !want && !once && !list && ((tt_mode && tt) || (t21_mode && t21));
 	if (probe(BUILTIN, &builtin))
 		builtin.path[0] = 0;
 	if (want) {
@@ -1142,7 +1192,7 @@ int main(int argc, char **argv)
 		use = &ms[0];
 		streamed = 1;
 	}
-	for (int i = 0; i < n && !use; i++) {
+	for (int i = 0; i < n && !use && !lazy; i++) {
 		if (ms[i].need_kb + SPARE_KB <= avail)
 			use = &ms[i];
 		else if (!want)
@@ -1163,7 +1213,7 @@ int main(int argc, char **argv)
 		close_tiny21();
 		return 0;
 	}
-	if (!use && n) {
+	if (!use && n && !lazy) {
 		/* name the smallest one: it is the nearest to fitting */
 		say("llm: not enough memory for %s (needs %lu KB + %u KB to spare, %lu KB available)\n",
 		    ms[n - 1].path, ms[n - 1].need_kb, SPARE_KB, avail);
@@ -1173,7 +1223,7 @@ int main(int argc, char **argv)
 		} else if (once || !no_memory_page(&ms[n - 1], avail))
 			return 3;
 	}
-	if (!use) {
+	if (!use && !lazy) {
 		if (t21 && t21_mode && !once && !want) {
 			/* continue without a story model; "story model" can still try the built-in */
 		} else if (!builtin.path[0]) {
@@ -1186,11 +1236,8 @@ int main(int argc, char **argv)
 	 * one that fits streamed, if it is bigger than the one in use (of two
 	 * files of the same model, the one with less to read per word) */
 	if (use) {
-		for (int i = 0; i < n && !want; i++)
-			if (ms[i].need_kb + SPARE_KB > avail && ms[i].stream_kb + SPARE_KB <= avail &&
-			    ms[i].params > use->params && (!big || ms[i].params > big->params ||
-			    (ms[i].params == big->params && ms[i].layer_kb < big->layer_kb)))
-				big = &ms[i];
+		if (!want)
+			big = pick_big(ms, n, use, avail);
 		if (streamed) {
 			speed_note(use, stream_res(use, avail, res_cap));
 			if (open_stream(use, stream_res(use, avail, res_cap)))
@@ -1267,15 +1314,15 @@ chat_loop:
 			if (t21_command(line))
 				continue;
 		}
-		if (t21 && t21_mode && (!strcasecmp(line, "story model") || !strcasecmp(line, "stories"))) {
+		if (((t21 && t21_mode) || !use) && (!strcasecmp(line, "story model") || !strcasecmp(line, "stories"))) {
 			if (!use) {
-				if (!builtin.path[0] || open_model(&builtin)) {
+				use = story_load(ms, n, &builtin, &avail);
+				if (!use) {
 					printf("Story models do not fit, and the built-in model did not load.\n");
 					continue;
 				}
-				use = &builtin;
 				small = use;
-				say("llm: using the built-in model\n");
+				big = pick_big(ms, n, use, avail);
 			}
 			t21_mode = 0;
 			printf("\nStory models. Type a beginning, Play/Enter, and it writes on.\n"
@@ -1328,6 +1375,16 @@ chat_loop:
 				return 1;
 			say("\nBack to the %s model.\n", size_name(small, name, sizeof(name)));
 			continue;
+		}
+		if (!use) {
+			/* left both chat modes without "story model" (Tiny 2.1 not there) */
+			use = story_load(ms, n, &builtin, &avail);
+			if (!use) {
+				printf("Story models do not fit, and the built-in model did not load.\n");
+				continue;
+			}
+			small = use;
+			big = pick_big(ms, n, use, avail);
 		}
 		answer(line, use);
 	}

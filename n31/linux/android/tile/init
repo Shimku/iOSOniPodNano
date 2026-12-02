@@ -111,10 +111,16 @@ case "$what" in
         echo "nano7-boot: chat: starting, no Linux home" > /dev/hvc0
         trap 'reboot -f' TERM
         trap 'poweroff -f' USR2
-        while :; do
-            term llm </dev/null >/dev/hvc0 2>&1
-            sleep 1
-        done
+        # when Chat ends (its red back key, a short Home press, or it
+        # stopped) the iPod restarts: back to the iPod, as Chat's own lines
+        # say. It used to start Chat again, and term's back key and Home did
+        # nothing here (TERM_HOME_EXITS unset), so leaving did not leave and
+        # a Chat that was killed for memory came back in a loop (an iPod
+        # with the Linux kit's 42M model, 2 Dec)
+        TERM_HOME_EXITS=1 term llm </dev/null >/dev/hvc0 2>&1
+        echo "nano7-boot: chat ended, restarting the iPod" > /dev/hvc0
+        sync
+        reboot -f
         ;;
 esac
 
