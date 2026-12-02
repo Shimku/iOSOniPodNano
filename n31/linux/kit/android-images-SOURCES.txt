@@ -1,0 +1,23 @@
+Where everything comes from
+
+In this folder (MIT, LICENSES/MIT-nano-parts.txt):
+- copy-android-images.sh, mac/make-android-images.sh, mac/mkandroid.py,
+  mac/dexpatch.py, mac/files/ (the iPod's key layout and touch screen
+  settings for Android): github.com/Shimku/iOSOniPodNano, branch
+  claude/os-tiles, n31/linux/kit/ and n31/linux/android/.
+- mac/IMAGES-SHA256SUMS.txt: the check numbers of the images made with
+  these same scripts for the emulator tests (only numbers, no image).
+- tiles-SHA256SUMS.txt: os-tiles-3's check numbers (its linux.bin).
+
+Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
+- Google's Android SDK system images (Android SDK licence), each checked
+  against the sha1 in Google's repository lists (repository2-1.xml and
+  sys-img/android/sys-img2-1.xml), from https://dl.google.com/android/repository/:
+    1.6  android-1.6_r03-linux.zip                 sha1 483ed088e45bbdf3444baaf9250c8b02e5383cb0
+    2.2  android-2.2_r03.zip                       sha1 231262c63eefdff8fd0386e9ccfefeb27a8f9202
+    2.3  sys-img/android/armeabi-v7a-10_r05.zip    sha1 8537616a7add47cce24c60f18bc2429e3dc90ae3
+    4.0  sys-img/android/armeabi-v7a-15_r05.zip    sha1 03d7ed95a9d3b107e3f2e5b166d017ea12529e70
+  Android's source code: source.android.com.
+- with --build-tools only: lz4 1.10.0 (BSD-2-Clause library),
+  squashfs-tools 4.6.1 (GPL-2.0-or-later), e2fsprogs 1.47.1 (GPL-2.0),
+  release sources checked by SHA-256, built in tools/ on the Mac.

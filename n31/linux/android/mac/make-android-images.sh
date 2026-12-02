@@ -83,7 +83,8 @@ command -v curl >/dev/null || { echo "missing: curl"; ok=0; }
 if command -v mksquashfs >/dev/null; then
 	v=$(mksquashfs -version 2>/dev/null | sed -n 's/^mksquashfs version \([0-9.]*\).*/\1/p' | head -n 1)
 	case "$v" in 4.[6-9]*|[5-9]*) ;; *) echo "mksquashfs $v: 4.6 or later needed (brew upgrade squashfs)"; ok=0 ;; esac
-	mksquashfs -help 2>&1 | grep -q lz4 || { echo "this mksquashfs has no lz4"; ok=0; }
+	# 4.6 lists the compressors in -help; 4.7 only in -help-section compression
+	{ mksquashfs -help 2>&1; mksquashfs -help-section compression 2>&1; } | grep -q lz4 || { echo "this mksquashfs has no lz4"; ok=0; }
 else
 	echo "missing: mksquashfs (brew install squashfs)"; ok=0
 fi
@@ -95,6 +96,16 @@ echo "tools: python3 $(python3 -c 'import platform; print(platform.python_versio
 
 RELS=${*:-1.6 2.2 2.3 4.0}
 mkdir -p "$OUT/iPod/Android" "$DL" || die "cannot make $OUT"
+# Google's zips from an earlier kit folder, so they are not downloaded again
+# (mkandroid.py still checks each one against Google's sha1): ANDROID_DL_FROM,
+# or the usual places of the first Android kit
+for old in "${ANDROID_DL_FROM:-}" "$KIT/../android-extra/dl" "$HOME/nano7-tests/android-extra/dl" \
+	"$HOME/Downloads/android-extra/dl" "$HOME/Desktop/android-extra/dl"; do
+	[ -n "$old" ] && [ -d "$old" ] || continue
+	for z in "$old"/*.zip; do
+		[ -f "$z" ] && [ ! -f "$DL/$(basename "$z")" ] && cp "$z" "$DL/" && echo "  reusing $(basename "$z") from $old"
+	done
+done
 for r in $RELS; do
 	case "$r" in 1.6|2.2|2.3|4.0|4.4) ;; *) die "release $r: one of 1.6 2.2 2.3 4.0 (4.4 also builds, it is very slow)";; esac
 	echo "== Android $r"
@@ -114,4 +125,5 @@ while read -r h f; do
 	else echo "  $f: differs from the tested build (made from the same checked Google file; say so when you send results)"; fi
 done < "$OUT/BUILT-SHA256SUMS.txt"
 du -sh "$OUT/iPod/Android"
-echo "ANDROID_IMAGES_OK: next, sh $KIT/copy-android.sh"
+next=copy-android.sh; [ -f "$KIT/copy-android-images.sh" ] && next=copy-android-images.sh
+echo "ANDROID_IMAGES_OK: next, sh $KIT/$next"

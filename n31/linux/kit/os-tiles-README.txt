@@ -10,6 +10,14 @@ New since os-tiles-2
     took about 30 s, its first words after about 8 s (emulator time, not
     measured on the iPod).
   - Chat shows your question once (it came twice before).
+  - Android: a start-up race is fixed in the kernel (a service asking
+    Android's service manager before it was ready got an error and never
+    asked again; Android then stayed on a black screen). Seen in the
+    emulator: once in 11 starts of 2.3, and in a start of 4.0.
+  - Android's Home key: needs the images from the kit android-images-2
+    (made on this Mac, copied after this kit), and works in 2.2, 2.3 and
+    4.0. With the older images, and in 1.6, Home does nothing; Power
+    (Back), Play (Menu) and Volume work.
   - Use this kit instead of os-tiles-2. If you already copied os-tiles-2,
     you can copy this one over it; its --undo then puts os-tiles-2 back.
 
