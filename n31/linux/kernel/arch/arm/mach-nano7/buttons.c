@@ -203,6 +203,15 @@ static const struct { u32 bit; unsigned int code; } keymap[] = {
 	{ BIT(3), KEY_VOLUMEUP }, { BIT(4), KEY_VOLUMEDOWN },
 };
 
+/*
+ * The poll has its own work queue: high priority, and with a thread of its
+ * own kept for when memory is short (WQ_MEM_RECLAIM). On the kernel's
+ * shared queue it waits behind other work, and a new worker for it needs
+ * memory; on an iPod short of memory (Android 1.6 at a black screen, 2 Dec)
+ * holding Home did nothing. Hold Home is the way out, so it must still run.
+ */
+static struct workqueue_struct *btn_wq;
+
 static void nano7_btn_poll(struct work_struct *w)
 {
 	struct nano7_btn *b = container_of(to_delayed_work(w), struct nano7_btn, work);
@@ -305,7 +314,7 @@ static void nano7_btn_poll(struct work_struct *w)
 	} else {
 		b->home_since = 0;
 	}
-	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
+	queue_delayed_work(btn_wq, &b->work, msecs_to_jiffies(20));
 }
 
 bool nano7_pmu_set_verify(u8 reg, u8 val)
@@ -386,8 +395,11 @@ static int nano7_btn_probe(struct platform_device *pdev)
 	mutex_lock(&pmu_mutex);
 	pmu_btn = b;
 	mutex_unlock(&pmu_mutex);
+	btn_wq = alloc_workqueue("nano7-buttons", WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);
+	if (!btn_wq)
+		return -ENOMEM;
 	INIT_DELAYED_WORK(&b->work, nano7_btn_poll);
-	schedule_delayed_work(&b->work, msecs_to_jiffies(20));
+	queue_delayed_work(btn_wq, &b->work, msecs_to_jiffies(20));
 	dev_info(dev, "buttons ready (idle r7=%02x r8=%02x%s); hold Home 2 s to restart\n",
 		 b->r7_idle, b->r8_idle, good ? "" : ", defaults");
 	return 0;

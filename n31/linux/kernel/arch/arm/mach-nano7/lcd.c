@@ -39,6 +39,11 @@
 #define H		432
 #define HOLD_US		20000
 
+/* the refresh has its own work queue with a thread kept for when memory is
+ * short (WQ_MEM_RECLAIM), so the panel keeps showing what Linux draws (and
+ * the status lines) while memory is low; same priority as before */
+static struct workqueue_struct *lcd_wq;
+
 struct nano7_lcd {
 	void __iomem *lcd, *bridge, *host, *fbv;
 	u32 fb;
@@ -187,7 +192,7 @@ static void nano7_lcd_refresh(struct work_struct *w)
 	dsi_wait(p, 0x400000);
 	usleep_range(HOLD_US, HOLD_US + 1000);		/* the panel reads the frame */
 	writel(0, p->bridge + 0x80);
-	schedule_delayed_work(&p->work, 1);		/* next tick: a frame every 30-40 ms */
+	queue_delayed_work(lcd_wq, &p->work, 1);	/* next tick: a frame every 30-40 ms */
 }
 
 static int nano7_lcd_probe(struct platform_device *pdev)
@@ -205,9 +210,12 @@ static int nano7_lcd_probe(struct platform_device *pdev)
 	if (of_property_read_u32(pdev->dev.of_node, "apple,fb-address", &p->fb))
 		return -EINVAL;
 	p->fbv = ioremap_wc(p->fb, W * H * 4);	/* status lines only */
+	lcd_wq = alloc_workqueue("nano7-lcd", WQ_MEM_RECLAIM, 1);
+	if (!lcd_wq)
+		return -ENOMEM;
 	INIT_DELAYED_WORK(&p->work, nano7_lcd_refresh);
 	platform_set_drvdata(pdev, p);
-	schedule_delayed_work(&p->work, 0);
+	queue_delayed_work(lcd_wq, &p->work, 0);
 	dev_info(&pdev->dev, "panel refresh from 0x%08x\n", p->fb);
 	return 0;
 }
