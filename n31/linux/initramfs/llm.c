@@ -167,6 +167,10 @@ static void close_tiny21(void)
 
 /* TinyTalk 2: small talk with memory of the chat. Default in Chat when its
  * file is on the iPod and fits in memory (file + work + the spare rule). */
+/* 1 when the cursor is at the start of a line because the terminal echoed
+ * the typed line (Chat's loop): a reply then needs no newline of its own */
+static int fresh_line;
+
 static TinyTalk *tt;
 static int tt_mode;
 static float tt_temp = 0.8f;	/* the model card's; "creativity" sets it too */
@@ -211,7 +215,9 @@ static void answer_tinytalk(const char *line)
 
 	if (!tt || !line[0])
 		return;
-	printf("\n");
+	if (!fresh_line)
+		printf("\n");
+	fresh_line = 0;
 	n = tinytalk_reply(tt, line, out, sizeof(out), 60, tt_text, NULL, &secs, &first);
 	if (n < 0) {
 		say("\nllm: TinyTalk 2 failed to answer\n");
@@ -277,7 +283,9 @@ static void answer_tiny21(const char *line)
 		return;
 	if (!tiny21_clean(line, q, sizeof(q)))
 		return;
-	printf("\n");
+	if (!fresh_line)
+		printf("\n");
+	fresh_line = 0;
 	tiny21_set_creativity(t21, t21_creativity);
 	n = tiny21_think(t21, q, out, sizeof(out), t21_letter, NULL, &secs, &first);
 	if (n < 0) {
@@ -1235,7 +1243,15 @@ chat_loop:
 		k = strlen(line);
 		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r'))
 			line[--k] = 0;
-		say("%s", line);
+		/* the terminal already shows the typed line: in Chat's two chat
+		 * modes it goes to the console log only (on screen it came twice);
+		 * the story models write on from it, so they still repeat it */
+		if ((tt_mode && tt) || (t21_mode && t21)) {
+			if (con >= 0)
+				dprintf(con, "%s\n", line);
+			fresh_line = 1;
+		} else
+			say("%s", line);
 		if (tt && tt_command(line))
 			continue;
 		if (tt_mode && (!strcasecmp(line, "tiny model") || !strcasecmp(line, "tiny 2.1") ||
