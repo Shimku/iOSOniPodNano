@@ -1,22 +1,48 @@
-How the open libraries in sfreal-nano.tar.xz were rebuilt (Linux box, 30 Nov 2026)
+How the programs in sfreal-nano.tar.xz are built
 
 Why: Jolla built zlib and libpng in Sailfish OS 1.1.6.27 with NEON
 (zlib.spec adds -mfpu=neon; libpng uses --enable-arm-neon). The nano's
 CPU has no NEON: Jolla Settings stopped with "illegal instruction" in
-libz (measured in NanoEmu). Everything else Jolla home and Settings use
-is built for VFPv3-D16 without NEON in this release.
+libz (measured in NanoEmu; tests/fpscan.py finds Jolla's libz's first
+NEON instruction at 0x1db4, the address of that crash). Everything else
+Jolla home and Settings use is built for VFPv3-D16 without NEON in this
+release.
 
-Sources: Jolla's own source packages from the same release
-  https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/core/src/
-  zlib-1.2.8+git2-1.3.11.src.rpm, libpng-1.5.21-1.3.1.src.rpm
-  (patches from the spec files applied as the spec does).
+Now (2 Dec 2026, on a Mac): sh build-open-libs.sh WORK OUT
+  openlibs.py downloads, from Jolla's public repository for the same
+  release (https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/),
+  each checked by SHA-256:
+    sysroot: glibc, glibc-devel, glibc-headers 2.15-1.5.1, kernel-headers
+      3.7.2-1.1.1, libgcc 4.6.4-1.1.4 (what Jolla's programs link against)
+    sources: zlib-1.2.8+git2-1.3.11.src.rpm, libpng-1.5.21-1.3.1.src.rpm
+      (libpng's two patches applied as its spec does)
+  Compiler: jcc = clang + lld (Homebrew LLVM 23), target
+    armv7a-unknown-linux-gnueabihf, -march=armv7-a -mfpu=vfpv3-d16
+    -mfloat-abi=hard -mthumb -O2, against that sysroot; division helpers
+    from the ARM GNU 14.2 toolchain's libgcc.a (thumb/v7-a+fp/hard).
+  zlib:   CHOST=arm-unknown-linux-gnueabihf ./configure --prefix=/usr --libdir=/usr/lib
+  libpng: ./configure --host=arm-linux-gnueabihf --prefix=/usr --libdir=/usr/lib
+            --disable-static --disable-arm-neon (LD=ld.lld for libtool)
+  touchfix.c: jcc -O2 -fPIC -shared -ldl
+  All three stripped (--strip-unneeded).
 
-Compiler: Debian's gcc-arm-linux-gnueabihf 14 with the Sailfish OS
-1.1.6.27 glibc headers/libraries as sysroot, flags
-  -march=armv7-a -mfloat-abi=hard -mfpu=vfpv3-d16 -mthumb -O2
+Checked (measured):
+  - Same exported symbols and symbol versions as Jolla's own builds
+    (libz 77, ZLIB_1.2.0 to ZLIB_1.2.7.1; libpng15 253, PNG15_0). Jolla's
+    dynamic symbol tables also list GNU ld's version-name markers; lld
+    does not add those, the version definitions are the same.
+  - Needed: libc.so.6 (GLIBC_2.4 only), libz and libm for libpng,
+    libdl for touchfix. Jolla's also needed libgcc_s and ld-linux.
+  - Build attributes VFPv3-D16, no Advanced SIMD tag; tests/fpscan.py
+    finds no NEON instruction and no d16-d31 register in any of them
+    (Jolla's libz: 141 and 192, libpng: 93 and 185).
+  - Built twice from empty folders: byte-identical (SHA-256
+    b5d96520... libz.so.1.2.8, 02ed7505... libpng15.so.15.21.0,
+    82d789ba... nano-touchfix.so).
+  - Booted in NanoEmu on the os-tiles linux.bin (tests/sfreal_tile_emu.py):
+    Jolla home, launcher and jolla-settings run; no SIGILL.
 
-zlib:   CC=<that gcc> CFLAGS=-O2 ./configure --prefix=/usr --libdir=/usr/lib; make
-libpng: ./configure --host=arm-linux-gnueabihf --prefix=/usr --libdir=/usr/lib
-          --disable-static --disable-arm-neon  (CC=<that gcc>, CFLAGS=-O2); make
-Both stripped. Same exported symbols as Jolla's builds; they need only GLIBC_2.4.
-Licences: zlib licence, libpng licence (LICENSES/).
+Before (30 Nov 2026, Linux box): Debian's gcc-arm-linux-gnueabihf 14
+with the same sysroot and flags; those binaries are not used any more.
+
+Licences: zlib licence, libpng licence (LICENSES/); touchfix: MIT.

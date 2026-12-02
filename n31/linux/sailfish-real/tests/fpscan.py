@@ -2,11 +2,12 @@
 # fpscan.py DIR... : for each ARM ELF, report build attributes and count
 # instructions that need NEON or VFP registers d16-d31 (not on the nano's
 # Cortex-A5 VFPv4-D16 without NEON).
-import sys,os,re,subprocess
-TC='/workspace/tools/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/arm-none-eabi-'
+import sys,os,re,subprocess,shutil
+# the ARM GNU toolchain's readelf and objdump: on PATH (source ~/nano7/env.sh), or ARM_TC=PREFIX
+TC=os.environ.get('ARM_TC') or (shutil.which('arm-none-eabi-readelf') or '/workspace/tools/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/arm-none-eabi-readelf')[:-len('readelf')]
 hi=re.compile(r'\bd(1[6-9]|2[0-9]|3[01])\b')
 q=re.compile(r'\bq([0-9]|1[0-5])\b')
-neonop=re.compile(r'^\s*v(ld[1-4]|st[1-4]|add\.i|sub\.i|mul\.i|and|orr|eor|bic|dup|ext|zip|uzp|trn|tbl|tbx|q|r?shr|shl|movl|movn|padd|pmax|pmin|cnt|clz|cls|rev|swp|bsl|bit|bif|ceq|cge|cgt|tst|abd|aba|max|min|rhadd|hadd|hsub|rsra|sra|sli|sri|recpe|rsqrte|recps|rsqrts|mla\.i|mls\.i)',re.I)
+neonop=re.compile(r'^\s*v(ld[1-4]|st[1-4]|add\.i|sub\.i|mul\.i|and|orr|eor|bic|dup|ext|zip|uzp|trn|tbl|tbx|q|r?shr|shl|movl\.[su]|movn\.i|padd|pmax|pmin|cnt|clz|cls|rev|swp|bsl|bit|bif|ceq|cge|cgt|tst|abd|aba|max|min|rhadd|hadd|hsub|rsra|sra|sli|sri|recpe|rsqrte|recps|rsqrts|mla\.i|mls\.i)',re.I)
 def isarm(p):
     try:
         with open(p,'rb') as f: h=f.read(20)

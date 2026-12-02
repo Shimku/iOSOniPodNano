@@ -189,4 +189,5 @@ def main():
     h = hashlib.sha256(open(out, "rb").read()).hexdigest()
     log("%s: %.1f MB, SHA-256 %s" % (out, os.path.getsize(out) / 1e6, h))
 
-main()
+if __name__ == "__main__":
+    main()

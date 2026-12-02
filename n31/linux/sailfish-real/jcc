@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# jcc: C compiler for programs and libraries on Sailfish OS 1.1.6.27 on the
+# iPod nano 7G: clang + lld, against Jolla's own glibc 2.15 (the sysroot
+# openlibs.py unpacks from Jolla's RPMs), ARMv7-A Thumb-2, VFPv3-D16 hard
+# float, no NEON (the nano's Cortex-A5 has none). Division helpers
+# (__aeabi_uidiv and friends) come from the ARM GNU toolchain's libgcc.a
+# for the same CPU (thumb/v7-a+fp/hard), linked in statically, as gcc does.
+#   SFOS_SYSROOT=DIR jcc [cc arguments]
+# Settings: LLVM_BIN (clang and ld.lld; default Homebrew's llvm, else PATH),
+# LIBGCC (default: asked of arm-none-eabi-gcc on PATH, source ~/nano7/env.sh).
+set -eu
+SR=${SFOS_SYSROOT:?set SFOS_SYSROOT to the sysroot openlibs.py made}
+if [ -z "${LLVM_BIN:-}" ]; then
+	if [ -x /opt/homebrew/opt/llvm/bin/clang ]; then LLVM_BIN=/opt/homebrew/opt/llvm/bin
+	else LLVM_BIN=$(dirname "$(command -v clang)"); fi
+fi
+ARCH="--target=armv7a-unknown-linux-gnueabihf -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -mthumb"
+
+link=1 shared=0
+for a in "$@"; do
+	case "$a" in
+	-c | -S | -E | -M | -MM) link=0 ;;
+	-shared) shared=1 ;;
+	esac
+done
+if [ $link = 0 ]; then
+	exec "$LLVM_BIN/clang" $ARCH --sysroot="$SR" "$@"
+fi
+LIBGCC=${LIBGCC:-$(arm-none-eabi-gcc -mthumb -march=armv7-a+fp -mfloat-abi=hard -print-libgcc-file-name)}
+[ -f "$LIBGCC" ] || { echo "jcc: no libgcc.a ($LIBGCC); source ~/nano7/env.sh or set LIBGCC" >&2; exit 1; }
+# link: glibc's start files and libraries by hand (the sysroot has no gcc
+# install for clang to find), lld, the dynamic loader Jolla's programs use.
+# Programs are not PIE (Jolla's 2014 crt1.o is not); --undefined-version:
+# zlib's version script names symbols a build may leave out, which GNU ld
+# allows and lld 17+ does not by default.
+if [ $shared = 1 ]; then pre="$SR/usr/lib/crti.o"; else pre="-no-pie $SR/usr/lib/crt1.o $SR/usr/lib/crti.o"; fi
+exec "$LLVM_BIN/clang" $ARCH --sysroot="$SR" -fuse-ld=lld -nostdlib \
+	-Wl,--dynamic-linker=/lib/ld-linux-armhf.so.3 -Wl,--hash-style=both -Wl,-z,noexecstack -Wl,--undefined-version \
+	$pre "$@" -L"$SR/usr/lib" -L"$SR/lib" -lc "$LIBGCC" "$SR/usr/lib/crtn.o"

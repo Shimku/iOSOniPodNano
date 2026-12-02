@@ -73,7 +73,8 @@ command -v curl >/dev/null || { echo "missing: curl"; ok=0; }
 if command -v mksquashfs >/dev/null; then
 	v=$(mksquashfs -version 2>/dev/null | sed -n 's/^mksquashfs version \([0-9.]*\).*/\1/p' | head -n 1)
 	case "$v" in 4.[6-9]*|[5-9]*) ;; *) echo "mksquashfs $v: 4.6 or later needed (brew upgrade squashfs)"; ok=0 ;; esac
-	mksquashfs -help 2>&1 | grep -q lz4 || { echo "this mksquashfs has no lz4"; ok=0; }
+	# 4.6 lists the compressors in -help; 4.7 only in -help-section compression
+	{ mksquashfs -help 2>&1; mksquashfs -help-section compression 2>&1; } | grep -q lz4 || { echo "this mksquashfs has no lz4"; ok=0; }
 else
 	echo "missing: mksquashfs (brew install squashfs, or sh mac/make-sfos-real-image.sh --build-tools)"; ok=0
 fi

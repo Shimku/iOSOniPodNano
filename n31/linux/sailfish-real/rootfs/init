@@ -68,11 +68,14 @@ if [ "$HOMEAPP" = lipstick ]; then
     ( LD_PRELOAD=/usr/lib/nano-touchfix.so lipstick $LIPSTICK_OPTIONS; say "lipstick stopped ($?) at $(up) s" ) &
     for i in $(seq 1 120); do [ -S $XDG_RUNTIME_DIR/wayland-0 ] && break; sleep 1; done
     say "wayland-0 at $(up) s"
+    # the compositor is up: the start-up status lines at the bottom of the
+    # panel (from stage 1, the os-tiles linux.bin) go away a minute later
+    echo 1 > /dev/.nano7-booted
 fi
 if [ -n "$APP" ]; then
     say "starting $APP at $(up) s"
     if [ "$HOMEAPP" = lipstick ]; then
-        ( EGL_PLATFORM=wayland QT_QPA_PLATFORM=wayland-egl $APP $SFREAL_APP_ARGS; say "$APP stopped ($?) at $(up) s" ) &
+        ( EGL_PLATFORM=wayland QT_QPA_PLATFORM=wayland $APP $SFREAL_APP_ARGS; say "$APP stopped ($?) at $(up) s" ) &
     else
         ( $APP $SFREAL_APP_ARGS; say "$APP stopped ($?) at $(up) s" ) &
     fi

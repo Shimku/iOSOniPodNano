@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: MIT
 # sfos-real-extra's one copy step: puts the real Sailfish OS image (made on
 # this Mac with mac/make-sfos-real-image.sh) in the iPod's Sailfish folder,
-# in place of sfos-extra's Nemo image. Plain file copies, nothing else.
+# where the Sailfish Home tile starts it. Plain file copies, nothing else.
 #
 #   sh copy-sfos-real.sh           copy images/iPod/Sailfish/sailfish.sqfs
 #   sh copy-sfos-real.sh --check   only look
-#   sh copy-sfos-real.sh --undo    put sfos-extra's Nemo image back
+#   sh copy-sfos-real.sh --undo    put back the image that was there before
 #
-# Needs sfos-extra on the iPod first (copy-sfos.sh from sfos-extra): its
-# linux.bin has the Sailfish tile, and this kit uses the same tile.
+# Needs the OS tiles kit os-tiles-3 on the iPod first (its copy-os-tiles.sh):
+# its Sailfish tile and linux.bin start Sailfish/sailfish.sqfs.
 # Before it changes anything it checks:
 # - a nano7kit backup (./start nabase backup) finished in the last 2 hours,
 #   and the iPod is mounted where that backup found it;
-# - sfos-extra was copied to this iPod from this Mac, and the iPod's
-#   iOS/linux.bin is sfos-extra's (its check number in sfos-SHA256SUMS.txt);
+# - the iPod's iOS/linux.bin is os-tiles-3's (its check number in
+#   tiles-SHA256SUMS.txt);
 # - the image matches images/BUILT-SHA256SUMS.txt (written when it was made);
 # - there is room on the iPod.
-# The iPod's Sailfish/sailfish.sqfs (sfos-extra's Nemo image) is first copied
+# The iPod's Sailfish/sailfish.sqfs, if there is one, is first copied
 # to ~/nano7-tests/ipod-originals/sfos-real-extra/<time>/ and checked. The new
 # image is copied under a temporary name, read back and checked.
 #
@@ -27,11 +27,11 @@ set -u
 
 KIT=$(cd "$(dirname "$0")" && pwd)
 ISUMS="$KIT/images/BUILT-SHA256SUMS.txt"
-FSUMS="$KIT/sfos-SHA256SUMS.txt"
+FSUMS="$KIT/tiles-SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
 SAVE_TOP=$ORIG/sfos-real-extra
 RECORD="$SAVE_TOP/last-copy.txt"
-FRECORD="$ORIG/sfos-extra/last-copy.txt"
+FRECORD="$ORIG/sfos-extra/last-copy.txt"   # only to name its Nemo image in --check
 IMG=Sailfish/sailfish.sqfs
 MAX_AGE_MIN=120
 SPARE_MB=10
@@ -63,9 +63,9 @@ case "${1:-}" in
 --undo) MODE=undo ;;
 *) sed -n '8,10p' "$0"; exit 2 ;;
 esac
-[ -f "$FSUMS" ] || die "sfos-SHA256SUMS.txt is not next to this script"
+[ -f "$FSUMS" ] || die "tiles-SHA256SUMS.txt is not next to this script"
 LINUX_SHA=$(sed -n 's/^\([0-9a-f]\{64\}\)  iPod\/iOS\/linux.bin$/\1/p' "$FSUMS")
-[ -n "$LINUX_SHA" ] || die "sfos-SHA256SUMS.txt has no linux.bin line"
+[ -n "$LINUX_SHA" ] || die "tiles-SHA256SUMS.txt has no linux.bin line"
 
 # ---- the backup gate (same as the other kits) ------------------------------
 BDIR=
@@ -95,8 +95,8 @@ cur_img=missing; [ -f "$VOL/$IMG" ] && cur_img=$(sha "$VOL/$IMG")
 cur_linux=missing; [ -f "$VOL/iOS/linux.bin" ] && cur_linux=$(sha "$VOL/iOS/linux.bin")
 
 if [ "$MODE" = check ]; then
-	if [ "$cur_linux" = "$LINUX_SHA" ]; then echo "  iOS/linux.bin          sfos-extra's (has the Sailfish tile)"
-	else echo "  iOS/linux.bin          NOT sfos-extra's: copy sfos-extra first (its copy-sfos.sh)"; fi
+	if [ "$cur_linux" = "$LINUX_SHA" ]; then echo "  iOS/linux.bin          os-tiles-3's (starts the Sailfish tile)"
+	else echo "  iOS/linux.bin          NOT os-tiles-3's: copy os-tiles-3 first (its copy-os-tiles.sh)"; fi
 	if [ "$cur_img" = missing ]; then st="not on the iPod"
 	elif [ -n "$BUILT" ] && [ "$cur_img" = "$BUILT" ]; then st="the real Sailfish OS image built on this Mac"
 	elif [ -n "$FIMG" ] && [ "$cur_img" = "$FIMG" ]; then st="sfos-extra's Nemo image"
@@ -118,7 +118,7 @@ if [ "$MODE" = undo ]; then
 		echo "left     $IMG (not the file this script copied)"
 	elif [ -f "$OLD/$IMG" ]; then
 		copy_checked "$OLD/$IMG" "$VOL/$IMG" "$(sha "$OLD/$IMG")" || die "putting back $IMG failed; the saved copy is in $OLD"
-		echo "put back $IMG (sfos-extra's Nemo image)"
+		echo "put back $IMG (the one that was there before)"
 	else
 		rm -f "$VOL/$IMG" || die "could not remove $IMG"
 		echo "removed  $IMG (there was none before)"
@@ -130,9 +130,7 @@ if [ "$MODE" = undo ]; then
 fi
 
 # ---- copy -------------------------------------------------------------------
-[ -f "$FRECORD" ] || die "no $FRECORD: copy sfos-extra (its copy-sfos.sh) from this Mac first"
-[ "$(sed -n 's/^ipod //p' "$FRECORD")" = "$VOL" ] || die "sfos-extra was copied to another iPod place than $VOL"
-[ "$cur_linux" = "$LINUX_SHA" ] || die "the iPod's iOS/linux.bin is not sfos-extra's (no Sailfish tile). Run sfos-extra's copy-sfos.sh first (or check it with copy-sfos.sh --check)."
+[ "$cur_linux" = "$LINUX_SHA" ] || die "the iPod's iOS/linux.bin is not os-tiles-3's (it would not start this image from the Sailfish tile). Copy os-tiles-3 first (its copy-os-tiles.sh, or check with copy-os-tiles.sh --check)."
 [ -n "$BUILT" ] || die "no image built yet. On this Mac: sh $KIT/mac/make-sfos-real-image.sh (README.txt, step 1)"
 SRC="$KIT/images/iPod/$IMG"
 echo "Checking the image..."
@@ -152,7 +150,7 @@ else
 	mkdir -p "$SAVE" || die "could not make $SAVE"
 	printf 'made %s\nipod %s\nbackup %s\nsaved-in %s\n' "$STAMP" "$VOL" "$(dirname "$LAST")" "$SAVE" > "$RECORD" || die "could not write $RECORD"
 fi
-# 1. keep the iPod's image (sfos-extra's) before it is replaced
+# 1. keep the iPod's image (if any) before it is replaced
 if [ "$cur_img" != missing ] && [ ! -f "$SAVE/$IMG" ]; then
 	mkdir -p "$SAVE/Sailfish" && cp $CPX "$VOL/$IMG" "$SAVE/$IMG.part" && mv -f "$SAVE/$IMG.part" "$SAVE/$IMG" &&
 		[ "$(sha "$SAVE/$IMG")" = "$cur_img" ] || die "saving the iPod's $IMG to $SAVE failed"

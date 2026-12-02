@@ -93,3 +93,27 @@ Note (18:50): the times on the entries from "mksfreal.py on the box" to "Kit fol
 - Settings tapped at 330 s: Jolla switcher with the Settings launch cover (keep/k5-bt-switcher-launching.png); jolla-settings running at 392 s (RSS 7.5 MB + swap 18.1 MB), MemAvailable 17.0 MB, swap free 5.4 of 56 MB. Then the white Settings cover (keep/k5-bt-settings-cover.png); the main page was not caught on a screenshot at this level.
 - Keys (first pass, home screen only, BT-on): Home, Volume up and Power gave no visible change on the home screen (never-blank is set, so Power does not blank).
 - Mac image script tested on the box (shasum shim, packages pre-downloaded): SFOS_REAL_IMAGE_OK, "the same file as the tested build" (8bf52e5d...).
+
+# Phase 3 (2 Dec 2026, work Mac): the Sailfish Home tile, rebuilt here, Settings fixed
+All in NanoEmu on this Mac (measured there, not on an iPod).
+
+## The os-tiles linux.bin starts it
+- The Sailfish tile (NanoApps claude/os-tiles) puts "sailfish" in the boot slot; the os-tiles linux.bin's PID 1 goes straight to Sailfish/sailfish.sqfs with Android's stage 1. Stage 1 now tells images apart: Android images have /init.rc. Any other image gets the shared start (image, RAM overlay, zram from android.zram, the clock, status lines) and none of Android's own steps (key layouts, zygote wait, sound bridge, init.rc lines, nano-boot service). nano-os.name in the image names it on the status lines ("Sailfish OS 1.1.6").
+- Before this, the Android status lines would have stayed on the panel for 20 minutes (they end on /dev/.nano7-booted, which only Android wrote). Sailfish's init now writes it when lipstick's Wayland socket is up; the lines go 60 s later (checked by the test).
+
+## zlib, libpng, touchfix rebuilt on the Mac
+- build-open-libs.sh + openlibs.py + jcc: clang/lld (Homebrew LLVM 23) against Jolla's own glibc 2.15 sysroot (glibc, glibc-devel, glibc-headers, kernel-headers, libgcc RPMs from the same release, SHA-256 pinned), division helpers from ARM GNU 14.2's thumb/v7-a+fp/hard libgcc.a.
+- Same exports and symbol versions as Jolla's builds, no NEON (fpscan: 0 NEON, 0 d16-d31; Jolla's libz 141/192). Two builds from empty folders: byte-identical. Details: BUILD-open-libs.txt.
+- Kit tools made Mac-safe: detar.py (sorted, fixed-owner tar without GNU tar), shasum fallback, mksquashfs 4.7's compressor list (it moved from -help to -help-section compression, so the old check said "no lz4").
+
+## Settings showed its cover instead of its page: cause and fix
+- Debug image (local only, never shared): Jolla home's onWindowAdded logged each window. Settings' cover window came as title "_CoverWindow", category "" (should be "cover"), so Jolla home treated it as an app window and put it over Settings (the white screen with the big icon, k4/k5's "stuck on cover").
+- WAYLAND_DEBUG=1 trace of jolla-settings: qt_surface_extension is bound and extended surfaces are made, but update_generic_property is never sent: no CATEGORY, no SAILFISH_COVER_WINDOW.
+- Silica's plugin compares QGuiApplication::platformName() with "wayland" (Config.wayland); our invoker started apps with QT_QPA_PLATFORM=wayland-egl, so Silica took its non-Wayland path. The image has the generic "wayland" plugin (libqwayland-generic.so, same Qt client). The invoker (ours) now uses QT_QPA_PLATFORM=wayland.
+- Result: Settings' main page (Accounts, !!system_settings, !!applications) comes up and stays for the whole run, through Home, Volume and Power. ("Invalid allowedOrientations value: 0" is still printed once when Settings starts; no effect seen.)
+
+## Runs (tests/sfreal_tile_emu.py, os-tiles linux.bin, 62 MB level, zram 56 MB)
+- Compositor up 5 to 35 s after Start in six runs (the emulator varies a lot); Jolla home drawn by about 60 s after the compositor.
+- Swipe in from the right edge with Settings open: Settings goes to Jolla's switcher as its live cover card (black card background: Silica warns the cover window has no alpha buffer).
+- MemAvailable at home 23 MB (swap used 20 of 56 MB; lipstick RSS 28 MB + swap 18 MB); with Settings open 16 to 20 MB.
+- No SIGILL, no OOM kill, no panic; Hold Home restarts; flash file unchanged.
