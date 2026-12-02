@@ -6,8 +6,10 @@ New since os-tiles-2
     It is the default in Chat; its model file (19.7 MB) is in this kit at
     Apps/Data/TinyTalk/TINYTALK2.BIN with a README.txt crediting it.
     Type "tiny model" for Tiny 2.1, "talk model" to come back, "new chat"
-    to forget the conversation. In the emulator a short reply took about
-    18 s (emulator time, not measured on the iPod).
+    to forget the conversation. In the emulator's Chat tile a short reply
+    took about 30 s, its first words after about 8 s (emulator time, not
+    measured on the iPod).
+  - Chat shows your question once (it came twice before).
   - Use this kit instead of os-tiles-2. If you already copied os-tiles-2,
     you can copy this one over it; its --undo then puts os-tiles-2 back.
 
@@ -34,12 +36,16 @@ What it does
   USB log (for finding out why something does not start): put an empty file
   named usblog in the iPod's iOS folder (touch /Volumes/IPOD/iOS/usblog),
   then the kernel's and Android's log goes to the Mac over the dock cable
-  at every start.
+  at every start. To save it on the Mac, before tapping the tile, with the
+  iPod on the dock cable:
+    sh ~/nano7-tests/os-tiles-3/mac/nano-usb-log.sh
+  (it waits for the port; the log goes to ~/nano7-tests/usb-logs/; Ctrl-C
+  stops). Take the usblog file away again afterwards.
 
   linux.bin also has the Android start diagnostics (status lines at the
   bottom of the screen while Android starts) and the 684 MHz switch for
-  Android; the CPU line now shows the real clock. An empty file
-  Android/noboost keeps 342 MHz.
+  Android and Sailfish; the CPU line now shows the real clock. An empty
+  file Android/noboost keeps 342 MHz (for Sailfish too).
 
 Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
@@ -68,7 +74,8 @@ What to check on the iPod
      after this one). The status lines at the bottom say "Sailfish OS
      1.1.6 starting" and go away a minute after its home screen is up.
   5. Chat tile: the chatbot, full screen; the first lines should say
-     "TinyTalk 2 ready". Ask "what sound does a dog make?" and note how
-     long the answer takes (a photo of the timing line in [brackets]).
-     Then ask something else: it should remember the first question.
+     "TinyTalk 2 ready". Type what sound does a dog make, then enter, and
+     note how long the answer takes (a photo of the timing line in
+     [brackets]). Then ask something else (and a cat): the token count
+     in that line goes up, it keeps the first question.
   6. Hold Home 2 s in each: back to the iPod.

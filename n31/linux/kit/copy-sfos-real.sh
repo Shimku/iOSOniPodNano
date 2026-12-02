@@ -69,8 +69,9 @@ LINUX_SHA=$(sed -n 's/^\([0-9a-f]\{64\}\)  iPod\/iOS\/linux.bin$/\1/p' "$FSUMS")
 
 # ---- the backup gate (same as the other kits) ------------------------------
 BDIR=
+# nano7kit-nabase first: the OS tiles kit's README makes the backup there
 for d in "${NABASE_BACKUPS:-}" "$PWD/build/nanoapps-base-backups" \
-	"$HOME/nano7/nano7kit/build/nanoapps-base-backups"; do
+	"$HOME/nano7/nano7kit-nabase/build/nanoapps-base-backups" "$HOME/nano7/nano7kit/build/nanoapps-base-backups"; do
 	if [ -n "$d" ] && [ -d "$d" ]; then BDIR=$d; break; fi
 done
 [ -n "$BDIR" ] || die "no nano7kit backups found. Run the backup gate first (cd to your nano7kit folder, ./start nabase backup)."

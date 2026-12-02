@@ -1,7 +1,8 @@
 #!/bin/sh
 # nano-usb-log.sh: on the Mac, save the kernel log of Linux on the iPod
 # nano 7G, sent over the normal dock cable by the USB serial console
-# (Linux home screen: Settings, switch On), to a file.
+# (an empty file iOS/usblog on the iPod turns it on at every Linux start;
+# the old Linux home screen had a switch in Settings), to a file.
 #
 #   sh nano-usb-log.sh            waits for the iPod's port, then saves
 #   sh nano-usb-log.sh PORT       uses that port (/dev/cu.usbmodem...)
@@ -17,7 +18,7 @@ port="${1:-}"
 
 if [ -z "$port" ]; then
     echo "Waiting for the iPod's serial port (/dev/cu.usbmodem...)."
-    echo "On the iPod: Linux home screen, Settings, switch On; dock cable to this Mac."
+    echo "On the iPod: an empty file iOS/usblog (touch /Volumes/IPOD/iOS/usblog), then start a tile; dock cable to this Mac."
     echo "Ctrl-C gives up."
     while [ -z "$port" ]; do
         n=0

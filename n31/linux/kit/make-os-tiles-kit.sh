@@ -37,9 +37,10 @@ for n in iOS Android Sailfish Chat; do
 	[ -f "$OUT/iPod/Apps/$n.nanoapp/app.hbapp" ] || { echo "the packages have no $n.nanoapp/app.hbapp"; exit 1; }
 done
 cp "$KITSRC/copy-os-tiles.sh" "$OUT/"
+mkdir -p "$OUT/mac" && cp "$KITSRC/../tools/nano-usb-log.sh" "$OUT/mac/"
 cp "$KITSRC/os-tiles-README.txt" "$OUT/README.txt"
 ( cd "$OUT" && find iPod -type f ! -name '.*' | LC_ALL=C sort | while read -r f; do
 	echo "$(shasum -a 256 "$f" | cut -d' ' -f1)  $f"; done ) > "$OUT/SHA256SUMS.txt"
-( cd "$OUT" && shasum -a 256 copy-os-tiles.sh README.txt >> SHA256SUMS.txt )
+( cd "$OUT" && shasum -a 256 copy-os-tiles.sh README.txt mac/nano-usb-log.sh >> SHA256SUMS.txt )
 echo "kit: $OUT"
 cat "$OUT/SHA256SUMS.txt"
