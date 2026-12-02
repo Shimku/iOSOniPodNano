@@ -8,12 +8,13 @@
 #   sh copy-sfos-real.sh --check   only look
 #   sh copy-sfos-real.sh --undo    put back the image that was there before
 #
-# Needs the OS tiles kit os-tiles-3 on the iPod first (its copy-os-tiles.sh):
+# Needs the OS tiles kit named in tiles-NAME.txt on the iPod first (its
+# copy-os-tiles.sh):
 # its Sailfish tile and linux.bin start Sailfish/sailfish.sqfs.
 # Before it changes anything it checks:
 # - a nano7kit backup (./start nabase backup) finished in the last 2 hours,
 #   and the iPod is mounted where that backup found it;
-# - the iPod's iOS/linux.bin is os-tiles-3's (its check number in
+# - the iPod's iOS/linux.bin is that kit's (its check number in
 #   tiles-SHA256SUMS.txt);
 # - the image matches images/BUILT-SHA256SUMS.txt (written when it was made);
 # - there is room on the iPod.
@@ -33,6 +34,7 @@ SAVE_TOP=$ORIG/sfos-real-extra
 RECORD="$SAVE_TOP/last-copy.txt"
 FRECORD="$ORIG/sfos-extra/last-copy.txt"   # only to name its Nemo image in --check
 IMG=Sailfish/sailfish.sqfs
+TNAME=$(cat "$KIT/tiles-NAME.txt" 2>/dev/null); TNAME=${TNAME:-the OS tiles kit}
 MAX_AGE_MIN=120
 SPARE_MB=10
 
@@ -96,8 +98,8 @@ cur_img=missing; [ -f "$VOL/$IMG" ] && cur_img=$(sha "$VOL/$IMG")
 cur_linux=missing; [ -f "$VOL/iOS/linux.bin" ] && cur_linux=$(sha "$VOL/iOS/linux.bin")
 
 if [ "$MODE" = check ]; then
-	if [ "$cur_linux" = "$LINUX_SHA" ]; then echo "  iOS/linux.bin          os-tiles-3's (starts the Sailfish tile)"
-	else echo "  iOS/linux.bin          NOT os-tiles-3's: copy os-tiles-3 first (its copy-os-tiles.sh)"; fi
+	if [ "$cur_linux" = "$LINUX_SHA" ]; then echo "  iOS/linux.bin          $TNAME's (starts the Sailfish tile)"
+	else echo "  iOS/linux.bin          NOT $TNAME's: copy $TNAME first (its copy-os-tiles.sh)"; fi
 	if [ "$cur_img" = missing ]; then st="not on the iPod"
 	elif [ -n "$BUILT" ] && [ "$cur_img" = "$BUILT" ]; then st="the real Sailfish OS image built on this Mac"
 	elif [ -n "$FIMG" ] && [ "$cur_img" = "$FIMG" ]; then st="sfos-extra's Nemo image"
@@ -131,7 +133,7 @@ if [ "$MODE" = undo ]; then
 fi
 
 # ---- copy -------------------------------------------------------------------
-[ "$cur_linux" = "$LINUX_SHA" ] || die "the iPod's iOS/linux.bin is not os-tiles-3's (it would not start this image from the Sailfish tile). Copy os-tiles-3 first (its copy-os-tiles.sh, or check with copy-os-tiles.sh --check)."
+[ "$cur_linux" = "$LINUX_SHA" ] || die "the iPod's iOS/linux.bin is not $TNAME's (it would not start this image from the Sailfish tile). Copy $TNAME first (its copy-os-tiles.sh, or check with copy-os-tiles.sh --check)."
 [ -n "$BUILT" ] || die "no image built yet. On this Mac: sh $KIT/mac/make-sfos-real-image.sh (README.txt, step 1)"
 SRC="$KIT/images/iPod/$IMG"
 echo "Checking the image..."

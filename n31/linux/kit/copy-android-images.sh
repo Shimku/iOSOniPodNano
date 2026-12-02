@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# android-images-2's one copy step: puts the Android images made on this Mac
+# android-images-3's one copy step: puts the Android images made on this Mac
 # (mac/make-android-images.sh) in the iPod's Android folder, where the OS
 # tiles kit's Android tile lists them. Plain file copies, nothing else; the
 # iPod's iOS/linux.bin is not touched (the first Android kit's copy step
@@ -15,10 +15,11 @@
 #   and the iPod is mounted where that backup found it;
 # - every image matches images/BUILT-SHA256SUMS.txt (written when it was made);
 # - there is room on the iPod.
-# It says (and goes on) if the iPod's iOS/linux.bin is not os-tiles-3's:
+# It says (and goes on) if the iPod's iOS/linux.bin is not the OS tiles kit's
+# named in tiles-NAME.txt (its check number in tiles-SHA256SUMS.txt):
 # the images work with it, the old Linux home just shows them differently.
 # Each image it replaces is first copied to
-# ~/nano7-tests/ipod-originals/android-images-2/<time>/ and checked; each new
+# ~/nano7-tests/ipod-originals/android-images-3/<time>/ and checked; each new
 # one is copied under a temporary name, read back, checked, then renamed.
 #
 # Settings for tests only: IPOD_VOLUME, IPOD_ORIGINALS, NABASE_BACKUPS,
@@ -29,7 +30,8 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ISUMS="$KIT/images/BUILT-SHA256SUMS.txt"
 TSUMS="$KIT/tiles-SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
-SAVE_TOP=$ORIG/android-images-2
+SAVE_TOP=$ORIG/android-images-3
+TNAME=$(cat "$KIT/tiles-NAME.txt" 2>/dev/null); TNAME=${TNAME:-the OS tiles kit}
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120
 SPARE_MB=10
@@ -92,8 +94,8 @@ TLINUX=
 [ -f "$TSUMS" ] && TLINUX=$(sed -n 's/^\([0-9a-f]\{64\}\)  iPod\/iOS\/linux.bin$/\1/p' "$TSUMS")
 cur_linux=missing; [ -f "$VOL/iOS/linux.bin" ] && cur_linux=$(sha "$VOL/iOS/linux.bin")
 tiles_note() {
-	if [ -n "$TLINUX" ] && [ "$cur_linux" = "$TLINUX" ]; then echo "  iOS/linux.bin   os-tiles-3's (the Android tile lists these images)"
-	else echo "  iOS/linux.bin   not os-tiles-3's: copy os-tiles-3 too (its copy-os-tiles.sh) to start these from the Android tile"; fi
+	if [ -n "$TLINUX" ] && [ "$cur_linux" = "$TLINUX" ]; then echo "  iOS/linux.bin   $TNAME's (the Android tile lists these images)"
+	else echo "  iOS/linux.bin   not $TNAME's: copy $TNAME too (its copy-os-tiles.sh) to start these from the Android tile"; fi
 }
 
 # ---- check ------------------------------------------------------------------

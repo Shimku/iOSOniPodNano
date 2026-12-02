@@ -2,7 +2,7 @@
 # Tests copy-sfos-real.sh against a plain folder standing in for the iPod (no iPod involved).
 #   sh sfos_real_copy_test.sh KIT_DIR OS_TILES_LINUX_BIN
 # (KIT_DIR made by kit/make-sfos-real-extra.sh; the linux.bin is the one
-# in the kit's tiles-SHA256SUMS.txt, os-tiles-3's)
+# in the kit's tiles-SHA256SUMS.txt, the kit in tiles-NAME.txt)
 set -u
 KIT=$1; LB=$2
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -22,10 +22,10 @@ run; grep -q "no nano7kit backups" "$T/out" && ok "refuses without a backup" || 
 mkdir -p "$B/b1"; printf '{\n  "volume": "%s",\n}\n' "$V" > "$B/b1/backup.json"
 # 2 an earlier sfos-extra copy is only used to name its Nemo image
 printf 'ipod %s\nhash %s Sailfish/sailfish.sqfs\n' "$V" "$NEMO" > "$O/sfos-extra/last-copy.txt"
-run --check; grep -q "os-tiles-3's (starts the Sailfish tile)" "$T/out" && grep -q "sfos-extra's Nemo image" "$T/out" && ok "--check: os-tiles-3's linux.bin, the Nemo image named" || { bad "--check before"; cat "$T/out"; }
+TN=$(cat "$K/tiles-NAME.txt"); run --check; grep -q "$TN's (starts the Sailfish tile)" "$T/out" && grep -q "sfos-extra's Nemo image" "$T/out" && ok "--check: $TN's linux.bin, the Nemo image named" || { bad "--check before"; cat "$T/out"; }
 # 3 wrong linux.bin
 cp "$V/iOS/linux.bin" "$T/lb"; echo x >> "$V/iOS/linux.bin"
-run; grep -q "not os-tiles-3's" "$T/out" && ok "refuses another linux.bin" || bad "linux.bin gate"
+run; grep -q "not $TN's" "$T/out" && ok "refuses another linux.bin" || bad "linux.bin gate"
 cp "$T/lb" "$V/iOS/linux.bin"
 # 4 no image
 run; grep -q "no image built yet" "$T/out" && ok "refuses with no image built" || bad "no-image gate"

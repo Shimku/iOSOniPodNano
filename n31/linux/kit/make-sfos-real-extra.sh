@@ -22,6 +22,7 @@ cp "$SR/touchfix.c" "$SR/BUILD-open-libs.txt" "$SR/rootfs/init" "$SR/rootfs/usr/
 cp "$SR/build-open-libs.sh" "$SR/openlibs.py" "$SR/jcc" "$SR/mksfreal.py" "$SR/detar.py" "$OUT/src/"
 cp "$HERE/copy-sfos-real.sh" "$OUT/"; cp "$HERE/sfos-real-README.txt" "$OUT/README.txt"; cp "$HERE/sfos-real-SOURCES.txt" "$OUT/SOURCES.txt"
 cp "$TILES/SHA256SUMS.txt" "$OUT/tiles-SHA256SUMS.txt"
+basename "$TILES" > "$OUT/tiles-NAME.txt"
 cp "$HERE/sfos-real-LICENSES/"* "$OUT/LICENSES/"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS.txt | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do sha256 "$f"; done > SHA256SUMS.txt)
 echo "made $OUT ($(du -sh "$OUT" | cut -f1))"

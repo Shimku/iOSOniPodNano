@@ -1,14 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Put the android-images-2 kit together: the Mac-side tools that make the
+# Put the android-images-3 kit together: the Mac-side tools that make the
 # Android images for the OS tiles kit's Android tile from Google's SDK
 # system images, and the copy step for the images only (iOS/linux.bin
-# stays os-tiles-3's). No Google file and nothing made from one goes in it.
+# stays the OS tiles kit's). No Google file and nothing made from one goes in it.
 #
 #   sh kit/make-android-images-kit.sh IMAGES_DIR OS_TILES_KIT_DIR OUT_DIR
 # IMAGES_DIR: android-REL.sqfs made by android/mkandroid.py here (their
 # SHA-256 go in as the tested build, for the Mac build to compare with);
-# OS_TILES_KIT_DIR: os-tiles-3 (its SHA256SUMS.txt: the linux.bin to expect).
+# OS_TILES_KIT_DIR: os-tiles-4 (its SHA256SUMS.txt: the linux.bin to expect;
+# its folder name goes in tiles-NAME.txt for the copy step's messages).
 set -eu
 [ $# = 3 ] || { sed -n '3,12p' "$0"; exit 2; }
 IMGS=$(cd "$1" && pwd); TILES=$(cd "$2" && pwd); OUT=$3
@@ -25,6 +26,7 @@ cp "$A/files/iPod_nano_buttons.kl" "$A/files/iPod_nano_touch_screen.idc" "$OUT/m
 	echo "$(sha256 "android-$r.sqfs" | cut -d' ' -f1)  iPod/Android/android-$r.sqfs"
 done ) > "$OUT/mac/IMAGES-SHA256SUMS.txt"
 cp "$TILES/SHA256SUMS.txt" "$OUT/tiles-SHA256SUMS.txt"
+basename "$TILES" > "$OUT/tiles-NAME.txt"
 cp "$HERE/android-images-README.txt" "$OUT/README.txt"
 cp "$HERE/android-images-SOURCES.txt" "$OUT/SOURCES.txt"
 cp "$HERE/android-images-LICENSE.txt" "$OUT/LICENSES/MIT-nano-parts.txt"
