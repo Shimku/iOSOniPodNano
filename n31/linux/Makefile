@@ -218,8 +218,8 @@ $(OUT)/TINY.BIN: $(TINY21_BIN)
 	echo "$(TINY21_SHA256)  $(TINY21_BIN)" | sha256sum -c -
 	cp -f $(TINY21_BIN) $@
 
-$(OUT)/llm: initramfs/llm.c initramfs/tiny21.c initramfs/tiny21.h initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< initramfs/tiny21.c \
+$(OUT)/llm: initramfs/llm.c initramfs/tiny21.c initramfs/tiny21.h initramfs/tinytalk.c initramfs/tinytalk.h initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< initramfs/tiny21.c initramfs/tinytalk.c \
 	  $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o -lm
 	$(CROSS)strip $@
 

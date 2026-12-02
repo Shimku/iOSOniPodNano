@@ -82,11 +82,15 @@
 
 #include "tllm.h"
 #include "tiny21.h"
+#include "tinytalk.h"
 #include "ui.h"
 
 #define BUILTIN   "/usr/share/tinyllm/model.bin"
 #define IPOD_DIR  "/mnt/ipod/Apps/Data/TinyLLM"
 #define T21_BUILTIN "/usr/share/tiny21/TINY.BIN"
+/* TinyTalk 2 (TheREZOR/TinyTalk-2, CC BY-NC-SA 4.0): made on the Mac by
+ * tools/tinytalk2.py convert, copied to the iPod; not in Linux (20 MB) */
+#define TT_IPOD "/mnt/ipod/Apps/Data/TinyTalk/TINYTALK2.BIN"
 #define T21_IPOD    "/mnt/ipod/Apps/Data/Tiny21/TINY.BIN"
 /* The low-memory rule: 3 MB left over after the model and its work memory.
  * It was 6 MB (Doom's rule). On the iPod (1 Dec, 62 MB Linux with the
@@ -159,6 +163,108 @@ static void close_tiny21(void)
 	tiny21_close(t21);
 	t21 = NULL;
 	t21_path[0] = 0;
+}
+
+/* TinyTalk 2: small talk with memory of the chat. Default in Chat when its
+ * file is on the iPod and fits in memory (file + work + the spare rule). */
+static TinyTalk *tt;
+static int tt_mode;
+static float tt_temp = 0.8f;	/* the model card's; "creativity" sets it too */
+
+static void tt_text(const char *s, int n, void *user)
+{
+	(void)user;
+	say("%.*s", n, s);
+}
+
+static int open_tinytalk(unsigned long avail_kb, unsigned spare_kb)
+{
+	struct stat st;
+	char err[200];
+	unsigned long need_kb;
+
+	if (tt)
+		return 0;
+	if (stat(TT_IPOD, &st))
+		return -1;
+	/* the file, its k/v cache and buffers (about 4.3 MB) and the spare */
+	need_kb = (unsigned long)(st.st_size / 1024) + 4400;
+	if (need_kb + spare_kb > avail_kb) {
+		say("llm: TinyTalk 2 needs %lu KB + %u KB to spare, %lu KB available: not loaded\n",
+		    need_kb, spare_kb, avail_kb);
+		return -1;
+	}
+	tt = tinytalk_open_file(TT_IPOD, err, sizeof(err));
+	if (!tt) {
+		say("llm: TinyTalk 2 file %s not used: %s\n", TT_IPOD, err);
+		return -1;
+	}
+	tinytalk_set_temperature(tt, tt_temp);
+	return 0;
+}
+
+static void answer_tinytalk(const char *line)
+{
+	char out[600];
+	double secs = 0, first = 0;
+	int n;
+
+	if (!tt || !line[0])
+		return;
+	printf("\n");
+	n = tinytalk_reply(tt, line, out, sizeof(out), 60, tt_text, NULL, &secs, &first);
+	if (n < 0) {
+		say("\nllm: TinyTalk 2 failed to answer\n");
+		return;
+	}
+	say("\n[%d letters in %.1f s; first after %.2f s; chat %d of %d tokens]\n", n, secs, first,
+	    tinytalk_tokens(tt), TT_MAXCTX);
+}
+
+static void tt_banner(void)
+{
+	printf("\nTinyTalk 2: small talk. Type, then Play/Enter.\n"
+	       "It remembers this chat. new chat: start again.\n"
+	       "A tiny model: it often says it does not know.\n"
+	       "tiny model: Tiny 2.1. story model: stories.\n"
+	       "Leave: red back key or hold Power 1 s.\n"
+	       "TinyTalk 2 by TheREZOR, CC BY-NC-SA 4.0.\n");
+	if (tt)
+		say("llm: TinyTalk 2 ready (%d wide, %d layers, %d tokens, %s, %zu KB file + %zu KB work)\n",
+		    tinytalk_dim(tt), tinytalk_layers(tt), tinytalk_vocab(tt), TT_IPOD,
+		    (tinytalk_file_bytes(tt) + 1023) / 1024, (tinytalk_work_bytes(tt) + 1023) / 1024);
+	if (con >= 0)
+		dprintf(con, "llm: ready\n");
+}
+
+/* 1 if line was a TinyTalk command */
+static int tt_command(const char *line)
+{
+	if (!strcasecmp(line, "talk model") || !strcasecmp(line, "tinytalk") ||
+	    (tt && !strcasecmp(line, "chat model"))) {
+		tt_mode = 1;
+		printf("\nBack to TinyTalk 2.\n");
+		tt_banner();
+		return 1;
+	}
+	if (tt_mode && (!strcasecmp(line, "new chat") || !strcasecmp(line, "forget"))) {
+		tinytalk_reset(tt);
+		printf("New chat: the earlier one is forgotten.\n");
+		return 1;
+	}
+	if (tt_mode && !strncasecmp(line, "creativity", 10)) {
+		const char *s = line + 10;
+
+		while (*s == ' ' || *s == '=')
+			s++;
+		if (*s >= '0' && *s <= '9' && s[1] == 0) {
+			tt_temp = *s == '0' ? 0.f : 0.2f + 0.1f * (*s - '0');	/* 1 -> 0.3 ... 9 -> 1.1 */
+			tinytalk_set_temperature(tt, tt_temp);
+			printf("Creativity %c (%s).\n", *s, *s == '0' ? "always the likeliest words" : "more varied");
+			return 1;
+		}
+	}
+	return 0;
 }
 
 static void answer_tiny21(const char *line)
@@ -938,19 +1044,21 @@ int main(int argc, char **argv)
 			max_new = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-T") && i + 1 < argc) {
 			i++;
-			if (!strcmp(argv[i], "tiny21") || !strcmp(argv[i], "chat"))
+			if (!strcmp(argv[i], "talk") || !strcmp(argv[i], "tinytalk"))
+				tt_mode = 1;
+			else if (!strcmp(argv[i], "tiny21") || !strcmp(argv[i], "chat"))
 				t21_mode = 1;
 			else if (!strcmp(argv[i], "stories") || !strcmp(argv[i], "story"))
 				t21_mode = 0;
 			else {
-				fprintf(stderr, "llm: -T wants tiny21 or stories\n");
+				fprintf(stderr, "llm: -T wants talk, tiny21 or stories\n");
 				return 2;
 			}
 		} else if (!strcmp(argv[i], "-c") && i + 1 < argc)
 			t21_creativity = atoi(argv[++i]);
 		else {
 			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]"
-				" [-S] [-R N] [-a] [-b] [-n N] [-v] [-T tiny21|stories] [-c 0-9]\n");
+				" [-S] [-R N] [-a] [-b] [-n N] [-v] [-T talk|tiny21|stories] [-c 0-9]\n");
 			return 2;
 		}
 	}
@@ -966,6 +1074,16 @@ int main(int argc, char **argv)
 	avail = mem_available_kb();
 	if (open_tiny21())
 		t21_mode = 0;
+	/* interactive Chat starts on TinyTalk 2 when it is there and fits;
+	 * -p, -m and -T keep their meaning (-T talk asks for it) */
+	if (!open_tinytalk(mem_available_kb(), SPARE_KB) && ((!want && !once) || tt_mode))
+		tt_mode = 1;
+	else if (tt_mode && !tt) {
+		say("llm: TinyTalk 2 is not available\n");
+		tt_mode = 0;
+	}
+	if (tt && seed)
+		tinytalk_set_seed(tt, seed);
 	if (t21 && seed)
 		tiny21_set_seed(t21, seed);
 	if (t21)
@@ -994,6 +1112,12 @@ int main(int argc, char **argv)
 			       (tiny21_file_bytes(t21) + tiny21_work_bytes(t21) + 1023) / 1024);
 		else
 			printf("Tiny 2.1: not loaded\n");
+		if (tt)
+			printf("TinyTalk 2 %s: file %zu KB + work %zu KB = %zu KB: fits (talk, default in Chat)\n",
+			       TT_IPOD, (tinytalk_file_bytes(tt) + 1023) / 1024, (tinytalk_work_bytes(tt) + 1023) / 1024,
+			       (tinytalk_file_bytes(tt) + tinytalk_work_bytes(tt) + 1023) / 1024);
+		else
+			printf("TinyTalk 2: not loaded (%s)\n", access(TT_IPOD, F_OK) ? "no file on the iPod" : "see above");
 		for (int i = 0; i < n; i++) {
 			printf("%-5s %s: file %u KB + work %u KB = %lu KB: %s\n", size_name(&ms[i], name, sizeof(name)),
 			       ms[i].path, ms[i].info.file_bytes / 1024, ms[i].info.work_bytes / 1024, ms[i].need_kb,
@@ -1017,10 +1141,16 @@ int main(int argc, char **argv)
 			say("llm: skipping the %s model %s: needs %lu KB + %u KB, %lu KB available\n",
 			       size_name(&ms[i], name, sizeof(name)), ms[i].path, ms[i].need_kb, SPARE_KB, avail);
 	}
-	/* one-shot Tiny 2.1 does not load a story model */
+	/* one-shot TinyTalk 2 or Tiny 2.1 does not load a story model */
+	if (once && tt_mode && tt) {
+		say("%s", once);	/* say() prints to stdout too */
+		answer_tinytalk(once);
+		tinytalk_close(tt);
+		close_tiny21();
+		return 0;
+	}
 	if (once && t21_mode && t21) {
-		printf("%s", once);
-		say("%s", once);
+		say("%s", once);	/* say() prints to stdout too */
 		answer_tiny21(once);
 		close_tiny21();
 		return 0;
@@ -1074,6 +1204,10 @@ int main(int argc, char **argv)
 	}
 	if (big)
 		say("llm: offering %s, streamed (type \"big model\" after \"story model\")\n", big->path);
+	if (tt_mode && tt) {
+		tt_banner();
+		goto chat_loop;
+	}
 	if (t21_mode && t21) {
 		t21_banner();
 		goto chat_loop;
@@ -1102,6 +1236,15 @@ chat_loop:
 		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r'))
 			line[--k] = 0;
 		say("%s", line);
+		if (tt && tt_command(line))
+			continue;
+		if (tt_mode && (!strcasecmp(line, "tiny model") || !strcasecmp(line, "tiny 2.1") ||
+		    !strcasecmp(line, "tiny21") || !strcasecmp(line, "story model") || !strcasecmp(line, "stories")))
+			tt_mode = 0;	/* leave TinyTalk; the lines below switch */
+		if (tt_mode && tt) {
+			answer_tinytalk(line);
+			continue;
+		}
 		if (t21 && (!strcasecmp(line, "chat model") || !strcasecmp(line, "tiny 2.1") ||
 		    !strcasecmp(line, "tiny21") || !strcasecmp(line, "tiny model") ||
 		    !strncasecmp(line, "creativity", 10))) {
@@ -1172,6 +1315,7 @@ chat_loop:
 		}
 		answer(line, use);
 	}
+	tinytalk_close(tt);
 	close_tiny21();
 	return 0;
 }
