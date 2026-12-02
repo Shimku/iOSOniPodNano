@@ -17,7 +17,7 @@ ANDROID_ARGS ?= logger_lite.min=4 user_debug=31 androidboot.selinux=permissive
 TILE_ARGS ?= logger_lite.min=4
 REL     ?= 2.3
 
-$(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch \
+$(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch android/kernel/0005-binder-wait-for-context-manager.patch \
   android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c
 	mkdir -p $(AOUT)
 	rm -rf $(AKSRC) && tar -C $(AOUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
@@ -27,6 +27,7 @@ $(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch
 	patch -s -d $(AKSRC) -p1 < kernel/0002-usb-dwc2-s5l8740-params.patch
 	patch -s -d $(AKSRC) -p1 < kernel/0003-bluetooth-btbcm-features-optional.patch
 	patch -s -d $(AKSRC) -p1 < android/kernel/0004-android-binder32-shims.patch
+	patch -s -d $(AKSRC) -p1 < android/kernel/0005-binder-wait-for-context-manager.patch
 	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c $(AKSRC)/drivers/android/
 	touch $@
 

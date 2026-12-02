@@ -1,0 +1,43 @@
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -79,6 +79,16 @@
+ #include "binder_trace.h"
+ 
+ static HLIST_HEAD(binder_deferred_list);
++/*
++ * iPod nano 7G: Android 1.6 to 4.0 start servicemanager and the services
++ * that call it at the same time. On the nano's slow start a service can
++ * call the context manager (handle 0) before servicemanager has become it;
++ * the driver then fails the call ("cannot find target node") and these
++ * releases' libbinder does not try again (SurfaceFlinger never registers,
++ * everything else waits for it). Such a call waits here instead, 30 s at
++ * most, until BINDER_SET_CONTEXT_MGR.
++ */
++static DECLARE_WAIT_QUEUE_HEAD(binder_ctx_mgr_wait);
+ static DEFINE_MUTEX(binder_deferred_lock);
+ 
+ static HLIST_HEAD(binder_devices);
+@@ -3227,6 +3237,15 @@
+ 			}
+ 			binder_proc_unlock(proc);
+ 		} else {
++			if (!READ_ONCE(context->binder_context_mgr_node)) {
++				unsigned long t0 = jiffies;
++
++				wait_event_interruptible_timeout(binder_ctx_mgr_wait,
++					READ_ONCE(context->binder_context_mgr_node), 30 * HZ);
++				pr_info("binder: %d:%d waited %u ms for the context manager (%s)\n",
++					proc->pid, thread->pid, jiffies_to_msecs(jiffies - t0),
++					READ_ONCE(context->binder_context_mgr_node) ? "there now" : "still none");
++			}
+ 			mutex_lock(&context->context_mgr_node_lock);
+ 			target_node = context->binder_context_mgr_node;
+ 			if (target_node)
+@@ -5556,6 +5575,7 @@
+ 	context->binder_context_mgr_node = new_node;
+ 	binder_node_unlock(new_node);
+ 	binder_put_node(new_node);
++	wake_up_all(&binder_ctx_mgr_wait);
+ 	return ret;
+ }
+ 
