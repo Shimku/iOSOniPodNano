@@ -318,6 +318,16 @@ try:
         for l in R["stall_ps"]:
             if any(k in l for k in ("vold", "system_server", "zygote", "servicemanager", "mediaserver")):
                 print("  stall:", l[:160])
+        # the kernel stack and system call of the start-up processes (a 2.3
+        # run at 58 MB stalled with servicemanager never the binder context
+        # manager and 10 s of kernel time: where is it?)
+        out = e.run("for p in /proc/[0-9]*; do case \"$(cat $p/cmdline 2>/dev/null)\" in "
+                    "*servicemanager*|*mediaserver*|*surfaceflinger*|system_server*) "
+                    "echo \"stack: ${p#/proc/} $(cat $p/cmdline) syscall $(cat $p/syscall 2>/dev/null)\"; "
+                    "cat $p/stack 2>/dev/null | while read l; do echo \"stack: ${p#/proc/}   $l\"; done;; esac; done", 90) or []
+        R["stall_stacks"] = [l.strip()[:200] for l in out if l.startswith("stack: ")]
+        for l in R["stall_stacks"]:
+            print("  ", l[:180])
         raise SystemExit
     time.sleep(20)
     e.shot("05-android-home")
