@@ -83,7 +83,15 @@ elif [ -w $BOOST ]; then
     echo 1 > $BOOST
     say "CPU $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
 fi
-say "$(cat /lower/android.release 2>/dev/null) from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
+# Android images have init.rc at the top. Any other image (the Sailfish
+# tile's) gets the same start (the image, a RAM overlay, zram, the clock,
+# the status lines) and none of Android's own steps below; its /init does
+# the rest. Its name for the status lines: nano-os.name in the image.
+ANDROID=; [ -f /lower/init.rc ] && ANDROID=1
+REL=$(cat /lower/android.release 2>/dev/null)
+[ -n "$REL" ] || REL=$(cat /lower/nano-os.name 2>/dev/null)
+REL=${REL:-${IMG##*/}}
+say "$REL from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
 say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
 # Android 1.x-2.2 draw RGB565 whatever the panel format; 2.3 gralloc
 # writes RGBX (red/blue swapped on this x8r8g8b8 panel) and does 565 fine;
@@ -99,7 +107,8 @@ esac
 case "$(cat /lower/android.release 2>/dev/null)" in "Android 4.4"*|"Android "[5-9]*|"Android 1"[0-9]*)
     mount -t tmpfs -o mode=0771 tmpfs /newroot/data && say "/data on tmpfs" ;;
 esac
-REL=$(cat /lower/android.release 2>/dev/null)
+# ---- Android only, from here to "end of Android only" ----
+if [ -n "$ANDROID" ]; then
 # the iPod's buttons for Android (the copy in this linux.bin wins over the
 # one in the image): Home = Home, Power = Back, Play = Menu, Volume +/-
 for f in /usr/share/android/*.kl; do
@@ -191,6 +200,8 @@ sleep 5
 kill $p 2>/dev/null
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanoboot\n\non property:dev.bootcomplete=1\n    start nanoboot\n' >> /newroot/init.rc
+fi
+# ---- end of Android only ----
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
 # kernel messages on the panel would draw over Android (4.0 does not set
 # KD_GRAPHICS): detach the framebuffer console, the serial console stays

@@ -16,7 +16,8 @@ What it does
   - Android: lists the Android images in the Android folder (Android 1.6,
     2.2, 2.3 ...) and starts the one you tap, straight into Android. With
     only one image it starts that one at once.
-  - Sailfish: starts Sailfish/sailfish.sqfs straight away.
+  - Sailfish: starts Sailfish/sailfish.sqfs straight away. Android's own
+    start-up steps are skipped for it (new in os-tiles-3).
   - Chat: the chatbot, full screen (TinyTalk 2, or Tiny 2.1 without its
     file).
   The iOS app no longer lists Linux: each OS has its own tile. Linux is
@@ -62,7 +63,10 @@ What to check on the iPod
      home first. Photos at about 10 s, 30 s, 1, 2 and 3 minutes help.
      First try with an empty file Android/noboost (342 MHz: one thing
      changed at a time), then again without it (684 MHz).
-  4. Sailfish tile: Sailfish starts (if Sailfish/sailfish.sqfs is there).
+  4. Sailfish tile: Sailfish starts (if Sailfish/sailfish.sqfs is there;
+     the real Jolla one comes with the kit sfos-real-extra-2, copied
+     after this one). The status lines at the bottom say "Sailfish OS
+     1.1.6 starting" and go away a minute after its home screen is up.
   5. Chat tile: the chatbot, full screen; the first lines should say
      "TinyTalk 2 ready". Ask "what sound does a dog make?" and note how
      long the answer takes (a photo of the timing line in [brackets]).
