@@ -1,6 +1,36 @@
-OS tiles kit (os-tiles-6)
+OS tiles kit (os-tiles-7)
 
-New since os-tiles-5 (after the third iPod test, 3 Dec)
+New since os-tiles-6 (after the fourth iPod test, 3 Dec)
+  - On the iPod the status lines at the bottom of the screen have never
+    appeared, not even before Android starts (the bars seen at the start
+    are the iPod's own loading bar). In the emulator they always do. Two
+    tools to find out why, and why Android stays black:
+    - Chat: type screen test. Nine coloured stripes fill the screen,
+      numbered 1 to 9 with their first row (0, 48, ... 384), a white line
+      on the first and last row, and five status lines at the bottom
+      ("STATUS LINE 1 (yellow)" to 5). A photo shows which parts of the
+      picture reach the screen. Any button ends it.
+    - Chat: type kernel. First, marked *, the lines that say how the
+      screen, the flash and the CPU started (whether the screen driver
+      that draws the status lines started at all), then the kernel's
+      last messages.
+    - An empty file named console in the iPod's Android folder keeps the
+      kernel's text on the screen while Android starts, Android's own log
+      lines included, instead of the black screen. Photos of the last
+      lines show where Android stops.
+  - 684 MHz is the default again (iOS on this iPod runs at 684 MHz
+    always). Every 684 MHz start since os-tiles-5 ran without a freeze on
+    the iPod; the freezes before had a flash-driver bug behind them that
+    os-tiles-5 fixed. An empty file Android/noboost keeps 342 MHz;
+    Android/boost684 is no longer needed (it does no harm).
+  - Chat's help says in plain words what each command does.
+  - Stage 1 can pass a renderer choice to Sailfish (an empty file
+    softpipe or llvmpipe in the iPod's Sailfish folder). Only softpipe
+    works so far: llvmpipe stops when an app opens (see sfos-real-extra-5),
+    so don't make that file.
+  Measured in the emulator only.
+
+Earlier (os-tiles-6, after the third iPod test, 3 Dec)
   - Android went to black pixels on the iPod with no status lines, while
     hold Home still worked. The status lines and the screen refresh can no
     longer be held up by a busy Android (they run at the same high
@@ -107,7 +137,7 @@ What it does
   then the kernel's and Android's log goes to the Mac over the dock cable
   at every start. To save it on the Mac, before tapping the tile, with the
   iPod on the dock cable:
-    sh ~/nano7-tests/os-tiles-6/mac/nano-usb-log.sh
+    sh ~/nano7-tests/os-tiles-7/mac/nano-usb-log.sh
   (it waits for the port; the log goes to ~/nano7-tests/usb-logs/; Ctrl-C
   stops). Take the usblog file away again afterwards.
 
@@ -119,22 +149,22 @@ Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
   cd ~/nano7/nano7kit-nabase
   ./start nabase backup                        (must end with NABASE_BACKUP_OK)
-  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh --check
-  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh  (last line OSTILES6_COPY_OK)
+  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh --check
+  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh  (last line OSTILES7_COPY_OK)
   diskutil eject /Volumes/IPOD
 
 Take it off again
-  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh --undo   (OSTILES6_UNDO_OK)
+  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh --undo   (OSTILES7_UNDO_OK)
   puts back exactly the files that were there before (saved in
-  ~/nano7-tests/ipod-originals/os-tiles-6/).
+  ~/nano7-tests/ipod-originals/os-tiles-7/).
 
 What to check on the iPod
-  1. Android tile, Android 2.3: when the screen goes black, the status
-     lines at the bottom should stay and keep changing. Photos of them at
-     30 s, 1, 2, 3 and 5 minutes (the line starting "top:" matters most).
-  2. The same with an empty file Android/nosound (Android without sound).
-     Take the file away afterwards.
-  3. Chat: one line at the top; type help for the commands.
+  1. Chat: type screen test, enter. One photo of the whole screen, then
+     any button. Type kernel, enter: a photo of the lines.
+  2. Android tile with an empty file Android/console: Android 2.3. The
+     text keeps going on the screen; photos of it every 30 s for 3 minutes,
+     and of the very last lines when it stops changing.
+  3. Sailfish (after sfos-real-extra-5): Settings shows names, no "!!".
   4. If the screen freezes: wait 30 s. If yellow and white lines appear at
      the bottom ("STOPPED: ..."), photograph them before the iPod restarts
      by itself (10 s). If nothing appears and Home does nothing: hold
