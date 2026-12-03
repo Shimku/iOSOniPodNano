@@ -1,0 +1,20 @@
+--- a/target/arm/tcg/translate.c	2026-12-03 15:29:28
++++ b/target/arm/tcg/translate.c	2026-12-03 15:29:28
+@@ -5015,6 +5015,17 @@
+         unallocated_encoding(s);
+         return true;
+     }
++    /*
++     * nano7: Rm equal to Rt or Rt2 is UNPREDICTABLE from ARMv7 on, and the
++     * iPod nano 7G's Cortex-A5 raises UNDEF for it (3 Dec 2026: Dalvik's
++     * "ldrd r0, r1, [r3, r1]" in Android 1.6 died of SIGILL on an iPod
++     * while QEMU ran it), so do the same here for ARMv7 cores.
++     */
++    if (arm_dc_feature(s, ARM_FEATURE_V7) &&
++        (a->rm == a->rt || a->rm == a->rt + 1)) {
++        unallocated_encoding(s);
++        return true;
++    }
+     addr = op_addr_rr_pre(s, a);
+ 
+     tmp = tcg_temp_new_i32();

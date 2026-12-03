@@ -40,8 +40,9 @@
  * (bit 0 0 -> 1) clears bit 1. Nothing waits for bit 1 to clear.
  * Model: registers read back what was written. Every 16.67 ms GPIO 14
  * goes low for 1 ms (falling edge -> pending). At each TE the enabled
- * windows are composited (window 0 opaque, window 1 over it with its
- * alpha); a changed composite is copied into the panel memory (GRAM), so
+ * windows are composited (window 0 over black with its pixels' alpha in
+ * ARGB8888, window 1 over it with its alpha); a changed composite is
+ * copied into the panel memory (GRAM), so
  * direct DSI drawing survives until the OS flips a new frame. GRAM goes to
  * nano7_ui.c (the QEMU console, rotation / zoom) at the TE after a change.
  * The DSI FIFOs always read empty; packets complete at once. With
@@ -155,7 +156,20 @@ static void lcd_window(Nano7LcdState *s, int w)
             uint32_t p = lcd_pixel(fmt, row + x * bpp);
             uint32_t *o = &s->comp[(dy + y) * NANO7_LCD_W + dx + x];
 
-            if (w == 0) {
+            if (w == 0 && fmt == 7) {
+                /* An iPod nano 7G showed window-0 ARGB8888 pixels with
+                 * alpha 0x00 as black and 0xff as their colour (3 Dec
+                 * 2026, Linux's status lines next to an app's); values
+                 * between are modelled as a blend over black (unchecked). */
+                unsigned a = ((p >> 24) * galpha + 127) / 255;
+                uint32_t out = 0;
+                int sh;
+
+                for (sh = 0; sh < 24; sh += 8) {
+                    out |= ((((p >> sh) & 0xff) * a + 127) / 255) << sh;
+                }
+                *o = out;
+            } else if (w == 0) {
                 *o = p & 0xffffff;
             } else {
                 unsigned a = ((p >> 24) * galpha + 127) / 255;

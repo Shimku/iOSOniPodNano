@@ -99,8 +99,10 @@ grep -q "CONFIG_NANO7" "$QEMU_DIR/configs/devices/arm-softmmu/default.mak" || \
 # QEMU source patches (machine/patches/, applied once; -R --dry-run detects
 # an already patched tree). darwin-poll-ns: sub-ms timers on hosts without
 # ppoll (macOS) - without it guest apps time out there (Session 66);
-# sdl-hidpi: the SDL window at native Retina density (exact integer zoom).
-for p in darwin-poll-ns sdl-hidpi; do
+# sdl-hidpi: the SDL window at native Retina density (exact integer zoom);
+# a5-ldrd-overlap: LDRD (register) with Rm = Rt or Rt2 is UNDEF, as on the
+# iPod's Cortex-A5 (Android 1.6's Dalvik died of SIGILL there, 3 Dec 2026).
+for p in darwin-poll-ns sdl-hidpi a5-ldrd-overlap; do
     pf="$HERE/machine/patches/$p.patch"
     if ! patch -d "$QEMU_DIR" -p1 -R --dry-run -s -f < "$pf" >/dev/null 2>&1; then
         echo "[build] applying $p.patch"
