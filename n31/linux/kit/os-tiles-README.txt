@@ -1,6 +1,19 @@
-OS tiles kit (os-tiles-5)
+OS tiles kit (os-tiles-6)
 
-New since os-tiles-4 (after the second iPod test, 2-3 Dec)
+New since os-tiles-5 (after the third iPod test, 3 Dec)
+  - Android went to black pixels on the iPod with no status lines, while
+    hold Home still worked. The status lines and the screen refresh can no
+    longer be held up by a busy Android (they run at the same high
+    priority as the Home check), and a new line shows the two programs that
+    used the most CPU in the last 3 seconds ("top: ..."). A photo of the
+    black screen now says what Android is doing.
+  - An empty file named nosound in the iPod's Android folder starts Android
+    without its sound (to see whether the sound path is what blocks it).
+  - Chat: one line at the top (model, credit, back key); "help" lists the
+    rest.
+  Measured in the emulator only; the iPod's results are what this kit is for.
+
+Earlier (os-tiles-5, after the second iPod test, 2-3 Dec)
   - Chat is several times faster. TinyTalk 2 did all its arithmetic in
     software (the program was built for a CPU without floating point), so
     on the iPod a short reply took 75 s, its first letter 33 s. It now
@@ -26,11 +39,6 @@ New since os-tiles-4 (after the second iPod test, 2-3 Dec)
     Checked in the emulator: the lockup restart is armed, reading the
     20 MB Chat model hit no flash time limit, and a crash made on purpose
     showed STOPPED on the screen, then restarted.
-  - Use this kit instead of os-tiles-4, with sfos-real-extra-4 (expects
-    this linux.bin). android-images-3's images work with it unchanged
-    (its copy step will say the linux.bin is not os-tiles-4's: that is
-    expected). Copy it over os-tiles-4; its --undo then puts os-tiles-4
-    back.
 
 Earlier (os-tiles-4, after the first iPod test, 2 Dec)
   - Chat starts again on an iPod that still has the Linux kit's story
@@ -99,7 +107,7 @@ What it does
   then the kernel's and Android's log goes to the Mac over the dock cable
   at every start. To save it on the Mac, before tapping the tile, with the
   iPod on the dock cable:
-    sh ~/nano7-tests/os-tiles-5/mac/nano-usb-log.sh
+    sh ~/nano7-tests/os-tiles-6/mac/nano-usb-log.sh
   (it waits for the port; the log goes to ~/nano7-tests/usb-logs/; Ctrl-C
   stops). Take the usblog file away again afterwards.
 
@@ -111,26 +119,23 @@ Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
   cd ~/nano7/nano7kit-nabase
   ./start nabase backup                        (must end with NABASE_BACKUP_OK)
-  sh ~/nano7-tests/os-tiles-5/copy-os-tiles.sh --check
-  sh ~/nano7-tests/os-tiles-5/copy-os-tiles.sh  (last line OSTILES5_COPY_OK)
+  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh --check
+  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh  (last line OSTILES6_COPY_OK)
   diskutil eject /Volumes/IPOD
 
 Take it off again
-  sh ~/nano7-tests/os-tiles-5/copy-os-tiles.sh --undo   (OSTILES5_UNDO_OK)
+  sh ~/nano7-tests/os-tiles-6/copy-os-tiles.sh --undo   (OSTILES6_UNDO_OK)
   puts back exactly the files that were there before (saved in
-  ~/nano7-tests/ipod-originals/os-tiles-5/).
+  ~/nano7-tests/ipod-originals/os-tiles-6/).
 
 What to check on the iPod
-  1. Chat tile: "TinyTalk 2 ready". Type what sound does a dog make, then
-     enter: a photo of the answer and its timing line in [brackets] (with
-     os-tiles-4: 16 letters in 75 s, first after 33 s). Then the red back
-     key: back to the iPod.
-  2. Android tile (the images from android-images-3), 2.3 then 1.6, with
-     the USB log on: photos at 10 s, 30 s, 1, 2, 3 and 5 minutes. Is there
-     small text at the bottom while the screen is black? Play (Menu),
-     Power (Back), Volume, Home (2.3). Hold Home 2 s to leave.
-  3. If the screen freezes: wait 30 s. If yellow and white lines appear at
+  1. Android tile, Android 2.3: when the screen goes black, the status
+     lines at the bottom should stay and keep changing. Photos of them at
+     30 s, 1, 2, 3 and 5 minutes (the line starting "top:" matters most).
+  2. The same with an empty file Android/nosound (Android without sound).
+     Take the file away afterwards.
+  3. Chat: one line at the top; type help for the commands.
+  4. If the screen freezes: wait 30 s. If yellow and white lines appear at
      the bottom ("STOPPED: ..."), photograph them before the iPod restarts
      by itself (10 s). If nothing appears and Home does nothing: hold
      Sleep/Wake and Home until the screen goes off (about 8 s), and say so.
-  Send the file from ~/nano7-tests/usb-logs/ as well.
