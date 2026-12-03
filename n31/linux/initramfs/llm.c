@@ -558,6 +558,125 @@ static int no_memory_page(const struct model *m, unsigned long avail_kb)
 	return r;
 }
 
+/*
+ * Diagnostics for the iPod, where there is no serial cable and the USB log
+ * sends nothing (3 Dec). Chat runs there, so it can show what the kernel
+ * says and how the screen behaves.
+ *
+ * "screen test": nine stripes of 48 panel rows each (red at rows 0-47 ...
+ * grey at 384-431), each with its first row number, a white line on rows 0
+ * and 431, and five status lines set at the same time (mach-nano7/lcd.c
+ * draws those over the panel's bottom 60 rows before every frame). A photo
+ * shows which rows reach the screen and whether the status lines do: on
+ * the iPod they have never been seen (3 Dec), in the emulator they always
+ * are. Any button or 60 s ends it.
+ */
+#define LCD_STATUS "/sys/module/nano7_lcd/parameters/status"
+static void put_status(const char *s)
+{
+	int fd = open(LCD_STATUS, O_WRONLY);
+
+	if (fd >= 0) {
+		if (write(fd, s, strlen(s)) < 0)
+			(void)0;
+		close(fd);
+	}
+}
+
+static void screen_test(void)
+{
+	static const uint32_t col[9] = { 0xffe53935u, 0xfffb8c00u, 0xfffdd835u, 0xff43a047u, 0xff00acc1u,
+					 0xff1e88e5u, 0xff8e24aau, 0xffd81b60u, 0xff9e9e9eu };
+	FILE *pf = fopen("/tmp/term.pid", "r");
+	char lab[16];
+	int bt;
+	unsigned long t0;
+
+	if (pf) {
+		if (fscanf(pf, "%d", &term_pid) != 1)
+			term_pid = 0;
+		fclose(pf);
+	}
+	if (ui_open() < 0) {
+		printf("screen test: /dev/fb0 is not the 240x432 32-bit panel\n");
+		return;
+	}
+	bt = ui_input("buttons");
+	term_signal(SIGUSR1);
+	usleep(100000);
+	for (int i = 0; i < 9; i++) {
+		ui_rect(i * 48, 0, 48, VH, col[i]);
+		snprintf(lab, sizeof(lab), "%d", i * 48);
+		ui_text(i * 48 + 4, 8, lab, 1, 0xff000000u, 0);
+		snprintf(lab, sizeof(lab), "%d", i + 1);
+		ui_text(i * 48 + 16, 104, lab, 2, 0xff000000u, 0);
+	}
+	ui_rect(0, 0, 1, VH, 0xffffffffu);
+	ui_rect(431, 0, 1, VH, 0xffffffffu);
+	ui_flush();
+	put_status("STATUS LINE 1 (yellow)|STATUS LINE 2|STATUS LINE 3|STATUS LINE 4|STATUS LINE 5");
+	if (con >= 0)
+		dprintf(con, "llm: screen test on\n");
+	t0 = ui_ms();
+	while (ui_ms() - t0 < 60000) {
+		struct pollfd p = { bt, POLLIN, 0 };
+		struct input_event e;
+
+		if (bt < 0) {
+			sleep(10);
+			break;
+		}
+		if (poll(&p, 1, 1000) <= 0)
+			continue;
+		if (read(bt, &e, sizeof(e)) == sizeof(e) && e.type == EV_KEY && e.value == 1)
+			break;
+	}
+	put_status("");
+	ui_rect(0, 0, VW, VH, 0xff000000u);
+	ui_flush();
+	term_signal(SIGUSR2);
+	printf("screen test done\n");
+	fflush(stdout);
+}
+
+/* "kernel": the kernel log's last lines (the buttons' and PMU's own
+ * lines left out), short enough for the screen */
+static void kernel_lines(int n)
+{
+	FILE *f = popen("dmesg 2>/dev/null", "r");
+	static char ring[24][56];
+	char l[512];
+	int k = 0, total = 0;
+
+	if (!f) {
+		printf("kernel: dmesg did not run\n");
+		return;
+	}
+	if (n > 24)
+		n = 24;
+	while (fgets(l, sizeof(l), f)) {
+		char *m = l;
+
+		if (strstr(l, "nano7-buttons") || strstr(l, "nano7 status"))
+			continue;
+		/* the time stamp, shortened to whole seconds */
+		char *e = *m == '[' ? strchr(m, ']') : NULL;
+
+		if (e)
+			snprintf(ring[k], sizeof(ring[k]), "%d %.48s", atoi(m + 1), e[1] == ' ' ? e + 2 : e + 1);
+		else
+			snprintf(ring[k], sizeof(ring[k]), "%.55s", m);
+		ring[k][strcspn(ring[k], "\n")] = 0;
+		k = (k + 1) % n;
+		total++;
+	}
+	pclose(f);
+	for (int i = 0; i < n && i < total; i++)
+		printf("%s\n", ring[(total >= n ? k + i : i) % n]);
+	if (con >= 0)
+		dprintf(con, "llm: kernel: %d lines shown\n", total < n ? total : n);
+}
+
 /* ---- the model ---- */
 static Tllm t;
 
@@ -1295,10 +1414,22 @@ chat_loop:
 		} else
 			say("%s", line);
 		if (!strcasecmp(line, "help")) {
-			printf("new chat: start again. tiny model: Tiny 2.1.\n"
-			       "talk model: TinyTalk 2. story model: stories.\n"
-			       "creativity 0 to 9 (Tiny 2.1). Leave: back key,\n"
-			       "Home, or hold Power 1 s.\n");
+			printf("new chat: forget this chat, start again.\n"
+			       "tiny model: Tiny 2.1, a toy with a few facts.\n"
+			       "talk model: back to TinyTalk 2.\n"
+			       "story model: type a beginning, it writes on.\n"
+			       "creativity 0 to 9: Tiny 2.1, 0 = surest words.\n"
+			       "kernel: the kernel's last messages.\n"
+			       "screen test: colour stripes for a photo.\n"
+			       "Leave: back key, Home, or hold Power 1 s.\n");
+			continue;
+		}
+		if (!strcasecmp(line, "kernel")) {
+			kernel_lines(18);
+			continue;
+		}
+		if (!strcasecmp(line, "screen test")) {
+			screen_test();
 			continue;
 		}
 		if (tt && tt_command(line))

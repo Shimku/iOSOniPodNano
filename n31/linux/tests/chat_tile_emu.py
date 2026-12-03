@@ -3,7 +3,7 @@
 the bundle's boot slot (tests/n7slot.py), the os-tiles linux.bin, TinyTalk
 2's file on the test flash volume at Apps/Data/TinyTalk/TINYTALK2.BIN.
 
-  tests/chat_tile_emu.py LINUX_BIN QEMU WORKDIR MODEL [--level off|bt] [--no-model] [--story FILE]... [--leave back]
+  tests/chat_tile_emu.py LINUX_BIN QEMU WORKDIR MODEL [--level off|bt] [--no-model] [--story FILE]... [--leave back] [--diag]
 
 --no-model: no file on the volume; Chat must use Tiny 2.1 (built in) instead
 and the memory step is skipped (Tiny 2.1 answers one question at a time).
@@ -11,6 +11,9 @@ and the memory step is skipped (Tiny 2.1 answers one question at a time).
 that had the Linux kit has tllm42M-4bit.bin there, 2 Dec); adds the
 "story" step.
 --leave back: leave with Chat's red back key instead of holding Home.
+--diag: also the iPod diagnostics: "kernel" prints the kernel's last lines,
+"screen test" draws nine coloured stripes and sets five status lines
+(checked in a screenshot: stripe colours, the yellow first status line).
 
   start:    PID 1 starts Chat alone (no Linux home)
   ready:    llm says "TinyTalk 2 ready" (it found and loaded the file)
@@ -33,6 +36,7 @@ BIN, Q, W, MODEL = (os.path.abspath(a) for a in sys.argv[1:5])
 LV = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "off"
 NOMODEL = "--no-model" in sys.argv
 LEAVE = sys.argv[sys.argv.index("--leave") + 1] if "--leave" in sys.argv else "home"
+DIAG = "--diag" in sys.argv
 STORIES = [os.path.abspath(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--story"]
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
@@ -180,6 +184,39 @@ try:
         m2 = ask(e, "and a cat", "03-second")
         step("memory", bool(m1 and m2) and int(m2.group(4)) > int(m1.group(4)),
              "tokens %s then %s" % (m1.group(4) if m1 else "?", m2.group(4) if m2 else "?"))
+    if DIAG:
+        start = len(e.text())
+        e.type("kernel")
+        e.tap(*KEYS["enter"])
+        mk = e.wait(r"llm: kernel: (\d+) lines shown", 30, start)
+        e.shot("04-kernel")
+        step("diag_kernel", bool(mk) and int(mk.group(1)) >= 5, "%s lines on the screen (shots/04-kernel.png)" % (mk.group(1) if mk else "no"))
+        start = len(e.text())
+        e.type("screen test")
+        e.tap(*KEYS["enter"])
+        on = e.wait(r"llm: screen test on", 30, start)
+        time.sleep(2)
+        from PIL import Image
+        ppm = os.path.join(W, "s.ppm")
+        e.cmd("screendump", filename=ppm)
+        im = Image.open(ppm).convert("RGB")
+        im.save(os.path.join(SHOTS, "05-screen-test.png"))
+        os.unlink(ppm)
+        w, h = im.size
+        # the screendump is the panel (240 x 432) or the panel turned (432 x 240)
+        at = (lambda row: im.getpixel((120, row))) if h > w else (lambda row: im.getpixel((row, 120)))
+        red, blue = at(24), at(264)
+        band = [at(r) for r in range(372, 384)] if h > w else []
+        yel = 0
+        for r in range(372, 384):
+            for c in range(0, 240, 2):
+                px = im.getpixel((c, r)) if h > w else im.getpixel((r, c))
+                if px[0] > 200 and 150 < px[1] < 240 and px[2] < 120:
+                    yel += 1
+        step("diag_screen", bool(on) and red[0] > 180 and red[2] < 100 and blue[2] > 180 and blue[0] < 100 and yel > 20,
+             "row 24 %s, row 264 %s, yellow status pixels %d" % (red, blue, yel))
+        e.key("spc")                              # Play ends the screen test
+        e.wait(r"screen test done", 20, start)
     if STORIES:
         start = len(e.text())
         e.type("story model")
