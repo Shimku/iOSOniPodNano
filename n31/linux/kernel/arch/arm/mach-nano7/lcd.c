@@ -26,6 +26,8 @@
 #include <linux/io.h>
 #include <linux/delay.h>
 #include <linux/font.h>
+#include <linux/kmsg_dump.h>
+#include <linux/panic.h>
 #include <linux/moduleparam.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
@@ -151,11 +153,16 @@ static void st_draw(struct nano7_lcd *p)
 	}
 }
 
+static bool lcd_in_panic;	/* no sleeping: the frame is sent from panic() */
+
 static void dsi_wait(struct nano7_lcd *p, u32 mask)
 {
 	u32 v;
 
-	readl_poll_timeout(p->host + 0x44, v, (v & mask) == mask, 50, 20000);
+	if (lcd_in_panic)
+		readl_poll_timeout_atomic(p->host + 0x44, v, (v & mask) == mask, 10, 20000);
+	else
+		readl_poll_timeout(p->host + 0x44, v, (v & mask) == mask, 50, 20000);
 }
 
 static void dsi_long(struct nano7_lcd *p, u32 w0, u32 w1)
@@ -167,12 +174,14 @@ static void dsi_long(struct nano7_lcd *p, u32 w0, u32 w1)
 	dsi_wait(p, 0x500000);
 }
 
-static void nano7_lcd_refresh(struct work_struct *w)
+/* one frame to the panel (from the refresh work, or from panic(): then no sleeping) */
+static void lcd_frame(struct nano7_lcd *p)
 {
-	struct nano7_lcd *p = container_of(to_delayed_work(w), struct nano7_lcd, work);
 	u32 v;
+	int busy = lcd_in_panic ? readl_poll_timeout_atomic(p->bridge + 0x8c, v, !(v & 3), 10, 30000)
+				: readl_poll_timeout(p->bridge + 0x8c, v, !(v & 3), 100, 30000);
 
-	if (readl_poll_timeout(p->bridge + 0x8c, v, !(v & 3), 100, 30000))
+	if (busy)
 		writel(0, p->bridge + 0x80);
 
 	st_draw(p);
@@ -190,10 +199,99 @@ static void nano7_lcd_refresh(struct work_struct *w)
 	dsi_long(p, 0x0100002b, 0x000000af);		/* rows 0..431 */
 	writel(0x00002c05, p->host + 0x34);		/* memory write start */
 	dsi_wait(p, 0x400000);
-	usleep_range(HOLD_US, HOLD_US + 1000);		/* the panel reads the frame */
+	if (lcd_in_panic)
+		mdelay(HOLD_US / 1000);
+	else
+		usleep_range(HOLD_US, HOLD_US + 1000);	/* the panel reads the frame */
 	writel(0, p->bridge + 0x80);
+}
+
+static void nano7_lcd_refresh(struct work_struct *w)
+{
+	struct nano7_lcd *p = container_of(to_delayed_work(w), struct nano7_lcd, work);
+
+	lcd_frame(p);
 	queue_delayed_work(lcd_wq, &p->work, 1);	/* next tick: a frame every 30-40 ms */
 }
+
+/*
+ * When the kernel panics (a soft lockup restarts the iPod this way, see
+ * android/kernel/android.config), the USB log cannot carry it any more (its
+ * sender is a program, and programs no longer run) and the screen stops
+ * being refreshed. So the panic's own words go on the screen, as the status
+ * lines, in one frame sent from here: what stopped, the lockup or fault
+ * line, and the PC and LR lines (where the CPU was). panic=10 then restarts
+ * the iPod 10 s later: time for a photo. The kernel's last lines (and the
+ * text console, where it is on) would draw over them, so they are drawn
+ * and sent again from panic_blink, about every 200 ms while it waits.
+ */
+static struct nano7_lcd *lcd_panic_p;
+
+static long lcd_panic_blink(int state)
+{
+	if (lcd_panic_p)
+		lcd_frame(lcd_panic_p);
+	return HOLD_US / 1000 + 5;	/* about the time the frame took, in ms */
+}
+
+static void st_pick(char *dst, const char *line, size_t len)
+{
+	size_t i = 0;
+
+	if (len && line[0] == '[') {	/* the time stamp */
+		const char *e = memchr(line, ']', len);
+
+		if (e) {
+			len -= e + 1 - line;
+			line = e + 1;
+			while (len && *line == ' ') {
+				line++;
+				len--;
+			}
+		}
+	}
+	for (; i < ST_COLS && i < len && line[i] != '\n'; i++)
+		dst[i] = (line[i] >= 32 && line[i] < 127) ? line[i] : '?';
+	dst[i] = 0;
+}
+
+static void lcd_panic_dump(struct kmsg_dumper *d, struct kmsg_dump_detail *detail)
+{
+	static char line[160];
+	char t[ST_LINES][ST_COLS + 1] = { };
+	struct nano7_lcd *p = lcd_panic_p;
+	struct kmsg_dump_iter it;
+	size_t len;
+	int k;
+
+	if (!p || detail->reason != KMSG_DUMP_PANIC)
+		return;
+	snprintf(t[0], sizeof(t[0]), "STOPPED: %s", detail->description ? detail->description : "panic");
+	kmsg_dump_rewind(&it);
+	while (kmsg_dump_get_line(&it, false, line, sizeof(line) - 1, &len)) {
+		line[len] = 0;
+		if (strstr(line, "soft lockup") || strstr(line, "Unable to handle") ||
+		    strstr(line, "Internal error") || strstr(line, "BUG:"))
+			st_pick(t[1], line, len);
+		else if (strstr(line, "PC is at "))
+			st_pick(t[2], line, len);
+		else if (strstr(line, "LR is at "))
+			st_pick(t[3], line, len);
+	}
+	/* st_text without the lock: panic() runs alone on this one CPU */
+	memcpy(st_text, t, sizeof(t));
+	st_n = ST_LINES;
+	lcd_in_panic = true;
+	for (k = 0; k < 2; k++)		/* twice, in case a frame was half sent */
+		lcd_frame(p);
+	if (!panic_blink)
+		panic_blink = lcd_panic_blink;
+}
+
+static struct kmsg_dumper lcd_dumper = {
+	.dump = lcd_panic_dump,
+	.max_reason = KMSG_DUMP_PANIC,
+};
 
 static int nano7_lcd_probe(struct platform_device *pdev)
 {
@@ -216,6 +314,8 @@ static int nano7_lcd_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&p->work, nano7_lcd_refresh);
 	platform_set_drvdata(pdev, p);
 	queue_delayed_work(lcd_wq, &p->work, 0);
+	lcd_panic_p = p;
+	kmsg_dump_register(&lcd_dumper);
 	dev_info(&pdev->dev, "panel refresh from 0x%08x\n", p->fb);
 	return 0;
 }

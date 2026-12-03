@@ -38,6 +38,7 @@
 #include <linux/highmem.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -150,19 +151,50 @@ static inline u32 fmc_r(struct nanda *n, u32 off)
 
 /* ---- FMC bus primitives (n31_nand.c) --------------------------------- */
 
-static int wait_any(struct nanda *n, u32 off, u32 mask, u32 us)
+/*
+ * Tight polls with a real time limit. readl_poll_timeout_atomic() with no
+ * delay counts its limit as one nanosecond a loop, and a loop here is an
+ * uncached register read: "100 ms" was about 10^11 loops, hours. With this
+ * kernel's no-preemption build and one CPU, a status bit that never came
+ * would stop everything else for good: the panel refresh, the hold-Home
+ * check (a frozen screen with Home doing nothing, as on an iPod, 2 Dec;
+ * not shown to be the cause). The clock is read every 64 loops; a timeout
+ * is named in the kernel log and the read fails (-EIO) instead.
+ */
+static unsigned int nanda_timeouts;
+
+static int fmc_poll(struct nanda *n, u32 off, u32 mask, u32 val, bool any, u32 us)
 {
+	ktime_t end = ktime_add_us(ktime_get(), us);
+	unsigned int i = 0;
 	u32 v;
 
-	return readl_poll_timeout_atomic(n->fmc + off, v, v & mask, 0, us);
+	for (;;) {
+		v = readl(n->fmc + off);
+		if (any ? (v & mask) != 0 : (v & mask) == val)
+			return 0;
+		if (!(++i & 63) && ktime_after(ktime_get(), end)) {
+			v = readl(n->fmc + off);	/* once more, after the limit */
+			if (any ? (v & mask) != 0 : (v & mask) == val)
+				return 0;
+			nanda_timeouts++;
+			pr_warn_ratelimited("nanda: FMC +%02x: no %s %08x after %u us (reads %08x; %u timeouts so far)\n",
+					    off, any ? "bit of" : "match for", any ? mask : val, us, v,
+					    nanda_timeouts);
+			return -ETIMEDOUT;
+		}
+		cpu_relax();
+	}
+}
+
+static int wait_any(struct nanda *n, u32 off, u32 mask, u32 us)
+{
+	return fmc_poll(n, off, mask, 0, true, us);
 }
 
 static int wait_eq(struct nanda *n, u32 off, u32 mask, u32 val, u32 us)
 {
-	u32 v;
-
-	return readl_poll_timeout_atomic(n->fmc + off, v, (v & mask) == val,
-					 0, us);
+	return fmc_poll(n, off, mask, val, false, us);
 }
 
 static int fmc_wt(struct nanda *n, u32 m)

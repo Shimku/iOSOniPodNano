@@ -9,6 +9,9 @@ a serial shell, and Chat's llm is run from it:
   speed:    letters and seconds of that reply (with --speed the emulator
             runs one instruction per nanosecond, so the seconds are guest
             instructions: an estimate for the iPod, not a measurement)
+  kernel:   the soft-lockup restart is armed (softlockup_panic 1, 10 s
+            threshold), hung-task reports at 120 s, and reading the 20 MB
+            model from flash timed out nowhere (no "nanda: FMC" lines)
   corrupt:  --corrupt: a damaged file on the volume is refused (CRC) and
             llm still answers with Tiny 2.1, no crash
   flash:    the flash file is unchanged afterwards
@@ -132,6 +135,10 @@ try:
         out = e.run("llm -T talk -c 0 -p 'what sound does a dog make?'", 1200) or []
         txt = "\n".join(out)
         m = re.search(r"\[(\d+) letters in ([0-9.]+) s; first after ([0-9.]+) s", txt)
+        k = e.run("cat /proc/sys/kernel/softlockup_panic /proc/sys/kernel/watchdog_thresh "
+                  "/proc/sys/kernel/hung_task_timeout_secs; dmesg | grep -c 'nanda: FMC'", 60) or []
+        k = [l.strip() for l in k if l.strip() and not l.startswith("~")][-4:]
+        step("kernel", k == ["1", "10", "120", "0"], "softlockup_panic, threshold, hung task s, flash timeouts: %s" % k)
         step("greedy_reply", "A dog says woof!" in txt, "reply: %r" % " ".join(l.strip() for l in out if "woof" in l or "dog" in l)[:80])
         if m:
             n, secs, first = int(m.group(1)), float(m.group(2)), float(m.group(3))
