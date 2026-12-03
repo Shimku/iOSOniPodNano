@@ -639,14 +639,20 @@ static void screen_test(void)
 	fflush(stdout);
 }
 
-/* "kernel": the kernel log's last lines (the buttons' and PMU's own
- * lines left out), short enough for the screen */
+/* "kernel": first the lines that say how the screen, the flash and the CPU
+ * started (mach-nano7/lcd.c's "panel refresh from ...", simplefb, fb565,
+ * nanda, cpufreq, lockups; up to 6, from anywhere in the log), then the
+ * kernel log's last lines (the buttons' and PMU's own lines left out),
+ * short enough for the screen */
+static const char *const KEY_LINES[] = { "nano7-lcd", "panel refresh", "simple-framebuffer", "fb0:", "fb565",
+					 "nanda", "nano7-cpufreq", "soft lockup", "Kernel panic", NULL };
+
 static void kernel_lines(int n)
 {
 	FILE *f = popen("dmesg 2>/dev/null", "r");
-	static char ring[24][56];
+	static char ring[24][56], key[6][56];
 	char l[512];
-	int k = 0, total = 0;
+	int k = 0, total = 0, nk = 0;
 
 	if (!f) {
 		printf("kernel: dmesg did not run\n");
@@ -662,6 +668,14 @@ static void kernel_lines(int n)
 		/* the time stamp, shortened to whole seconds */
 		char *e = *m == '[' ? strchr(m, ']') : NULL;
 
+		for (int j = 0; KEY_LINES[j] && nk < 6; j++)
+			if (strstr(l, KEY_LINES[j])) {
+				snprintf(key[nk], sizeof(key[nk]), "%.55s", e ? (e[1] == ' ' ? e + 2 : e + 1) : m);
+				key[nk][strcspn(key[nk], "\n")] = 0;
+				nk++;
+				break;
+			}
+
 		if (e)
 			snprintf(ring[k], sizeof(ring[k]), "%d %.48s", atoi(m + 1), e[1] == ' ' ? e + 2 : e + 1);
 		else
@@ -671,6 +685,10 @@ static void kernel_lines(int n)
 		total++;
 	}
 	pclose(f);
+	for (int i = 0; i < nk; i++)
+		printf("* %s\n", key[i]);
+	if (nk)
+		printf("--\n");
 	for (int i = 0; i < n && i < total; i++)
 		printf("%s\n", ring[(total >= n ? k + i : i) % n]);
 	if (con >= 0)
@@ -1425,7 +1443,7 @@ chat_loop:
 			continue;
 		}
 		if (!strcasecmp(line, "kernel")) {
-			kernel_lines(18);
+			kernel_lines(12);
 			continue;
 		}
 		if (!strcasecmp(line, "screen test")) {
