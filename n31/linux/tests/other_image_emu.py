@@ -5,13 +5,13 @@ tile image (Nemo) on Nikita's iPod, started the way the tile starts it, in
 NanoEmu, on the os-tiles linux.bin. The image is made here: busybox and an
 /init that says it is up, then waits.
 
-  tests/other_image_emu.py LINUX_BIN QEMU WORKDIR [--boost]
+  tests/other_image_emu.py LINUX_BIN QEMU WORKDIR [--noboost]
 
   start:    PID 1 goes straight to Sailfish/sailfish.sqfs (no Linux home);
             stage 1 names it by its file name and its /init runs
-  cpu:      342 MHz unless asked for: the CPU line says how to ask (with
-            --boost the volume has Android/boost684 and stage 1 asks the
-            kernel for 684 MHz)
+  cpu:      684 MHz by default: stage 1 asks the kernel for it and the CPU
+            line says how to stay at 342 (with --noboost the volume has
+            Android/noboost and nothing is asked)
   status:   the start-up status lines leave the panel 60 s after the start
             (on the iPod they flickered over Nemo's screen, 2 Dec)
   back:     hold Home 2.5 s: the kernel restarts the iPod
@@ -21,7 +21,7 @@ Screenshots in WORKDIR/shots (status lines on, then after they went off).
 import hashlib, json, os, re, shutil, socket, subprocess, sys, time
 
 BIN, Q, W = (os.path.abspath(a) for a in sys.argv[1:4])
-BOOST = "--boost" in sys.argv
+NOBOOST = "--noboost" in sys.argv
 T = os.path.dirname(os.path.abspath(__file__))
 BB = os.path.join(os.path.dirname(os.path.dirname(T)), "..", "build", "linux", "busybox-1.37.0", "busybox")
 sys.path.insert(0, T)
@@ -29,7 +29,7 @@ import n7slot  # noqa: E402
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
-R = {"bin": BIN, "boost": BOOST, "steps": {}}
+R = {"bin": BIN, "noboost": NOBOOST, "steps": {}}
 fails = []
 
 
@@ -66,7 +66,7 @@ d = os.path.join(W, "vol")
 empty = os.path.join(W, "empty")
 open(empty, "w").close()
 subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", "40", "--add", img + "=Sailfish/sailfish.sqfs"]
-               + (["--add", empty + "=Android/boost684"] if BOOST else []), check=True, stdout=subprocess.DEVNULL)
+               + (["--add", empty + "=Android/noboost"] if NOBOOST else []), check=True, stdout=subprocess.DEVNULL)
 os.path.exists(os.path.join(d, "volume.img")) and os.unlink(os.path.join(d, "volume.img"))
 store = os.path.join(d, "store.bin")
 sha_before = hashlib.sha256(open(store, "rb").read()).hexdigest()
@@ -153,12 +153,12 @@ try:
     txt = e.text()
     step("start", bool(up) and "android-stage1: sailfish.sqfs from Sailfish/sailfish.sqfs" in txt
          and "launcher: ready" not in txt, "image's /init ran" if up else "no 'other-image: up'")
-    m = re.search(r"android-stage1: CPU (\d+) MHz \(([^)]*)\)", txt)
+    m = re.search(r"android-stage1: CPU (?:stays at )?(\d+) MHz \(([^)]*)\)", txt)
     asked = "nano7-cpufreq:" in txt.split("android-stage1: storage read-ahead")[-1]
-    if BOOST:
-        ok = bool(m) and m.group(2) == "Android/boost684" and asked
+    if NOBOOST:
+        ok = bool(m) and m.group(1) == "342" and m.group(2) == "Android/noboost" and not asked
     else:
-        ok = bool(m) and m.group(1) == "342" and "boost684" in m.group(2) and not asked
+        ok = bool(m) and "Android/noboost" in m.group(2) and asked
     step("cpu", ok, (m.group(0) if m else "no CPU line") + ("; kernel asked for 684 MHz" if asked else ""))
     # status lines: while on they are redrawn with the time every 3 s (the
     # band changes); after "status lines off" nothing draws there any more

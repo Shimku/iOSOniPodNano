@@ -71,24 +71,24 @@ echo 50 > /proc/sys/vm/vfs_cache_pressure
 echo 0 > /proc/sys/vm/watermark_boost_factor 2>/dev/null
 say "storage read-ahead ${RA} KB, swappiness $(cat /proc/sys/vm/swappiness)"
 # CPU: Linux starts at the clock RetailOS left (342 MHz); the iOS port runs
-# the same iPod at 684 MHz (its switch, in kernel/.../nano7-cpufreq.c).
-# 342 MHz unless asked for: an empty file Android/boost684 on the iPod (made
-# in Finder; for the Sailfish tile too) or android.boost=1. It was on by
-# default until 2 Dec: the first starts on a real iPod at 684 MHz froze
-# (Android 1.6 black, hold Home did nothing; Nemo after a few minutes). Not
-# known yet whether the switch is why; until it is, 342 MHz (the clock the
-# iPod's own software leaves) stays the default. Android/noboost still
-# keeps 342.
+# the same iPod at 684 MHz at every start (its switch, in
+# kernel/.../nano7-cpufreq.c). 684 MHz by default again (3 Dec): from 2 to
+# 3 Dec it was off, after the first iPod starts at 684 MHz froze; but a
+# start at 342 MHz froze the same way, the flash driver could spin for good
+# (fixed since os-tiles-5), and after that fix every start at 684 MHz on
+# the iPod ran without a freeze (Android 2.3 three times, Sailfish once).
+# An empty file Android/noboost on the iPod (made in Finder; for the
+# Sailfish tile too) or android.boost=0 keeps 342 MHz. Android/boost684 is
+# no longer needed.
 BOOST=/sys/module/nano7_cpufreq/parameters/ios_boost
 # The clock is read from the register (cpuinfo_cur_freq): ios_boost switches
 # it directly, so scaling_cur_freq (cpufreq's own record) would still say 342.
 cpu_mhz() { echo $(($(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null || echo 0) / 1000)); }
-if [ ! -e /mnt/ipod/Android/noboost ] && [ "$(arg android.boost)" != 0 ] && \
-   { [ -e /mnt/ipod/Android/boost684 ] || [ "$(arg android.boost)" = 1 ]; } && [ -w $BOOST ]; then
+if [ -e /mnt/ipod/Android/noboost ] || [ "$(arg android.boost)" = 0 ]; then
+    say "CPU stays at $(cpu_mhz) MHz (Android/noboost)"
+elif [ -w $BOOST ]; then
     echo 1 > $BOOST
-    say "CPU $(cpu_mhz) MHz (Android/boost684)"
-else
-    say "CPU $(cpu_mhz) MHz (684: an empty file Android/boost684)"
+    say "CPU $(cpu_mhz) MHz (342: an empty file Android/noboost)"
 fi
 # Android images have init.rc at the top. Any other image (the Sailfish
 # tile's) gets the same start (the image, a RAM overlay, zram, the clock,
@@ -105,7 +105,13 @@ say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
 # 5.0 SurfaceFlinger finds no software EGL config for the 32-bit format
 # ("no suitable EGLConfig found"), libagl has RGB565 ones: swap the 32-bit fb0
 # for the RAM-backed RGB565 one (kernel/fb565_lite.c), which copies to it.
-case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2."*|"Android "[5-9]*|"Android 1"[0-9]*)
+# An empty file Android/console on the iPod keeps the kernel's text console
+# on the screen while Android starts (Android's log lines, logger_lite, are
+# in it), and no RGB565 framebuffer: whatever Android draws shows on the
+# 32-bit one, in wrong colours. For finding out on an iPod why Android's
+# screen stays black (3 Dec), where there is no serial cable.
+CONSOLE=; [ -e /mnt/ipod/Android/console ] && CONSOLE=1 && say "console kept on the screen (Android/console)"
+[ -z "$CONSOLE" ] && case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2."*|"Android "[5-9]*|"Android 1"[0-9]*)
     echo be00000.framebuffer > /sys/bus/platform/drivers/simple-framebuffer/unbind 2>/dev/null
     echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac
@@ -242,7 +248,7 @@ fi
 [ "$(arg android.stop)" = 1 ] && fail "android.stop=1"
 # kernel messages on the panel would draw over Android (4.0 does not set
 # KD_GRAPHICS): detach the framebuffer console, the serial console stays
-for v in /sys/class/vtconsole/vtcon*; do
+[ -z "$CONSOLE" ] && for v in /sys/class/vtconsole/vtcon*; do
     grep -q "frame buffer" $v/name 2>/dev/null && echo 0 > $v/bind
 done
 # SELinux images (research): 7.0's init prints nothing after ueventd, so a

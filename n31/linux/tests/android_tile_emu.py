@@ -38,10 +38,14 @@ QUICK = "--quick" in sys.argv
 ROWS = "--rows" in sys.argv
 SLOW_INSTALLD = "--slow-installd" in sys.argv   # stage 1 starts installd 12 s late (the 1.6 race)
 SLOW_SM = "--slow-sm" in sys.argv               # stage 1 starts servicemanager 8 s late (the binder race)
+# --ipod-file NAME (repeatable): an empty Android/NAME on the volume, as a person
+# makes one in Finder (console, nosound, boost684, noboost)
+IPOD_FILES = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--ipod-file"]
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
 import n7slot  # noqa: E402
-W = os.path.join(AOUT, "tile-test-%s-%s%s%s" % (REL, LV, "-slowinstalld" if SLOW_INSTALLD else "", "-slowsm" if SLOW_SM else ""))
+W = os.path.join(AOUT, "tile-test-%s-%s%s%s%s" % (REL, LV, "-slowinstalld" if SLOW_INSTALLD else "", "-slowsm" if SLOW_SM else "",
+                                               "".join("-" + f for f in IPOD_FILES)))
 SHOTS = os.path.join(W, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 CPU = "cortex-a7,neon=off,vfp-d32=off"
@@ -115,6 +119,10 @@ if SLOW_SM:
     empty = os.path.join(W, "test-slowsm")
     open(empty, "w").close()
     adds += ["--add", empty + "=Android/test-slowsm"]
+for f in IPOD_FILES:
+    empty = os.path.join(W, "ipod-file-" + f)
+    open(empty, "w").close()
+    adds += ["--add", empty + "=Android/" + f]
 subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)] + adds,
                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 os.unlink(os.path.join(d, "volume.img"))
@@ -225,7 +233,7 @@ class Emu:
         self.touch(y1, 239 - x1, False)
         time.sleep(0.8)
 
-    def key(self, k, hold=0.15):
+    def key(self, k, hold=0.3):   # 0.15 s presses were missed under load (garbled emulated PMU reads, 3 Dec)
         self.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": k}}}])
         time.sleep(hold)
         self.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": k}}}])
