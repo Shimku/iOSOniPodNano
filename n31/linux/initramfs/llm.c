@@ -191,6 +191,11 @@ static int open_tinytalk(unsigned long avail_kb, unsigned spare_kb)
 		return 0;
 	if (stat(TT_IPOD, &st))
 		return -1;
+	/* tinytalk-vfp.o uses VFP instructions (see the Makefile) */
+	if (!(getauxval(AT_HWCAP) & (1ul << 16))) {	/* asm/hwcap.h HWCAP_VFPv4 */
+		say("llm: TinyTalk 2 needs the CPU's VFPv4, which the kernel does not report: not loaded\n");
+		return -1;
+	}
 	/* the file, its k/v cache and buffers (about 4.3 MB) and the spare */
 	need_kb = (unsigned long)(st.st_size / 1024) + 4400;
 	if (need_kb + spare_kb > avail_kb) {

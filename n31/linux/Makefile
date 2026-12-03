@@ -218,9 +218,17 @@ $(OUT)/TINY.BIN: $(TINY21_BIN)
 	echo "$(TINY21_SHA256)  $(TINY21_BIN)" | sha256sum -c -
 	cp -f $(TINY21_BIN) $@
 
-$(OUT)/llm: initramfs/llm.c initramfs/tiny21.c initramfs/tiny21.h initramfs/tinytalk.c initramfs/tinytalk.h initramfs/ui.h $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
-	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< initramfs/tiny21.c initramfs/tinytalk.c \
-	  $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o -lm
+# TinyTalk 2 with the CPU's VFP for its float parts (as tllm-vfp.o; same
+# results, -ffp-contract=off). Built soft float, every multiply-add of its
+# 8-bit weights by float inputs was a library call: on the iPod (2 Dec) a
+# short reply took 75 s, its first letter 33 s. llm only opens TinyTalk 2
+# when the kernel reports VFPv4 (HWCAP), so a CPU without it never runs this.
+$(OUT)/tinytalk-vfp.o: initramfs/tinytalk.c initramfs/tinytalk.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -c -O2 -ffp-contract=off -Wall -Wextra $(TLLM_FLAGS_vfp) -Iinitramfs -o $@ $<
+
+$(OUT)/llm: initramfs/llm.c initramfs/tiny21.c initramfs/tiny21.h initramfs/tinytalk.h initramfs/ui.h $(OUT)/tinytalk-vfp.o $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o $(OUT)/font8x8.h $(SYSROOT)/lib/libc.a
+	SYSROOT=$(SYSROOT) CROSS=$(CROSS) $(UCC) -O2 -Wall -Wextra -I$(OUT)/tinyllm-emb4 -I$(OUT) -Iinitramfs -o $@ $< initramfs/tiny21.c \
+	  $(OUT)/tinytalk-vfp.o $(OUT)/tllm-plain.o $(OUT)/tllm-vfp.o $(OUT)/tllm-neon.o -lm
 	$(CROSS)strip $@
 
 # ---- Doom (doomgeneric + doom/doom_nano7.c) ----
