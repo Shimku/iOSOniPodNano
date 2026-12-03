@@ -7,7 +7,7 @@ In this folder (MIT, LICENSES/MIT-nano-parts.txt):
   claude/os-tiles, n31/linux/kit/ and n31/linux/android/.
 - mac/IMAGES-SHA256SUMS.txt: the check numbers of the images made with
   these same scripts for the emulator tests (only numbers, no image).
-- tiles-SHA256SUMS.txt: os-tiles-4's check numbers (its linux.bin).
+- tiles-SHA256SUMS.txt: os-tiles-5's check numbers (its linux.bin).
 
 Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
 - Google's Android SDK system images (Android SDK licence), each checked

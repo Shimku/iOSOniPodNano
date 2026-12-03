@@ -90,22 +90,53 @@ else
 fi
 command -v debugfs >/dev/null || { echo "missing: debugfs (brew install e2fsprogs)"; ok=0; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "python3 3.9 or later needed"; ok=0; }
-[ $ok = 1 ] || die "install what is missing, then run this again"
+[ $ok = 1 ] || die "install what is missing, then run this again (a Mac without Homebrew: sh mac/make-android-images.sh --build-tools)"
 echo "tools: python3 $(python3 -c 'import platform; print(platform.python_version())'), $(mksquashfs -version | head -n 1), $(debugfs -V 2>&1 | head -n 1)"
 [ "${1:-}" = --tools ] && { echo "ANDROID_TOOLS_OK"; exit 0; }
 
 RELS=${*:-1.6 2.2 2.3 4.0}
 mkdir -p "$OUT/iPod/Android" "$DL" || die "cannot make $OUT"
-# Google's zips from an earlier kit folder, so they are not downloaded again
-# (mkandroid.py still checks each one against Google's sha1): ANDROID_DL_FROM,
-# or the usual places of the first Android kit
-for old in "${ANDROID_DL_FROM:-}" "$KIT/../android-extra/dl" "$HOME/nano7-tests/android-extra/dl" \
-	"$HOME/Downloads/android-extra/dl" "$HOME/Desktop/android-extra/dl"; do
-	[ -n "$old" ] && [ -d "$old" ] || continue
-	for z in "$old"/*.zip; do
-		[ -f "$z" ] && [ ! -f "$DL/$(basename "$z")" ] && cp "$z" "$DL/" && echo "  reusing $(basename "$z") from $old"
-	done
+# Google's zips from an earlier kit folder, so they are not downloaded
+# again. mkandroid.py looks for them in dl/android-sdk/ (this script used to
+# put them in dl/, where they were not used: everything was downloaded
+# again; found on Nikita's Mac, 3 Dec). Where they may be: ANDROID_DL_FROM
+# (the folder, or its android-sdk/), else anywhere up to 7 levels down in
+# ~/nano7-tests, ~/Downloads, ~/Desktop (the first Android kit kept them in
+# android-extra/dl/android-sdk/). A copy is used only if its sha1 is the one
+# mkandroid.py has for it; mkandroid.py checks again.
+SDK="$DL/android-sdk"
+mkdir -p "$SDK" || die "cannot make $SDK"
+sha1_of() { shasum -a 1 "$1" | cut -d' ' -f1; }
+want_sha1() { sed -n "s/.*\"$1\", \"\([0-9a-f]\{40\}\)\".*/\1/p" "$HERE/mkandroid.py" | head -n 1; }
+zip_of() { sed -n "s/^    \"$1\": ([A-Z] + \"\([^\"]*\)\".*/\1/p" "$HERE/mkandroid.py"; }
+CAND="$DL/.candidates"
+for r in $RELS; do
+	z=$(zip_of "$r"); [ -n "$z" ] || continue
+	[ -f "$SDK/$z" ] && continue
+	[ -f "$DL/$z" ] && mv "$DL/$z" "$SDK/$z" && continue	# left in dl/ by the earlier script
+	w=$(want_sha1 "$z")
+	# candidates, one path a line (folder names may have spaces)
+	{
+		if [ -n "${ANDROID_DL_FROM:-}" ]; then
+			echo "$ANDROID_DL_FROM/$z"; echo "$ANDROID_DL_FROM/android-sdk/$z"
+		fi
+		if [ -n "${ANDROID_DL_SEARCH:-}" ]; then echo "$ANDROID_DL_SEARCH"
+		else printf '%s\n' "$HOME/nano7-tests" "$HOME/Downloads" "$HOME/Desktop"; fi |
+		while IFS= read -r root; do
+			[ -d "$root" ] && find "$root" -maxdepth 7 -type f -name "$z" 2>/dev/null
+		done
+	} > "$CAND"
+	while IFS= read -r f; do
+		case "$f" in "$KIT"/*) continue ;; esac
+		[ -f "$f" ] || continue
+		if [ "$(sha1_of "$f")" = "$w" ]; then
+			cp "$f" "$SDK/$z.part" && mv "$SDK/$z.part" "$SDK/$z" && echo "  reusing $z from $(dirname "$f")" && break
+		else
+			echo "  not using $f: its sha1 is not Google's"
+		fi
+	done < "$CAND"
 done
+rm -f "$CAND"
 for r in $RELS; do
 	case "$r" in 1.6|2.2|2.3|4.0|4.4) ;; *) die "release $r: one of 1.6 2.2 2.3 4.0 (4.4 also builds, it is very slow)";; esac
 	echo "== Android $r"
@@ -119,9 +150,10 @@ rmdir "$OUT/work" 2>/dev/null
 (cd "$OUT" && for f in iPod/Android/android-*.sqfs; do
 	[ -f "$f" ] && shasum -a 256 "$f"
 done) > "$OUT/BUILT-SHA256SUMS.txt"
+# (a line per tested build: Homebrew's mksquashfs and --build-tools' 4.6.1
+# write the same files differently, and both were tested)
 while read -r h f; do
-	ref=$(awk -v f="$f" '$2 == f { print $1 }' "$HERE/IMAGES-SHA256SUMS.txt")
-	if [ "$h" = "$ref" ]; then echo "  $f: the same file as the tested build"
+	if grep -q "^$h  $f\$" "$HERE/IMAGES-SHA256SUMS.txt"; then echo "  $f: the same file as the tested build"
 	else echo "  $f: differs from the tested build (made from the same checked Google file; say so when you send results)"; fi
 done < "$OUT/BUILT-SHA256SUMS.txt"
 du -sh "$OUT/iPod/Android"

@@ -1,10 +1,10 @@
-Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-3)
+Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-4)
 ================================================================================
 
 Only use this on your own iPod. Never on your friend's iPod.
 
 This puts a real, older Sailfish OS behind the Sailfish Home tile of the
-OS tiles kit (os-tiles-4): Jolla's own Sailfish OS 1.1.6.27 (2015)
+OS tiles kit (os-tiles-5): Jolla's own Sailfish OS 1.1.6.27 (2015)
 programs, running on the nano under Linux. You see Jolla's home screen
 (lipstick with the Jolla home, Silica look), its app launcher, its
 switcher with the clock and status icons, and Jolla Settings starts.
@@ -35,7 +35,7 @@ scripts and small parts (sfreal-nano.tar.xz, source in src/) and the
 open zlib/libpng rebuilt without NEON.
 
 EMULATOR RESULTS (measured in NanoEmu, 2 Dec 2026, six runs with
-os-tiles-3's linux.bin and one with os-tiles-4's, all passing; 56 MB
+os-tiles-3's linux.bin and one with os-tiles-5's, all passing; 56 MB
 compressed swap in RAM, tests/sfreal_tile_emu.py)
 - Tap the Sailfish tile: Linux goes straight to Sailfish (no Linux home).
   Jolla's compositor is up 5 to 35 s later (six runs); the home screen
@@ -85,7 +85,7 @@ KNOWN PROBLEMS
 WHAT IS IN THIS FOLDER
 - copy-sfos-real.sh: puts the image on the iPod as Sailfish/sailfish.sqfs
   (keeps a copy of any image that was there on the Mac), and --undo puts
-  that one back. Needs os-tiles-4 on the iPod first.
+  that one back. Needs os-tiles-5 on the iPod first.
 - mac/make-sfos-real-image.sh: makes the image on this Mac (mksfreal.py
   does the work; downloads 348 Jolla packages, about 113 MB, the first
   time; the image is about 170 MB).
@@ -95,7 +95,7 @@ WHAT IS IN THIS FOLDER
   src/build-open-libs.sh builds the programs in it again).
 - mac/IMAGE-SHA256SUMS.txt: the image the emulator tests used; the
   script says whether yours is the same file.
-- tiles-SHA256SUMS.txt: os-tiles-4's check numbers (its linux.bin).
+- tiles-SHA256SUMS.txt: os-tiles-5's check numbers (its linux.bin).
 - LICENSES/, SOURCES.txt, SHA256SUMS.txt.
 
 TO LEAVE SAILFISH
@@ -105,20 +105,24 @@ writes stays in memory.
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
     source ~/nano7/env.sh
-    cd ~/nano7-tests/sfos-real-extra-3
+    cd ~/nano7-tests/sfos-real-extra-4
     shasum -a 256 -c SHA256SUMS.txt
     sh mac/make-sfos-real-image.sh --tools
-If it says mksquashfs is missing: brew install squashfs, or
-sh mac/make-sfos-real-image.sh --build-tools
+If it says mksquashfs is missing: it also uses one that an android-images
+kit's --build-tools made (a folder next to this one), else
+sh mac/make-sfos-real-image.sh --build-tools, or with Homebrew
+brew install squashfs. Homebrew's mksquashfs and the 4.6.1 that
+--build-tools makes pack the same files differently; both images were
+tested, and both count as "the same file as the tested build".
 
 STEP 1: MAKE THE IMAGE (Mac, internet: 113 MB of downloads the first time)
     sh mac/make-sfos-real-image.sh
 It ends with SFOS_REAL_IMAGE_OK.
 
 STEP 2: COPY (iPod in Disk Mode, after a fresh backup)
-os-tiles-4 must already be on the iPod (its copy-os-tiles.sh). Then:
+os-tiles-5 must already be on the iPod (its copy-os-tiles.sh). Then:
     cd ~/nano7/nano7kit-nabase && ./start nabase backup     (ends NABASE_BACKUP_OK)
-    cd ~/nano7-tests/sfos-real-extra-3
+    cd ~/nano7-tests/sfos-real-extra-4
     sh copy-sfos-real.sh --check
     sh copy-sfos-real.sh
 It ends with SFOS_REAL_COPY_OK. Eject the iPod in Finder.

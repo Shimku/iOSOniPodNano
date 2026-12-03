@@ -28,7 +28,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 KIT=$(dirname "$HERE")
 OUT="$KIT/images"
 DL="$KIT/dl"
-for d in "$KIT/tools/bin" "$KIT/../sfos-extra/tools/bin" "$KIT/../android-extra/tools/bin" /usr/local/bin /opt/homebrew/bin; do
+# (the Android kits' --build-tools also make mksquashfs: android-images-*/tools/bin)
+for d in "$KIT/tools/bin" "$KIT/../sfos-extra/tools/bin" "$KIT/../android-extra/tools/bin" \
+	"$KIT"/../android-images-*/tools/bin /usr/local/bin /opt/homebrew/bin; do
 	[ -d "$d" ] && PATH="$PATH:$d"
 done
 PATH="$KIT/tools/bin:$PATH"
@@ -79,7 +81,7 @@ else
 	echo "missing: mksquashfs (brew install squashfs, or sh mac/make-sfos-real-image.sh --build-tools)"; ok=0
 fi
 python3 -c 'import sys, lzma; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || { echo "python3 3.9 or later with lzma needed"; ok=0; }
-[ $ok = 1 ] || die "install what is missing, then run this again"
+[ $ok = 1 ] || die "install what is missing, then run this again (a Mac without Homebrew: sh mac/make-sfos-real-image.sh --build-tools)"
 echo "tools: python3 $(python3 -c 'import platform; print(platform.python_version())'), $(mksquashfs -version | head -n 1)"
 [ "${1:-}" = --tools ] && { echo "SFOS_REAL_TOOLS_OK"; exit 0; }
 
@@ -92,8 +94,9 @@ MKSQUASHFS=$(command -v mksquashfs) python3 "$HERE/mksfreal.py" "$DL" "$OUT/iPod
 mv -f "$OUT/iPod/Sailfish/sailfish.sqfs.part" "$OUT/iPod/Sailfish/sailfish.sqfs" || die "move failed"
 (cd "$OUT" && shasum -a 256 iPod/Sailfish/sailfish.sqfs) > "$OUT/BUILT-SHA256SUMS.txt"
 h=$(cut -d' ' -f1 "$OUT/BUILT-SHA256SUMS.txt")
-ref=$(awk '$2 == "iPod/Sailfish/sailfish.sqfs" { print $1 }' "$HERE/IMAGE-SHA256SUMS.txt")
-if [ "$h" = "$ref" ]; then echo "  iPod/Sailfish/sailfish.sqfs: the same file as the tested build"
+# a line per tested build (Homebrew's mksquashfs and the 4.6.1 that
+# --build-tools makes pack the same files differently; both were tested)
+if grep -q "^$h  iPod/Sailfish/sailfish.sqfs\$" "$HERE/IMAGE-SHA256SUMS.txt"; then echo "  iPod/Sailfish/sailfish.sqfs: the same file as the tested build"
 else echo "  iPod/Sailfish/sailfish.sqfs: differs from the tested build (made from the same checked files; say so when you send results)"; fi
 du -sh "$OUT/iPod/Sailfish"
 echo "SFOS_REAL_IMAGE_OK: next, sh $KIT/copy-sfos-real.sh"

@@ -1,30 +1,21 @@
-nano7 kits 4 (2 Dec, after the first iPod test)
-==============================================
+@NAME@
+======
 
-One file, three folders. Use these instead of os-tiles-3,
-android-images-2 and sfos-real-extra-2.
-
-  os-tiles-4         the Home tiles (Android, Sailfish, Chat), linux.bin,
-                     Chat's TinyTalk 2. Copy this one first.
-  android-images-3   makes the Android images on this Mac (the ones tested
-                     in the emulator, Home key working in 2.2, 2.3, 4.0)
-                     and copies only the images.
-  sfos-real-extra-3  makes the real Jolla Sailfish OS 1.1.6 image on this
-                     Mac (downloads 113 MB from Jolla) and copies it. Until
-                     it is copied, the Sailfish tile starts the older Nemo
-                     image that is on the iPod now.
+One file, the kit folders: @FOLDERS@.
+The first, @TILES@, replaces @PREV@ (the Home tiles, linux.bin, Chat);
+copy it with its own copy-os-tiles.sh. Each folder's README.txt says
+what is new at the top, and how to copy it and take it off again.
 
 Chat's model file (19.7 MB) is not in this file: it is the same as in
-os-tiles-3, so it is copied from there (the check below makes sure):
+@PREV@, so it is copied from there (the check below makes sure):
 
   cd ~/nano7-tests
-  tar -xf nano7-kits-4.tar
-  mkdir -p os-tiles-4/iPod/Apps/Data/TinyTalk
-  cp os-tiles-3/iPod/Apps/Data/TinyTalk/TINYTALK2.BIN os-tiles-4/iPod/Apps/Data/TinyTalk/
-  for k in os-tiles-4 android-images-3 sfos-real-extra-3; do (cd $k && shasum -a 256 -c SHA256SUMS.txt | grep -v ': OK$'); done; echo UNPACK_DONE
+  tar -xf @NAME@.tar
+  mkdir -p @TILES@/iPod/Apps/Data/TinyTalk
+  cp @PREV@/iPod/Apps/Data/TinyTalk/TINYTALK2.BIN @TILES@/iPod/Apps/Data/TinyTalk/
+  for k in @FOLDERS@; do (cd $k && shasum -a 256 -c SHA256SUMS.txt | grep -v ': OK$'); done; echo UNPACK_DONE
 
-Nothing may print before UNPACK_DONE. Then each folder's README.txt.
+Nothing may print before UNPACK_DONE.
 
-What changed and why: os-tiles-4/README.txt, at the top.
 Every result in these READMEs is from the emulator (NanoEmu) unless it
 says iPod.
