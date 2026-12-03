@@ -22,7 +22,8 @@ Sailfish Home tile starts it, in NanoEmu, on the os-tiles linux.bin:
   always:   no SIGILL, no OOM kill, no kernel panic, flash file unchanged
 The screenshots (OUTDIR/shots) are for a person to look at.
 CPU: cortex-a7 with neon=off,vfp-d32=off (the iPod's Cortex-A5: VFPv4-D16,
-no NEON).
+no NEON). QEMU_EXTRA is added to QEMU's arguments (QEMU_EXTRA="-icount
+shift=2": about the iPod's speed).
 """
 import hashlib, json, os, re, socket, subprocess, sys, time
 
@@ -79,7 +80,7 @@ class Emu:
         self.p = subprocess.Popen(
             [Q, "-M", m, "-cpu", CPU, "-device", "loader,file=%s,addr=0x0a000000,force-raw=on" % bundle,
              "-device", "loader,file=%s/map.bin,addr=0x0be80000,force-raw=on" % d,
-             "-display", "none", "-qmp", "unix:%s,server,nowait" % self.qmp],
+             "-display", "none", "-qmp", "unix:%s,server,nowait" % self.qmp] + os.environ.get("QEMU_EXTRA", "").split(),
             cwd=W, env=env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         for _ in range(100):
             try:
@@ -166,7 +167,7 @@ def picture(path):
     """mean brightness of the panel above the status-line area, 0-255"""
     from PIL import Image, ImageStat
     a = Image.open(path).convert("L")
-    return ImageStat.Stat(a.crop((0, 0, a.size[0], a.size[1] - 48))).mean[0]
+    return ImageStat.Stat(a.crop((0, 0, a.size[0], a.size[1] - 60))).mean[0]
 
 
 def mem(e, tag):

@@ -36,6 +36,10 @@ static int fb565_thread(void *unused)
 {
 	int last_band = -1;
 
+	/* above Android's own threads (SurfaceFlinger runs at nice -8): what
+	 * Android draws still reaches the panel when something busy runs */
+	set_user_nice(current, -10);
+
 	while (!kthread_should_stop()) {
 		const u16 *src = (const u16 *)info->screen_buffer;
 		u32 x, y, w = info->var.xres, h = info->var.yres;

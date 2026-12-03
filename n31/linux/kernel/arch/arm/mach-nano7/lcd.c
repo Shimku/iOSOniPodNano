@@ -41,9 +41,12 @@
 #define H		432
 #define HOLD_US		20000
 
-/* the refresh has its own work queue with a thread kept for when memory is
- * short (WQ_MEM_RECLAIM), so the panel keeps showing what Linux draws (and
- * the status lines) while memory is low; same priority as before */
+/* the refresh has its own work queue: high priority (as the hold-Home
+ * poll), and a thread kept for when memory is short (WQ_MEM_RECLAIM), so
+ * the panel keeps showing what is drawn, and the status lines, while
+ * memory is low or something busy runs above the normal priority. On an
+ * iPod (3 Dec) Android's screen went black with no status lines while
+ * hold Home still worked: the Home poll had high priority, this did not. */
 static struct workqueue_struct *lcd_wq;
 
 struct nano7_lcd {
@@ -54,7 +57,7 @@ struct nano7_lcd {
 
 /*
  * Status lines at the bottom of the panel (Android start diagnostics).
- * Android's stage 1 writes up to 4 lines, separated by '|', to
+ * Android's stage 1 writes up to 5 lines, separated by '|', to
  * /sys/module/nano7_lcd/parameters/status; an empty string hides them.
  * They are drawn into the framebuffer just before each frame is sent, so
  * they stay on top of whatever Linux or Android draws. nano7_lcd_band is
@@ -62,7 +65,7 @@ struct nano7_lcd {
  */
 #undef MODULE_PARAM_PREFIX
 #define MODULE_PARAM_PREFIX "nano7_lcd."
-#define ST_LINES	4
+#define ST_LINES	5
 #define ST_COLS		40
 static DEFINE_SPINLOCK(st_lock);
 static char st_text[ST_LINES][ST_COLS + 1];
@@ -107,7 +110,7 @@ static int st_get(char *buf, const struct kernel_param *kp)
 
 static const struct kernel_param_ops st_ops = { .set = st_set, .get = st_get };
 module_param_cb(status, &st_ops, NULL, 0644);
-MODULE_PARM_DESC(status, "up to 4 status lines at the bottom of the panel, '|' between lines");
+MODULE_PARM_DESC(status, "up to 5 status lines at the bottom of the panel, '|' between lines");
 
 static void st_draw(struct nano7_lcd *p)
 {
@@ -308,7 +311,7 @@ static int nano7_lcd_probe(struct platform_device *pdev)
 	if (of_property_read_u32(pdev->dev.of_node, "apple,fb-address", &p->fb))
 		return -EINVAL;
 	p->fbv = ioremap_wc(p->fb, W * H * 4);	/* status lines only */
-	lcd_wq = alloc_workqueue("nano7-lcd", WQ_MEM_RECLAIM, 1);
+	lcd_wq = alloc_workqueue("nano7-lcd", WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);
 	if (!lcd_wq)
 		return -ENOMEM;
 	INIT_DELAYED_WORK(&p->work, nano7_lcd_refresh);

@@ -68,10 +68,10 @@ def changed(a, b, limit=4.0):
     """two screenshots differ (mean absolute pixel difference above limit)"""
     from PIL import Image, ImageChops, ImageStat
     try:
-        # the bottom 48 rows hold the start status lines (android-hw-diag),
+        # the bottom 60 rows hold the start status lines (android-hw-diag),
         # which go away 60 s after home: not part of Android's picture
         A, B = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
-        box = (0, 0, A.size[0], A.size[1] - 48)
+        box = (0, 0, A.size[0], A.size[1] - 60)
         d = ImageChops.difference(A.crop(box), B.crop(box))
         return sum(ImageStat.Stat(d).mean) / 3 > limit
     except Exception:

@@ -172,7 +172,11 @@ fi
 # ceiling -20 dB). 4.x loads the HAL for ro.hardware, which is not
 # "goldfish" here: the goldfish HAL (it only writes /dev/eac) is used as
 # the default one.
-if [ "$(arg android.sound)" != 0 ] && [ -x /bin/eacpipe ] && [ -e /dev/snd/pcmC0D0p ]; then
+# An empty file Android/nosound on the iPod starts Android without it (to
+# see whether the sound path is what keeps Android from starting there).
+if [ -e /mnt/ipod/Android/nosound ]; then
+    say "sound: off (Android/nosound)"
+elif [ "$(arg android.sound)" != 0 ] && [ -x /bin/eacpipe ] && [ -e /dev/snd/pcmC0D0p ]; then
     mkfifo -m 666 /newroot/eac && mkdir -p /ram/eacroot/dev && mount --bind /dev /ram/eacroot/dev && \
         printf '\non init\n    symlink /eac /dev/eac\n' >> /newroot/init.rc && \
         { /bin/eacpipe /newroot/eac /ram/eacroot </dev/null >/dev/console 2>&1 & } && say "sound: /dev/eac -> ALSA"
@@ -294,8 +298,12 @@ case "$REL" in "Android 2.2"*)
 esac
 # Diagnostics for a start on the iPod (no serial cable there): status lines
 # at the bottom of the panel, every 3 s, from a watcher left in the old root
-# (time, free memory, swap, flash read, the last log line), and the same
-# lines in the kernel log every 12 s. They go away 60 s after Android's
+# (time, free memory, swap, flash read, the two programs that used the most
+# CPU in those 3 s, the last log line), and the same lines in the kernel
+# log every 12 s. The watcher runs at nice -15 and the panel refresh at
+# high priority, so a busy Android cannot starve them (on an iPod, 3 Dec,
+# Android's screen went black with no status lines while hold Home, already
+# at high priority, still worked). They go away 60 s after Android's
 # home screen is up. android.status=0 turns them off. If the USB serial
 # console was on (Linux Settings), the whole kernel log (Android's log is
 # in it, logger_lite) keeps going to the computer during Android.
@@ -306,9 +314,29 @@ mount -t sysfs sysfs /ram/sys 2>/dev/null
 if [ "$(arg android.status)" != 0 ] && [ -w $ST ]; then
     cat > /ram/nano-status.sh <<'EOS'
 # cheap on purpose (Android is short of memory and CPU while it starts):
-# shell built-ins for /proc, two programs (dmesg, awk) a round, every 3 s
+# shell built-ins for /proc, three programs (dmesg, two awk) a round, every 3 s
 B=/ram/bin/busybox; ST=/ram/sys/module/nano7_lcd/parameters/status; P=/ram/proc
 REL=$1; MAX=${2:-1200}; t=0; home=0; n=0
+S=${REL%% (*}	# "Android 2.3.7", not "Android 2.3.7 (API 10, armeabi-v7a)": the time must fit
+TOP=/ram/nano-cpu.prev; : > $TOP; tl=0
+# the two biggest CPU users since the last round, from /proc/PID/stat
+# (utime + stime, fields 14 and 15; the name in brackets may have spaces)
+top() {
+    $B cat $P/[0-9]*/stat 2>/dev/null | $B awk -v prev=$TOP -v dt="$1" '
+        { l = $0; p = index(l, "("); q = 0
+            for (i = length(l); i > p; i--) if (substr(l, i, 1) == ")") { q = i; break }
+            if (!q) next
+            n = split(substr(l, q + 2), f, " "); if (n < 13) next
+            pid = substr(l, 1, p - 2); cur[pid] = f[12] + f[13]; nm[pid] = substr(substr(l, p + 1, q - p - 1), 1, 12) }
+        END { while ((getline x < prev) > 0) { split(x, a, " "); old[a[1]] = a[2] }
+            close(prev)
+            for (k in cur) { if (!(k in old)) continue; d = cur[k] - old[k]
+                if (d > b1) { b2 = b1; n2 = n1; b1 = d; n1 = nm[k] } else if (d > b2) { b2 = d; n2 = nm[k] } }
+            printf "" > prev; for (k in cur) print k, cur[k] > prev
+            if (dt < 1) dt = 1
+            if (b1) printf "top: %s %d%%", n1, b1 / dt; else printf "top: -"
+            if (b2) printf ", %s %d%%", n2, b2 / dt }'
+}
 read -r t0 r < $P/uptime; t0=${t0%%.*}
 read -r cpu < /ram/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null
 cpu=${cpu:+$((cpu / 1000)) MHz}; cpu=${cpu:-? MHz}
@@ -327,21 +355,22 @@ while [ $t -lt $MAX ]; do
         END { sub(/^\[[^]]*\] */, "", l); printf "%d|%s", o, substr(l, 1, 40) }')
     oom=${x%%|*}; last=${x#*|}
     if [ $home = 0 ] && [ -e $P/1/root/dev/.nano7-booted ]; then home=$t; fi
+    tp=$(top $((t - tl))); tl=$t
     if [ $home != 0 ]; then
-        l1="$REL: HOME at $home s (now $t s)"
+        l1="$S: HOME at $home s (now $t s)"
         [ $((t - home)) -ge 60 ] && { echo "" > $ST; echo "nano7 status: $l1, $m, flash $f, oom $oom" >&9; exit 0; }
     else
-        l1="$REL starting: $t s  CPU $cpu"
+        l1="$S: $t s  CPU $cpu"
     fi
-    echo "$l1|$m|flash $f  faults $pf  oom $oom|$last" > $ST
+    echo "$l1|$m  oom $oom|flash $f  faults $pf|$tp|$last" > $ST
     n=$((n + 1))
-    [ $((n % 4)) = 1 ] && echo "nano7 status: $l1, $m, flash $f, faults $pf, oom $oom" >&9
+    [ $((n % 4)) = 1 ] && echo "nano7 status: $l1, $m, flash $f, faults $pf, oom $oom, $tp" >&9
     $B sleep 3
     read -r t r < $P/uptime; t=$((${t%%.*} - t0))
 done
 # no home in time: take the lines away (before, the last ones stayed)
 echo "" > $ST
-echo "nano7 status: $REL: no home after $MAX s, status lines off" >&9
+echo "nano7 status: $S: no home after $MAX s, status lines off" >&9
 EOS
     # Android and images that say when they are up (nano-os.name, and they
     # write /dev/.nano7-booted: the real Sailfish image) keep the lines
@@ -350,7 +379,7 @@ EOS
     # time it redrew (the first Sailfish tile image, Nemo, on an iPod, 2 Dec):
     # 60 s for those.
     SMAX=1200; [ -z "$ANDROID" ] && [ ! -f /lower/nano-os.name ] && SMAX=60
-    ( exec /ram/bin/busybox sh /ram/nano-status.sh "$REL" $SMAX ) </dev/null >/dev/null 2>&1 9>/dev/kmsg &
+    ( exec /ram/bin/busybox nice -n -15 /ram/bin/busybox sh /ram/nano-status.sh "$REL" $SMAX ) </dev/null >/dev/null 2>&1 9>/dev/kmsg &
 fi
 # the USB serial console's log, if it was on (Linux Settings > USB serial):
 # the Linux programs that sent it were stopped, so send it from here

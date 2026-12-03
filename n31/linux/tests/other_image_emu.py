@@ -135,11 +135,11 @@ class Emu:
 
 
 def band(im):
-    """the status band's pixels (the panel's bottom 48 rows; the screendump
+    """the status band's pixels (the panel's bottom 60 rows; the screendump
     may be the panel turned to landscape, so both long edges)"""
     im = im.convert("L")
     w, h = im.size
-    boxes = [(0, h - 48, w, h)] if h > w else [(0, 0, 48, h), (w - 48, 0, w, h)]
+    boxes = [(0, h - 60, w, h)] if h > w else [(0, 0, 60, h), (w - 60, 0, w, h)]
     return [bytes(im.crop(x).getdata()) for x in boxes]
 
 

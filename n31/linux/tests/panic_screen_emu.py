@@ -109,10 +109,10 @@ class Emu:
 
 def band_info(im):
     """yellow (first status line) and white (the others) pixels in the
-    status band, the panel's bottom 48 rows (either long edge if the
+    status band, the panel's bottom 60 rows (either long edge if the
     screendump is the panel turned to landscape)"""
     w, h = im.size
-    boxes = [(0, h - 48, w, h)] if h > w else [(0, 0, 48, h), (w - 48, 0, w, h)]
+    boxes = [(0, h - 60, w, h)] if h > w else [(0, 0, 60, h), (w - 60, 0, w, h)]
     best = (0, 0)
     for b in boxes:
         px = list(im.crop(b).getdata())
