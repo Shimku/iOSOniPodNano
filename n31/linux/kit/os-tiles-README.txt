@@ -1,6 +1,43 @@
-OS tiles kit (os-tiles-7)
+OS tiles kit (os-tiles-8)
 
-New since os-tiles-6 (after the fourth iPod test, 3 Dec)
+New since os-tiles-7 (after the fifth iPod test, 3 Dec)
+  - Why Android was black on the iPod: the screen's pixels are 32 bits,
+    the top 8 bits are transparency, and the iPod's display controller
+    uses them. Everything the kernel drew (Android's whole picture, which
+    the kernel converts from 16 to 32 bits, and the status lines) had
+    transparency 0, which the iPod shows as black. Apps that draw for
+    themselves (Chat, Sailfish) write 0xff and showed. Chat's screen test
+    found it: the stripes showed, the status lines were a black bar. Now
+    every pixel the kernel writes is opaque.
+  - Android 4.0 drew its own 32-bit pixels, also with transparency 0 (on
+    the iPod it would have stayed black too); it now goes through the
+    same 16-bit conversion as every other release.
+  - The emulator ignored those 8 bits, so every test passed there; it now
+    shows transparent pixels black, as the iPod did. With it, os-tiles-7
+    shows exactly what the iPod showed (Android black while it runs, the
+    status lines black); os-tiles-8 passes.
+  - Why Android 1.6 never started on the iPod (found with Android/console
+    in the fifth test): Dalvik, which runs every Android app, died again
+    and again with "signal 4 (SIGILL)" at libdvm.so +0x12298. That is the
+    instruction "ldrd r0, r1, [r3, r1]" (a 64-bit load whose offset
+    register is also loaded into), which older ARM chips ran and the
+    iPod's Cortex-A5 refuses. The kernel now does it for the program
+    (armv5_ldrd, only that one case); the kernel log says so once, with
+    "armv5_ldrd: ... emulated". The emulator refuses it now too, as the
+    iPod did: with it, os-tiles-7 crashes exactly as the iPod showed
+    (same address), and os-tiles-8 reaches Android 1.6's home screen.
+    Android 2.2 needs it too (its Dalvik has the instruction elsewhere);
+    2.3 and 4.0 do not.
+  - Chat's screen test now takes its status lines away at the end (they
+    stayed as a black bar over the keyboard: an empty write to the kernel
+    is ignored, so it now writes a line break).
+  - Android/console only changes Android starts now (it also drew the
+    console over Sailfish). With it, Android draws straight into the
+    32-bit screen, so its own picture stays black (transparency 0); the
+    console text still shows. It is for reading the log lines only.
+  Measured in the emulator only.
+
+Earlier (os-tiles-7, after the fourth iPod test, 3 Dec)
   - On the iPod the status lines at the bottom of the screen have never
     appeared, not even before Android starts (the bars seen at the start
     are the iPod's own loading bar). In the emulator they always do. Two
