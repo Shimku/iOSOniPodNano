@@ -1,7 +1,7 @@
 Where everything in the image comes from
 
 Downloaded on the Mac at build time (not in this kit):
-- Jolla's Sailfish OS 1.1.6.27 binary packages (armv7hl and noarch), 348
+- Jolla's Sailfish OS 1.1.6.27 binary packages (armv7hl and noarch), 349
   of them, from https://releases.jolla.com/releases/1.1.6.27/jolla/armv7hl/
   (list, URLs and SHA-256: mac/rpms.lock; the licence of each package is
   the last column). Closed Jolla parts (Silica, lipstick-jolla-home,

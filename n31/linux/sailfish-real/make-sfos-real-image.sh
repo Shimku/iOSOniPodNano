@@ -87,6 +87,19 @@ echo "tools: python3 $(python3 -c 'import platform; print(platform.python_versio
 
 [ "$(sha256 "$HERE/sfreal-nano.tar.xz")" = "$(cut -d' ' -f1 "$HERE/sfreal-nano.sha256")" ] || die "sfreal-nano.tar.xz is damaged; copy the folder again"
 mkdir -p "$OUT/iPod/Sailfish" "$DL" || die "cannot make $OUT"
+# Jolla's packages that an earlier sfos-real-extra kit next to this one
+# downloaded are used again (mksfreal.py checks each against rpms.lock's
+# SHA-256 and downloads any that does not match)
+here_dl=$(cd "$DL" && pwd -P)
+n=0
+for old in "$KIT"/../sfos-real-extra-*/dl; do
+	[ -d "$old" ] && [ "$(cd "$old" && pwd -P)" != "$here_dl" ] || continue
+	for f in "$old"/*.rpm; do
+		[ -f "$f" ] && [ ! -f "$DL/${f##*/}" ] || continue
+		{ ln "$f" "$DL/" 2>/dev/null || cp "$f" "$DL/"; } && n=$((n + 1))
+	done
+done
+[ $n -gt 0 ] && echo "  reusing $n Jolla packages downloaded before"
 rm -f "$OUT/BUILT-SHA256SUMS.txt"
 echo "== Sailfish OS 1.1.6.27 image: about 113 MB of Jolla packages to download from releases.jolla.com the first time"
 MKSQUASHFS=$(command -v mksquashfs) python3 "$HERE/mksfreal.py" "$DL" "$OUT/iPod/Sailfish/sailfish.sqfs.part" \

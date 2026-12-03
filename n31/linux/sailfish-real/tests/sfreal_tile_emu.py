@@ -31,6 +31,8 @@ SQ, BIN, Q, W = (os.path.abspath(a) for a in sys.argv[1:5])
 opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 MINUTES = float(opt("--minutes", "8"))
 APP = "--no-app" not in sys.argv
+# --ipod-file NAME (repeatable): an empty Sailfish/NAME on the volume (softpipe, llvmpipe)
+IPOD_FILES = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--ipod-file"]
 L = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(L, "tests"))
 import n7slot  # noqa: E402
@@ -56,8 +58,13 @@ def step(k, ok, note=""):
 
 d = os.path.join(W, "vol")
 mb = int(os.path.getsize(SQ) / 1e6) + 40
+extra = []
+for f in IPOD_FILES:
+    os.makedirs(W, exist_ok=True)
+    open(os.path.join(W, "ipod-file-" + f), "w").close()
+    extra += ["--add", os.path.join(W, "ipod-file-" + f) + "=Sailfish/" + f]
 subprocess.run([sys.executable, os.path.join(L, "tests", "nand_store.py"), d, "--mb", str(mb),
-                "--add", SQ + "=Sailfish/sailfish.sqfs"], check=True, stdout=subprocess.DEVNULL,
+                "--add", SQ + "=Sailfish/sailfish.sqfs"] + extra, check=True, stdout=subprocess.DEVNULL,
                stderr=subprocess.DEVNULL)
 os.path.exists(os.path.join(d, "volume.img")) and os.unlink(os.path.join(d, "volume.img"))
 store = os.path.join(d, "store.bin")

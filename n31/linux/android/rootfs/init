@@ -120,6 +120,15 @@ esac
 case "$(cat /lower/android.release 2>/dev/null)" in "Android 4.4"*|"Android "[5-9]*|"Android 1"[0-9]*)
     mount -t tmpfs -o mode=0771 tmpfs /newroot/data && say "/data on tmpfs" ;;
 esac
+# Any other image: empty files named softpipe or llvmpipe next to it on the
+# iPod (Sailfish/softpipe, made in Finder) choose its software OpenGL
+# renderer; stage 1 leaves the choice in /.nano-gallium for its /init
+# (the Sailfish image can't see the iPod's disk).
+if [ -z "$ANDROID" ]; then
+    for g in softpipe llvmpipe; do
+        [ -e "/mnt/ipod/$(dirname "$IMG")/$g" ] && echo $g > /newroot/.nano-gallium && say "renderer: $g ($(dirname "$IMG")/$g)"
+    done
+fi
 # ---- Android only, from here to "end of Android only" ----
 if [ -n "$ANDROID" ]; then
 # the iPod's buttons for Android (the copy in this linux.bin wins over the

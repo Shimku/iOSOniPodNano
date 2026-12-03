@@ -68,6 +68,31 @@ DROP_DIRS = ("usr/src/", "usr/lib/debug/", "usr/include/", "usr/share/doc/", "us
              "usr/share/locale/", "usr/share/sounds/", "usr/share/gtk-doc/", "usr/share/ringtones/", "var/cache/", "var/lib/rpm/")
 KEEP_SERVICES = ("dconf", "settings", "NonGraphic")
 
+# Byte patches to open (MIT, LGPL) files, each checked: the file's SHA-256
+# before, the old bytes found exactly once, the new bytes the same length.
+# egl_gallium.so (mesa-llvmpipe 9.2.5, MIT) carries LLVM 3.3, whose ARM
+# triple parser gives a plain armv7 target "+v7,+neon,+db,+t2dsp,+t2xtpk":
+# llvmpipe's generated code then uses NEON and d16-d31, which the iPod's
+# Cortex-A5 (VFPv4-D16, no NEON) does not have, and lipstick died of SIGILL
+# (NanoEmu, neon=off,vfp-d32=off, 3 Dec). The patch gives LLVM what the CPU
+# has: v7, VFP3/VFP4 with 16 D registers, no NEON.
+PATCHES = {
+    "usr/lib/egl/egl_gallium.so": (
+        "4d4f76325dd1ed5beaf0da360baa935d125718c6fc29420d92d368b844b40ed7",
+        b"+v7,+neon,+db,+t2dsp,+t2xtpk\x00", b"+v7,+vfp3,+vfp4,+d16,+t2xtpk\x00"),
+}
+
+
+def patched(p, data):
+    if p not in PATCHES:
+        return data
+    want, old, new = PATCHES[p]
+    assert len(old) == len(new)
+    if hashlib.sha256(data).hexdigest() != want or data.count(old) != 1:
+        sys.exit("mksfreal: %s is not the file the patch was made for" % p)
+    log("patched %s: LLVM's armv7 features without NEON, 16 D registers" % p)
+    return data.replace(old, new)
+
 def place(name):
     """Where a file goes in the image, or None to leave it out (same rules as the emulator tests)."""
     n = name.lstrip("./")
@@ -119,7 +144,7 @@ def main():
                         continue
             else:
                 continue          # device nodes etc: /dev is devtmpfs at run time
-            files[p] = (ti, data)
+            files[p] = (ti, patched(p, data) if kind == 0o100000 else data)
         for ino, paths in links.items():   # hard links become plain copies
             src = next((q for q in paths if files.get(q) and files[q][1]), None)
             for q in paths:

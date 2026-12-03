@@ -41,8 +41,15 @@ export XDG_RUNTIME_DIR=/run/user/0
 dbus-daemon --session --fork --address=unix:path=/run/user/0/dbus/user_bus_socket 2>/dev/null || { mkdir -p /run/user/0/dbus; dbus-daemon --session --fork --address=unix:path=/run/user/0/dbus/user_bus_socket; }
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/dbus/user_bus_socket
 say "session bus up at $(up) s"
-# software OpenGL ES (mesa softpipe) on the framebuffer
-export EGL_PLATFORM=fbdev EGL_DRIVER=egl_gallium GALLIUM_DRIVER=${GALLIUM_DRIVER:-softpipe} EGL_FBDEV=/dev/fb0
+# software OpenGL ES (mesa) on the framebuffer. The renderer: an empty file
+# Sailfish/softpipe or Sailfish/llvmpipe on the iPod (stage 1 writes the
+# choice to /.nano-gallium), else NANO_GALLIUM_DEFAULT. llvmpipe compiles
+# its drawing code with LLVM (mksfreal.py patches its ARM features to the
+# Cortex-A5's: no NEON, 16 D registers); softpipe is slower and simpler.
+NANO_GALLIUM_DEFAULT=softpipe
+g=$(cat /.nano-gallium 2>/dev/null); g=${g:-$NANO_GALLIUM_DEFAULT}
+export EGL_PLATFORM=fbdev EGL_DRIVER=egl_gallium GALLIUM_DRIVER=${GALLIUM_DRIVER:-$g} EGL_FBDEV=/dev/fb0
+say "renderer: $GALLIUM_DRIVER"
 export QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_PHYSICAL_WIDTH=33 QT_QPA_EGLFS_PHYSICAL_HEIGHT=60 QT_QPA_EGLFS_HIDECURSOR=1
 export QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=${QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS:-}
 # Silica sizes windows from screen_rotation_angle (Jolla's vendor dconf db is not compiled here): 0 = the panel's own portrait
