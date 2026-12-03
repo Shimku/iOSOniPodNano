@@ -234,14 +234,11 @@ static void answer_tinytalk(const char *line)
 
 static void tt_banner(void)
 {
-	printf("\nTinyTalk 2: small talk. Type, then Play/Enter.\n"
-	       "It remembers this chat. new chat: start again.\n"
-	       "A tiny model: it often says it does not know.\n"
-	       "tiny model: Tiny 2.1. story model: stories.\n"
-	       "Leave: red back key or hold Power 1 s.\n"
-	       "TinyTalk 2 by TheREZOR, CC BY-NC-SA 4.0.\n");
-	if (tt)
-		say("llm: TinyTalk 2 ready (%d wide, %d layers, %d tokens, %s, %zu KB file + %zu KB work)\n",
+	/* one line on the screen (Nikita, 3 Dec: the six lines were too many);
+	 * the commands are behind "help", the details go to the log only */
+	printf("\nTinyTalk 2, TheREZOR, CC BY-NC-SA 4.0. Back key: exit\n");	/* under 54 columns */
+	if (tt && con >= 0)
+		dprintf(con, "llm: TinyTalk 2 ready (%d wide, %d layers, %d tokens, %s, %zu KB file + %zu KB work)\n",
 		    tinytalk_dim(tt), tinytalk_layers(tt), tinytalk_vocab(tt), TT_IPOD,
 		    (tinytalk_file_bytes(tt) + 1023) / 1024, (tinytalk_work_bytes(tt) + 1023) / 1024);
 	if (con >= 0)
@@ -304,16 +301,9 @@ static void answer_tiny21(const char *line)
 
 static void t21_banner(void)
 {
-	printf("\nTiny 2.1: a tiny toy. Type a question, then Play/Enter.\n"
-	       "It answers a short list of facts (places, animals, sums,\n"
-	       "words, jokes). Outside that list it makes answers up.\n"
-	       "Creativity %d (%s). Type: creativity 0 to 9\n"
-	       "Stories: type story model. Leave: red back key\n"
-	       "or hold Power 1 s.\n",
-	       t21_creativity, t21_creativity == 0 ? "surest answers" : "more varied wording");
-	say("llm: Tiny 2.1 is a tiny toy that makes answers up outside its facts\n");
-	if (t21)
-		say("llm: Tiny 2.1 ready (%d wide, %d layers, %s, %zu KB file + %zu KB work)\n",
+	printf("\nTiny 2.1, a tiny toy: makes answers up. Back: exit\n");
+	if (t21 && con >= 0)
+		dprintf(con, "llm: Tiny 2.1 ready (%d wide, %d layers, %s, %zu KB file + %zu KB work)\n",
 		    tiny21_dim(t21), tiny21_layers(t21), t21_path,
 		    (tiny21_file_bytes(t21) + 1023) / 1024,
 		    (tiny21_work_bytes(t21) + 1023) / 1024);
@@ -1304,6 +1294,13 @@ chat_loop:
 			fresh_line = 1;
 		} else
 			say("%s", line);
+		if (!strcasecmp(line, "help")) {
+			printf("new chat: start again. tiny model: Tiny 2.1.\n"
+			       "talk model: TinyTalk 2. story model: stories.\n"
+			       "creativity 0 to 9 (Tiny 2.1). Leave: back key,\n"
+			       "Home, or hold Power 1 s.\n");
+			continue;
+		}
 		if (tt && tt_command(line))
 			continue;
 		if (tt_mode && (!strcasecmp(line, "tiny model") || !strcasecmp(line, "tiny 2.1") ||
