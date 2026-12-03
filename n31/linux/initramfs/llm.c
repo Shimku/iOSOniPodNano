@@ -572,10 +572,14 @@ static int no_memory_page(const struct model *m, unsigned long avail_kb)
  * are. Any button or 60 s ends it.
  */
 #define LCD_STATUS "/sys/module/nano7_lcd/parameters/status"
+/* "" clears the lines; sysfs drops a write of 0 bytes, so it goes as "\n"
+ * (on an iPod, 3 Dec 2026, the lines stayed after the screen test) */
 static void put_status(const char *s)
 {
 	int fd = open(LCD_STATUS, O_WRONLY);
 
+	if (!*s)
+		s = "\n";
 	if (fd >= 0) {
 		if (write(fd, s, strlen(s)) < 0)
 			(void)0;

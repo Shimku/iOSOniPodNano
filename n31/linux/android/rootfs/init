@@ -101,17 +101,21 @@ REL=${REL:-${IMG##*/}}
 say "$REL from $IMG, $(grep MemTotal /proc/meminfo | tr -s ' ')"
 say "free before Android: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
 # Android 1.x-2.2 draw RGB565 whatever the panel format; 2.3 gralloc
-# writes RGBX (red/blue swapped on this x8r8g8b8 panel) and does 565 fine;
+# writes RGBX (red/blue swapped on this a8r8g8b8 panel) and does 565 fine;
+# 4.x draws 32-bit pixels whose alpha byte is 0, which the iPod's LCD
+# controller shows as black (it uses the alpha; NanoEmu now does too);
 # 5.0 SurfaceFlinger finds no software EGL config for the 32-bit format
-# ("no suitable EGLConfig found"), libagl has RGB565 ones: swap the 32-bit fb0
-# for the RAM-backed RGB565 one (kernel/fb565_lite.c), which copies to it.
+# ("no suitable EGLConfig found"), libagl has RGB565 ones: for every release
+# swap the 32-bit fb0 for the RAM-backed RGB565 one (kernel/fb565_lite.c),
+# which copies to it with alpha 0xff.
 # An empty file Android/console on the iPod keeps the kernel's text console
 # on the screen while Android starts (Android's log lines, logger_lite, are
 # in it), and no RGB565 framebuffer: whatever Android draws shows on the
 # 32-bit one, in wrong colours. For finding out on an iPod why Android's
-# screen stays black (3 Dec), where there is no serial cable.
-CONSOLE=; [ -e /mnt/ipod/Android/console ] && CONSOLE=1 && say "console kept on the screen (Android/console)"
-[ -z "$CONSOLE" ] && case "$(cat /lower/android.release 2>/dev/null)" in "Android 1."*|"Android 2."*|"Android "[5-9]*|"Android 1"[0-9]*)
+# screen stays black (3 Dec), where there is no serial cable. Android images
+# only (it once drew the console over Sailfish).
+CONSOLE=; [ -n "$ANDROID" ] && [ -e /mnt/ipod/Android/console ] && CONSOLE=1 && say "console kept on the screen (Android/console)"
+[ -z "$CONSOLE" ] && case "$(cat /lower/android.release 2>/dev/null)" in "Android "*)
     echo be00000.framebuffer > /sys/bus/platform/drivers/simple-framebuffer/unbind 2>/dev/null
     echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac

@@ -62,6 +62,8 @@ struct nano7_lcd {
  * They are drawn into the framebuffer just before each frame is sent, so
  * they stay on top of whatever Linux or Android draws. nano7_lcd_band is
  * the height in pixels they take (fb565_lite leaves those rows alone).
+ * Pixels are a8r8g8b8 and the LCD controller uses the alpha byte (0 shows
+ * black on the iPod, 3 Dec 2026), so they are written opaque.
  */
 #undef MODULE_PARAM_PREFIX
 #define MODULE_PARAM_PREFIX "nano7_lcd."
@@ -143,12 +145,12 @@ static void st_draw(struct nano7_lcd *p)
 			for (x = 0; x < W; x++) {
 				int col = x / font->width, cx = x % font->width;
 				u8 ch = col < ST_COLS ? (u8)t[i][col] : 0;
-				u32 px = 0x00101010;
+				u32 px = 0xff101010;
 
 				if (r < font->height && ch > 32) {
 					g = (const u8 *)font->data + ch * font->height;
 					if (g[r] & (0x80 >> cx))
-						px = i ? 0x00ffffff : 0x00ffd040;
+						px = i ? 0xffffffff : 0xffffd040;
 				}
 				writel_relaxed(px, row + x);
 			}

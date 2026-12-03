@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * RGB565 fb0 for Android 1.5 to 2.2, whose SurfaceFlinger / gralloc
- * draw 16-bit pixels, in front of the nano's 32-bit (x8r8g8b8)
- * simple-framebuffer. Off until "1" is written to
+ * draw 16-bit pixels, in front of the nano's 32-bit (a8r8g8b8)
+ * simple-framebuffer. The top byte is alpha and the LCD controller uses
+ * it: written as 0 the pixel shows black on the iPod (3 Dec 2026, Chat's
+ * screen test; NanoEmu ignored it then), so every pixel gets 0xff. Off until "1" is written to
  * /sys/module/fb565_lite/parameters/enable (Android stage 1 does it for
  * those releases after unbinding simple-framebuffer, so this becomes fb0).
  * The 16-bit buffer is ordinary RAM; a kernel thread converts it to the
@@ -64,7 +66,8 @@ static int fb565_thread(void *unused)
 				u32 p = src[y * w + x];
 				u32 r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
 
-				writel_relaxed(((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2), d + x);
+				writel_relaxed(0xff000000 | ((r << 3 | r >> 2) << 16) |
+					       ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2), d + x);
 			}
 		}
 		schedule_timeout_idle(msecs_to_jiffies(33));
