@@ -9,6 +9,11 @@
  *
  * Holding Home for 2 seconds restarts the iPod (watchdog), whatever Linux
  * is doing, like nanort's way back to the iPod software.
+ *
+ * At start it also sets the clock from the PMU's real-time clock, read as
+ * the iOS port's N31PMU.cpp syncRTC() does: a 1 Hz counter in registers
+ * 0x40-0x43 plus the offset the iPod software keeps in 0x74-0x77 (both
+ * little-endian) is Unix time, UTC. Only read, never written.
  */
 #include <linux/delay.h>
 #include <linux/input.h>
@@ -19,6 +24,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
+#include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
 #include "nano7-pmu.h"
@@ -335,6 +341,35 @@ bool nano7_pmu_set_verify(u8 reg, u8 val)
 }
 EXPORT_SYMBOL_GPL(nano7_pmu_set_verify);
 
+/* the clock from the PMU (see the top). Reading 0x40 latches the counter's
+ * four bytes (NanoEmu's model of the PMU, from the iPod software). Below
+ * 2017 the PMU clock was never set: the clock is left as it is. */
+static void nano7_btn_set_clock(struct nano7_btn *b, struct device *dev)
+{
+	static const u8 regs[8] = { 0x40, 0x41, 0x42, 0x43, 0x74, 0x75, 0x76, 0x77 };
+	struct timespec64 ts = { 0 };
+	u8 v[8];
+	u32 cnt, off;
+	int i;
+
+	for (i = 0; i < 8; i++)
+		if (!pmu_read(b, regs[i], &v[i], 1)) {
+			dev_info(dev, "clock: PMU register %02x unreadable, clock not set\n", regs[i]);
+			return;
+		}
+	cnt = v[0] | v[1] << 8 | v[2] << 16 | (u32)v[3] << 24;
+	off = v[4] | v[5] << 8 | v[6] << 16 | (u32)v[7] << 24;
+	ts.tv_sec = (u32)(cnt + off);
+	if (ts.tv_sec < 1500000000) {
+		dev_info(dev, "clock: PMU says %lld (counter %u + offset %u), never set: clock not set\n",
+			 (long long)ts.tv_sec, cnt, off);
+		return;
+	}
+	if (do_settimeofday64(&ts))
+		return;
+	dev_info(dev, "clock: %ptTs UTC from the PMU\n", &ts.tv_sec);
+}
+
 static int nano7_btn_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -381,6 +416,7 @@ static int nano7_btn_probe(struct platform_device *pdev)
 		b->r7_idle = r[0];
 		b->r8_idle = r[1];
 	}
+	nano7_btn_set_clock(b, dev);
 
 	b->input = devm_input_allocate_device(dev);
 	if (!b->input)
