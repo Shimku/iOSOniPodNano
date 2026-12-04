@@ -44,7 +44,7 @@ $(SKOUT)/arch/arm/boot/zImage: $(SKOUT)/.config $(wildcard kernel/arch/arm/mach-
 	python3 tools/check_nand_ro.py kernel/arch/arm/mach-nano7/nand.c
 	cp -r kernel/arch $(AKSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(AKSRC)/arch/arm/mach-nano7/
-	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c $(AKSRC)/drivers/android/
+	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c android/kernel/lowmemorykiller.c $(AKSRC)/drivers/android/
 	$(SKMAKE) zImage
 	python3 tools/check_usb_gadget.py $(SKOUT)/.config
 

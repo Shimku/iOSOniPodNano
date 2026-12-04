@@ -18,8 +18,8 @@ TILE_ARGS ?= logger_lite.min=4
 REL     ?= 2.3
 
 $(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch android/kernel/0005-binder-wait-for-context-manager.patch \
-  android/kernel/0006-android-armv5-ldrd.patch \
-  android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c
+  android/kernel/0006-android-armv5-ldrd.patch android/kernel/0007-android-low-memory-killer.patch \
+  android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c android/kernel/lowmemorykiller.c
 	mkdir -p $(AOUT)
 	rm -rf $(AKSRC) && tar -C $(AOUT) -xf $(DL)/linux-$(LINUX_VER).tar.xz
 	cp -r kernel/arch $(AKSRC)/
@@ -30,7 +30,8 @@ $(AOUT)/.src: $(OUT)/.src-linux android/kernel/0004-android-binder32-shims.patch
 	patch -s -d $(AKSRC) -p1 < android/kernel/0004-android-binder32-shims.patch
 	patch -s -d $(AKSRC) -p1 < android/kernel/0005-binder-wait-for-context-manager.patch
 	patch -s -d $(AKSRC) -p1 < android/kernel/0006-android-armv5-ldrd.patch
-	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c $(AKSRC)/drivers/android/
+	patch -s -d $(AKSRC) -p1 < android/kernel/0007-android-low-memory-killer.patch
+	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c android/kernel/lowmemorykiller.c $(AKSRC)/drivers/android/
 	touch $@
 
 $(AOUT)/initramfs.list: android/rootfs/files.list android/rootfs/init $(BBSRC)/busybox
@@ -48,7 +49,7 @@ $(AKOUT)/.config: $(AOUT)/.src kernel/nano7.config android/kernel/android.config
 $(AKOUT)/arch/arm/boot/zImage: $(AKOUT)/.config $(wildcard kernel/arch/arm/mach-nano7/* android/kernel/*) $(AOUT)/initramfs.list
 	python3 tools/check_nand_ro.py kernel/arch/arm/mach-nano7/nand.c
 	cp -r kernel/arch $(AKSRC)/
-	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c $(AKSRC)/drivers/android/
+	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c android/kernel/lowmemorykiller.c $(AKSRC)/drivers/android/
 	$(AKMAKE) zImage
 
 # 62 MB for Linux = the Bluetooth-off level; 58 MB = Bluetooth on (3.9 MB less, rounded to 4)
@@ -128,7 +129,7 @@ $(TKOUT)/arch/arm/boot/zImage: $(TKOUT)/.config $(wildcard kernel/arch/arm/mach-
 	python3 tools/check_nand_ro.py kernel/arch/arm/mach-nano7/nand.c
 	cp -r kernel/arch $(AKSRC)/
 	cp $(TOUCH)/n31_touch_transport.c $(TOUCH)/IOS7LeoTouchTransport.h $(AKSRC)/arch/arm/mach-nano7/
-	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c $(AKSRC)/drivers/android/
+	cp android/kernel/ashmem_lite.c android/kernel/logger_lite.c android/kernel/alarm_lite.c android/kernel/tls_mirror.c android/kernel/fb565_lite.c android/kernel/armv5_ldrd.c android/kernel/lowmemorykiller.c $(AKSRC)/drivers/android/
 	$(TKMAKE) zImage
 	python3 tools/check_usb_gadget.py $(TKOUT)/.config
 

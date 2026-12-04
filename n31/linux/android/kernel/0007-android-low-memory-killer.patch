@@ -1,0 +1,84 @@
+diff -ru a/drivers/android/Kconfig b/drivers/android/Kconfig
+--- a/drivers/android/Kconfig	2026-12-04 15:30:30
++++ b/drivers/android/Kconfig	2026-12-04 15:30:31
+@@ -85,6 +85,16 @@
+ 	  iPod nano 7G's Cortex-A5 rejects (SIGILL). This undefined
+ 	  instruction hook performs it as ARMv5 cores did, for that case only.
+ 
++config ANDROID_LOW_MEMORY_KILLER
++	bool "Android's low memory killer, with this iPod's levels"
++	depends on ANDROID_LOW_RAM_SHIMS
++	help
++	  Android 1.6 to 4.3 closes background apps only through this
++	  driver (drivers/staging/android/lowmemorykiller.c until Linux
++	  4.12): when memory runs low it kills the process ActivityManager
++	  ranked least needed (oom_adj). Also lets ActivityManager
++	  (CAP_SYS_RESOURCE) write every process's oom_adj.
++
+ config ANDROID_FB565_SHADOW
+ 	bool "16-bit framebuffer in front of the 32-bit one, for Android 1.x"
+ 	depends on FB && OF
+diff -ru a/drivers/android/Makefile b/drivers/android/Makefile
+--- a/drivers/android/Makefile	2026-12-04 15:30:30
++++ b/drivers/android/Makefile	2026-12-04 15:30:31
+@@ -10,3 +10,4 @@
+ obj-$(CONFIG_ANDROID_ARMV5_TLS_MIRROR)	+= tls_mirror.o
+ obj-$(CONFIG_ANDROID_FB565_SHADOW)	+= fb565_lite.o
+ obj-$(CONFIG_ANDROID_ARMV5_LDRD)	+= armv5_ldrd.o
++obj-$(CONFIG_ANDROID_LOW_MEMORY_KILLER)	+= lowmemorykiller.o
+diff -ru a/fs/proc/base.c b/fs/proc/base.c
+--- a/fs/proc/base.c	2026-12-04 15:30:30
++++ b/fs/proc/base.c	2026-12-04 15:43:35
+@@ -1238,6 +1238,30 @@
+ 	.llseek		= generic_file_llseek,
+ };
+ 
++#ifdef CONFIG_ANDROID_LOW_MEMORY_KILLER
++/*
++ * Android's ActivityManager (uid system, with CAP_SYS_RESOURCE) sets every
++ * app's oom_adj, but each app's file belongs to the app (or to root), so
++ * the write was refused and every app kept zygote's -16 (NanoEmu, 4 Dec).
++ * CAP_SYS_RESOURCE may write them; lowering a value still needs it too
++ * (__set_oom_adj), so nothing else changes.
++ */
++static int proc_oom_permission(struct mnt_idmap *idmap, struct inode *inode, int mask)
++{
++	if ((mask & MAY_WRITE) && capable(CAP_SYS_RESOURCE))
++		return 0;
++	return generic_permission(idmap, inode, mask);
++}
++
++static const struct inode_operations proc_oom_inode_operations = {
++	.setattr	= proc_nochmod_setattr,	/* as proc_def_inode_operations */
++	.permission	= proc_oom_permission,
++};
++#define OOM_REG(name, mode, fops) NOD(name, (S_IFREG|(mode)), &proc_oom_inode_operations, &fops, {})
++#else
++#define OOM_REG(name, mode, fops) REG(name, mode, fops)
++#endif
++
+ static ssize_t oom_score_adj_read(struct file *file, char __user *buf,
+ 					size_t count, loff_t *ppos)
+ {
+@@ -3370,8 +3394,8 @@
+ 	ONE("cpu_resctrl_groups", S_IRUGO, proc_resctrl_show),
+ #endif
+ 	ONE("oom_score",  S_IRUGO, proc_oom_score),
+-	REG("oom_adj",    S_IRUGO|S_IWUSR, proc_oom_adj_operations),
+-	REG("oom_score_adj", S_IRUGO|S_IWUSR, proc_oom_score_adj_operations),
++	OOM_REG("oom_adj",    S_IRUGO|S_IWUSR, proc_oom_adj_operations),
++	OOM_REG("oom_score_adj", S_IRUGO|S_IWUSR, proc_oom_score_adj_operations),
+ #ifdef CONFIG_AUDIT
+ 	REG("loginuid",   S_IWUSR|S_IRUGO, proc_loginuid_operations),
+ 	REG("sessionid",  S_IRUGO, proc_sessionid_operations),
+@@ -3716,8 +3740,8 @@
+ 	ONE("cpu_resctrl_groups", S_IRUGO, proc_resctrl_show),
+ #endif
+ 	ONE("oom_score", S_IRUGO, proc_oom_score),
+-	REG("oom_adj",   S_IRUGO|S_IWUSR, proc_oom_adj_operations),
+-	REG("oom_score_adj", S_IRUGO|S_IWUSR, proc_oom_score_adj_operations),
++	OOM_REG("oom_adj",   S_IRUGO|S_IWUSR, proc_oom_adj_operations),
++	OOM_REG("oom_score_adj", S_IRUGO|S_IWUSR, proc_oom_score_adj_operations),
+ #ifdef CONFIG_AUDIT
+ 	REG("loginuid",  S_IWUSR|S_IRUGO, proc_loginuid_operations),
+ 	REG("sessionid",  S_IRUGO, proc_sessionid_operations),
