@@ -167,6 +167,13 @@ class Emu:
                 return r
 
     def text(self):
+        # Defender holds a fresh file for a moment (EPERM on this Mac, 4 Dec:
+        # two runs ended in a PermissionError here): try again
+        for k in range(20):
+            try:
+                return open(self.log, errors="replace").read()
+            except PermissionError:
+                time.sleep(0.5)
         return open(self.log, errors="replace").read()
 
     def t(self):
@@ -335,6 +342,12 @@ try:
         marks[k] = k in txt or pat in txt
     R["marks"] = marks
     step("android_home", home, "home %.0f s after Start (%.0f s after power on)" % (t_home - t_start, t_home))
+    # --probe-after S CMD: wait S seconds after home, run CMD in the console, print its output (looking into things)
+    if "--probe-after" in sys.argv:
+        i = sys.argv.index("--probe-after")
+        time.sleep(float(sys.argv[i + 1]))
+        for l in e.run(sys.argv[i + 2], 300) or []:
+            print("  probe:", l.rstrip()[:200])
     if not home:
         # what is everything waiting on (2.2 run 20:15 stalled on
         # "MountService: Waiting too long for mReady", vold not answering)
@@ -454,14 +467,31 @@ try:
             print("  home-diag:", l[:180])
         # 2.2 (4 Dec, 2 of 6 runs): the kernel sent Home down and up and the
         # window manager took it (its "Unable to find ITelephony interface" is
-        # on Home's key-up path), yet the launcher's app list stayed, and stayed
-        # after a second press too (run 2.2d). Whether a second press works
-        # (logcat has nothing to read here: logger_lite keeps no log)
+        # on Home's key-up path), but no "Starting activity ... HOME" followed,
+        # as it does at once in the runs that pass: the lock screen code still
+        # counted the device as not set up. Whether a second press works
         e.key("home")
         t0 = time.time()
         s9c = until(e, "09c-home-again", lambda s: not changed(home_shot, s), 30)
         R["home_again"] = not changed(home_shot, s9c)
         print("  home-again: %s (%.0f s)" % ("back on the home screen after a second press" if R["home_again"] else "still not home after a second press", time.time() - t0))
+        if not R["home_again"]:
+            # the idea (4 Dec): SdkSetup wrote device_provisioned=1 through the
+            # settings provider, which bumps sys.settings_secure_version and then
+            # tells the lock screen; the property reaches init over a socket
+            # without waiting (2.x's property_set), so the lock screen can re-read
+            # its cached 0 before the bump lands, and keeps it. Running SdkSetup
+            # once more writes it again: Home should work after that
+            out = e.run("getprop sys.settings_secure_version; pm enable com.android.sdksetup/.DefaultActivity; "
+                        "am start -n com.android.sdksetup/.DefaultActivity; sleep 10; getprop sys.settings_secure_version", 240) or []
+            R["sdksetup_again"] = [l.strip()[:160] for l in out if l.strip()]
+            for l in R["sdksetup_again"]:
+                print("  sdksetup-again:", l)
+            e.key("home")
+            t0 = time.time()
+            s9d = until(e, "09d-home-after-sdksetup", lambda s: not changed(home_shot, s), 30)
+            R["home_after_sdksetup"] = not changed(home_shot, s9d)
+            print("  home-after-sdksetup: %s (%.0f s)" % ("back on the home screen" if R["home_after_sdksetup"] else "still not home", time.time() - t0))
     # sound through Android's own mixer: AudioFlinger -> /dev/eac -> eacpipe ->
     # ALSA (the capture is the emulator's I2S output, before the codec's gain)
     f0 = wav_frames()
@@ -484,6 +514,29 @@ try:
     hp = [int(v, 16) for v in re.findall(r"\[nano7-codec\][^\n]* W 0x022[78] = (0x[0-9a-f]+)", e.text())]
     step("ear_safe", hp and max(hp) <= 0x6c and set(hp) == {0x5c},
          "headphone gain writes: %s (0x5c = -36 dB, ceiling 0x6c = -20 dB)" % (" ".join("0x%02x" % v for v in hp) or "none"))
+    # --open-apps: the apps added on 4 Dec (mkandroid's KEEP_MORE and F-Droid
+    # list), each opened by its launcher entry (monkey, which finds it by
+    # package), running 15 s later with something drawn, then Home
+    if "--open-apps" in sys.argv:
+        apps = [a for a in sys.argv[sys.argv.index("--open-apps") + 1].split(",") if a]
+        for pkg in apps:
+            home0 = e.shot("13-before-%s" % pkg)
+            # 1.6 and 2.2: Android's tools started from here do not return (am,
+            # pm, monkey; see the apps below): in the background
+            e.run("monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1%s" % (pkg, " &" if REL < "2.3" else ""), 120)
+            time.sleep(15)
+            shot = e.shot("13-app-%s" % pkg)
+            out = e.run("ps", 60) or []
+            alive = any(l.rstrip().endswith(pkg) for l in out)
+            fc = re.search(r"FATAL EXCEPTION|has stopped unexpectedly|Force finishing activity %s" % re.escape(pkg), e.text()[-20000:])
+            step("app_" + pkg.split(".")[-1], alive and changed(home0, shot) and not fc,
+                 "%s: running %s, screen changed %s%s (shots/13-app-%s.png)" % (pkg, alive, changed(home0, shot),
+                                                                                 ", crashed" if fc else "", pkg))
+            e.key("home")
+            time.sleep(4)
+            if REL < "2.3":	# the monkey that did not return (its cmdline stays app_process)
+                e.run("for p in /proc/[0-9]*; do case \"$(cat $p/cmdline 2>/dev/null)\" in app_process*) kill ${p#/proc/};; esac; done", 30)
+        mem(e, "after the apps")
     if QUICK:
         raise SystemExit
     # apps

@@ -2,7 +2,7 @@
 """Real Sailfish OS 1.1.6.27 (mksfreal.py's image) started the way the
 Sailfish Home tile starts it, in NanoEmu, on the os-tiles linux.bin:
 
-  sailfish-real/tests/sfreal_tile_emu.py SQFS LINUX_BIN QEMU OUTDIR [--minutes N] [--no-app] [--compact]
+  sailfish-real/tests/sfreal_tile_emu.py SQFS LINUX_BIN QEMU OUTDIR [--minutes N] [--no-app] [--compact] [--open-apps a,b,c]
 
   slot:     "sailfish" goes into the bundle's boot slot (tests/n7slot.py, as
             the iOS app does after its CRC check); PID 1 goes straight to
@@ -109,6 +109,12 @@ class Emu:
                 return r
 
     def text(self):
+        # Defender holds a fresh file for a moment (EPERM, 4 Dec): try again
+        for k in range(20):
+            try:
+                return open(self.log, errors="replace").read()
+            except PermissionError:
+                time.sleep(0.5)
         return open(self.log, errors="replace").read()
 
     def t(self):
@@ -223,8 +229,12 @@ try:
     step("status_cleared", st == "", "status lines now: %r" % (st if st else "none"))
     mem(e, "home")
     if APP:
-        e.pswipe(120, 100, 120, 250); time.sleep(6); e.shot("04-launcher")
-        e.ptap(208, 396); t_tap = e.t()
+        # Settings: started as Jolla's launcher starts it (our invoker). Until
+        # 4 Dec it was tapped as the gear on the home screen; with Calculator,
+        # Clock and Notes in the image the home screen's three icons are those
+        # (NanoEmu, 4 Dec: the tap opened Notes), Settings is in the app grid
+        e.shot("04-before-tap")
+        e.run("invoker --type=silica-qt5 /usr/bin/jolla-settings", 30); t_tap = e.t()
         say("tapped Settings at %.0f s" % t_tap)
         running = None
         for k in range(8):
@@ -240,6 +250,32 @@ try:
         R["settings_log"] = [l.rstrip()[:200] for l in (e.run("tail -n 40 /tmp/jolla-settings.log", 60) or [])]
         for l in R["settings_log"][-12:]:
             say("  jolla-settings: " + l)
+    if "--open-apps" in sys.argv:
+        # the apps added on 4 Dec (Jolla's Calculator, Clock, Notes): each started
+        # the way the launcher starts it (our invoker), running 20 s later with a
+        # window drawn, then closed again (memory); one step each
+        for app in sys.argv[sys.argv.index("--open-apps") + 1].split(","):
+            before = e.shot("09-before-%s" % app)
+            e.run("invoker --type=silica-qt5 /usr/bin/%s" % app, 30)
+            up = None
+            for k in range(12):
+                time.sleep(10)
+                out = e.run("pidof %s" % app, 60) or []
+                if any(re.match(r"^\d+", l.strip()) for l in out):
+                    up = up or e.t()
+                    break
+            time.sleep(20)
+            after = e.shot("09-app-%s" % app)
+            out = e.run("pidof %s" % app, 60) or []
+            alive = any(re.match(r"^\d+", l.strip()) for l in out)
+            log = [l.rstrip()[:160] for l in (e.run("tail -n 6 /tmp/%s.log" % app, 60) or [])]
+            for l in log:
+                say("  %s: %s" % (app, l))
+            m = mem(e, app)
+            step("app_" + app, bool(up) and alive and abs(picture(after) - picture(before)) > 1,
+                 "started %s, running 20 s later: %s, screen %.1f -> %.1f (shots/09-app-%s.png); %s"
+                 % ("yes" if up else "never", alive, picture(before), picture(after), app, m[:80]))
+            e.run("kill $(pidof %s) 2>/dev/null; sleep 5" % app, 60)
     if "--compact" in sys.argv:
         # the kernel's compaction (on since the order-2 OOM kill of 3 Dec), asked
         # for directly: it should scan, isolate and move pages. Whether that leaves
