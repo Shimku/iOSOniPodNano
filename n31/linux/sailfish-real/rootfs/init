@@ -46,7 +46,11 @@ say "session bus up at $(up) s"
 # choice to /.nano-gallium), else NANO_GALLIUM_DEFAULT. llvmpipe compiles
 # its drawing code with LLVM (mksfreal.py patches its ARM features to the
 # Cortex-A5's: no NEON, 16 D registers); softpipe is slower and simpler.
-NANO_GALLIUM_DEFAULT=softpipe
+# llvmpipe is the default since 4 Dec: on the iPod (seventh test) Sailfish
+# reached its home screen in about 2 minutes with it and "much snappier",
+# about 7 minutes with softpipe; at the iPod's speed in NanoEmu llvmpipe
+# drew home and opened Settings. An empty Sailfish/softpipe goes back.
+NANO_GALLIUM_DEFAULT=llvmpipe
 g=$(cat /.nano-gallium 2>/dev/null); g=${g:-$NANO_GALLIUM_DEFAULT}
 export EGL_PLATFORM=fbdev EGL_DRIVER=egl_gallium GALLIUM_DRIVER=${GALLIUM_DRIVER:-$g} EGL_FBDEV=/dev/fb0
 say "renderer: $GALLIUM_DRIVER"
