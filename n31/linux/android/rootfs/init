@@ -119,9 +119,11 @@ CONSOLE=; [ -n "$ANDROID" ] && [ -e /mnt/ipod/Android/console ] && CONSOLE=1 && 
     echo be00000.framebuffer > /sys/bus/platform/drivers/simple-framebuffer/unbind 2>/dev/null
     echo 1 > /sys/module/fb565_lite/parameters/enable && say "RGB565 framebuffer" ;;
 esac
-# 4.4 and up: /data on its own tmpfs (installd renames directories there,
-# which overlayfs refuses with EXDEV without xattr support on the RAM upper)
-case "$(cat /lower/android.release 2>/dev/null)" in "Android 4.4"*|"Android "[5-9]*|"Android 1"[0-9]*)
+# 4.2 and up: /data on its own tmpfs (installd renames directories there,
+# which overlayfs refuses with EXDEV without xattr support on the RAM upper;
+# 4.2's installd quit at once: "Failed to move legacy media path: Cross-device
+# link", NanoEmu, 4 Dec)
+case "$(cat /lower/android.release 2>/dev/null)" in "Android 4."[2-9]*|"Android "[5-9]*|"Android 1"[0-9]*)
     mount -t tmpfs -o mode=0771 tmpfs /newroot/data && say "/data on tmpfs" ;;
 esac
 # Any other image: empty files named softpipe or llvmpipe next to it on the
@@ -140,6 +142,26 @@ if [ -n "$ANDROID" ]; then
 for f in /usr/share/android/*.kl; do
     [ -f "$f" ] && mkdir -p /newroot/system/usr/keylayout && cp "$f" /newroot/system/usr/keylayout/
 done
+# 1.6's wallpaper: with no wallpaper file, 1.6 uses its default picture
+# (640 x 480) scaled to the screen's density, 480 x 360, which is shorter
+# than this screen: dark bars above and below it, and on the side pages
+# (photos from the iPod, 4 Dec). A picked wallpaper is a file, drawn at its
+# own size, and fills the screen. So the same default picture goes in as
+# that file (where 1.6's wallpaper service keeps it; the Settings app's
+# folder, user system), as if picked from the wallpaper list.
+case "$REL" in "Android 1."*)
+    w=/newroot/data/data/com.android.settings
+    if [ ! -e $w/files/wallpaper ]; then
+        mkdir -p $w/files && unzip -p /newroot/system/framework/framework-res.apk \
+            res/drawable/default_wallpaper.jpg > $w/files/wallpaper 2>/dev/null
+        if [ -s $w/files/wallpaper ]; then
+            chown -R 1000:1000 $w && chmod 751 $w && chmod 771 $w/files && chmod 660 $w/files/wallpaper
+            say "wallpaper: 1.6's default, at its own size"
+        else
+            rm -rf $w
+        fi
+    fi ;;
+esac
 # Zygote waits until installd listens. At first boot system_server asks
 # installd to make every app's data folder and compile its code (these SDK
 # images have no pre-dexopt). If it asks before installd listens, it does
@@ -239,6 +261,37 @@ sleep 5
 kill $p 2>/dev/null
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanoboot\n\non property:dev.bootcomplete=1\n    start nanoboot\n' >> /newroot/init.rc
+# Home and the "set up" flag: Android ignores Home until device_provisioned
+# is 1, which the SDK's setup app (SdkSetup) writes at the first start. The
+# lock screen reads the flag once and then waits to be told of a change; the
+# settings provider first raises sys.settings_secure_version (sent to init
+# over a socket, without waiting, in these releases) and then tells it. If
+# the lock screen re-reads before init has taken the new number, it gets its
+# cached 0 again and Home does nothing until the next restart (NanoEmu, 4 Dec:
+# 1.6 and 2.2, about 1 start in 6; the window manager takes Home and no home
+# screen starts). SdkSetup once more, 20 s after boot completed, writes the
+# flag again; by then the first number has long landed, so the re-read works.
+# Only where the image has SdkSetup; once a start (both triggers can fire).
+# Run by Android's own sh, as nano-boot.sh is (no [ or $(...) in it).
+# 1.6 and 2.2: Android's own tools (pm, am, svc) started by init do their work
+# and then never exit (svc in nano-boot.sh too; NanoEmu, 4 Dec: a "pm path |
+# grep" here waited for ever), so each runs in the background and is stopped
+# after 20 s, as nano-boot.sh does with svc.
+cat > /newroot/nano/setup-again.sh <<'EOS'
+/nano/busybox mkdir /dev/.nano7-setup-again 2>/dev/null || exit 0
+/nano/busybox sleep 20
+ls /system/app/SdkSetup.apk >/dev/null 2>&1 || ls /system/priv-app/SdkSetup.apk >/dev/null 2>&1 || exit 0
+pm enable com.android.sdksetup/.DefaultActivity >/dev/null 2>&1 &
+p=$!
+/nano/busybox sleep 20
+kill $p 2>/dev/null
+am start -n com.android.sdksetup/.DefaultActivity >/dev/null 2>&1 &
+p=$!
+/nano/busybox sleep 20
+kill $p 2>/dev/null
+log -p w -t nano7 "SdkSetup run once more (device_provisioned for the Home key)"
+EOS
+printf '\nservice nanosetup /system/bin/sh /nano/setup-again.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanosetup\n\non property:dev.bootcomplete=1\n    start nanosetup\n' >> /newroot/init.rc
 # 4.x: the SDK's setup app (it sets device_provisioned; without that the
 # Home key does nothing) disables itself, which kills it before it can
 # finish, and 4.0 then starts no home screen at all (NanoEmu, 2 Dec; a fast
@@ -322,8 +375,9 @@ esac
 # log every 12 s. The watcher runs at nice -15 and the panel refresh at
 # high priority, so a busy Android cannot starve them (on an iPod, 3 Dec,
 # Android's screen went black with no status lines while hold Home, already
-# at high priority, still worked). They go away 60 s after Android's
-# home screen is up. android.status=0 turns them off. If the USB serial
+# at high priority, still worked). They go away 15 s after Android's
+# home screen is up (60 s until 4 Dec: on the iPod they covered the bottom
+# of 1.6's home screen for a minute, which looked like it was still starting). android.status=0 turns them off. If the USB serial
 # console was on (Linux Settings), the whole kernel log (Android's log is
 # in it, logger_lite) keeps going to the computer during Android.
 mkdir -p /ram/proc /ram/sys /ram/bin
@@ -377,7 +431,7 @@ while [ $t -lt $MAX ]; do
     tp=$(top $((t - tl))); tl=$t
     if [ $home != 0 ]; then
         l1="$S: HOME at $home s (now $t s)"
-        [ $((t - home)) -ge 60 ] && { echo "" > $ST; echo "nano7 status: $l1, $m, flash $f, oom $oom" >&9; exit 0; }
+        [ $((t - home)) -ge 15 ] && { echo "" > $ST; echo "nano7 status: $l1, $m, flash $f, oom $oom" >&9; exit 0; }
     else
         l1="$S: $t s  CPU $cpu"
     fi
@@ -393,7 +447,7 @@ echo "nano7 status: $S: no home after $MAX s, status lines off" >&9
 EOS
     # Android and images that say when they are up (nano-os.name, and they
     # write /dev/.nano7-booted: the real Sailfish image) keep the lines
-    # until a minute after home, at most 20 minutes. Any other image never
+    # until 15 s after home, at most 20 minutes. Any other image never
     # says, and over its own screen the lines flickered at the bottom every
     # time it redrew (the first Sailfish tile image, Nemo, on an iPod, 2 Dec):
     # 60 s for those.
