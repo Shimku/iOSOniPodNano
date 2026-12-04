@@ -2,7 +2,7 @@
 """Real Sailfish OS 1.1.6.27 (mksfreal.py's image) started the way the
 Sailfish Home tile starts it, in NanoEmu, on the os-tiles linux.bin:
 
-  sailfish-real/tests/sfreal_tile_emu.py SQFS LINUX_BIN QEMU OUTDIR [--minutes N] [--no-app]
+  sailfish-real/tests/sfreal_tile_emu.py SQFS LINUX_BIN QEMU OUTDIR [--minutes N] [--no-app] [--compact]
 
   slot:     "sailfish" goes into the bundle's boot slot (tests/n7slot.py, as
             the iOS app does after its CRC check); PID 1 goes straight to
@@ -179,7 +179,8 @@ def picture(path):
 
 def mem(e, tag):
     out = e.run("grep -E 'MemAvailable|SwapTotal|SwapFree' /proc/meminfo; "
-                "for p in lipstick mce jolla-settings; do i=$(pidof $p) && echo $p $(grep -E 'VmRSS|VmSwap' /proc/$i/status); done", 120) or []
+                "for p in lipstick mce jolla-settings; do i=$(pidof $p) && echo $p $(grep -E 'VmRSS|VmSwap' /proc/$i/status); done; "
+                "grep -E '^compact_(stall|success|fail) ' /proc/vmstat", 120) or []
     v = " ".join(re.sub(r"\s+", " ", l.strip()) for l in out if l.strip())
     R["mem"].append((tag, e.t(), v))
     say("%s at %.0f s: %s" % (tag, e.t(), v))
@@ -239,6 +240,27 @@ try:
         R["settings_log"] = [l.rstrip()[:200] for l in (e.run("tail -n 40 /tmp/jolla-settings.log", 60) or [])]
         for l in R["settings_log"][-12:]:
             say("  jolla-settings: " + l)
+    if "--compact" in sys.argv:
+        # the kernel's compaction (on since the order-2 OOM kill of 3 Dec), asked
+        # for directly: it should scan, isolate and move pages. Whether that leaves
+        # bigger free blocks depends on how cut up memory was: kcompactd may have
+        # tidied it already (run 4 Dec: woke 4 times by itself, free blocks the
+        # same before and after), so /proc/buddyinfo is only reported
+        out = e.run("cat /proc/buddyinfo; echo 1 > /proc/sys/vm/compact_memory; "
+                    "grep -E '^(compact_|pgmigrate_)' /proc/vmstat; cat /proc/buddyinfo", 240) or []
+        R["compact"] = [re.sub(r"\s+", " ", l.strip()) for l in out if l.strip()]
+        for l in R["compact"]:
+            say("  " + l)
+        v = {m.group(1): int(m.group(2)) for m in (re.match(r"((?:compact|pgmigrate)_\w+) (\d+)$", l) for l in R["compact"]) if m}
+        bi = [[int(x) for x in l.split()[4:]] for l in R["compact"] if l.startswith("Node 0, zone Normal")]
+        big = lambda c: sum(n << o for o, n in enumerate(c) if o >= 2)   # pages in free blocks of 4 or more
+        step("compaction", v.get("compact_migrate_scanned", 0) > 0 and v.get("compact_isolated", 0) > 0
+             and v.get("pgmigrate_success", 0) > 0,
+             "migrate_scanned %s, isolated %s, pages moved %s (failed %s), kcompactd woke %s times; "
+             "pages free in blocks of 4+: %s -> %s"
+             % (v.get("compact_migrate_scanned"), v.get("compact_isolated"), v.get("pgmigrate_success"),
+                v.get("pgmigrate_fail"), v.get("compact_daemon_wake"),
+                big(bi[0]) if bi else "?", big(bi[1]) if len(bi) == 2 else "?"))
     if APP:
         # Sailfish's way out of an app: swipe in from the side edge; the app goes to the
         # switcher as its cover (CATEGORY=cover, QT_QPA_PLATFORM=wayland in the invoker)
