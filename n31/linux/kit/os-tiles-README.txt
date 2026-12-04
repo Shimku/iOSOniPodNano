@@ -1,6 +1,60 @@
-OS tiles kit (os-tiles-9)
+OS tiles kit (os-tiles-10)
 
-New since os-tiles-8 (3 Dec evening; os-tiles-8 itself never went to the iPod)
+New since os-tiles-9 (4 Dec, after the seventh iPod test, where Android
+1.6, 2.2, 2.3 and 4.0 and Sailfish all ran on the iPod for the first time)
+  - Home on Android: Android ignores Home until a flag says the device is
+    set up, which the SDK's setup app (SdkSetup) writes at every start
+    (here every start is a first start: Android's data is in RAM). 1.6's
+    image had no SdkSetup (android-images-4 puts it back), and on 1.6 and
+    2.2 a timing race in Android itself sometimes made the lock screen
+    miss the flag, so Home did nothing until the next start. This kernel
+    runs SdkSetup once more 20 s after Android has started. Emulator: it
+    ran in every start of 1.6, 2.2, 2.3 and 4.0; Home worked in the last
+    3 starts of 1.6, 2.2 and 2.3 each (4.0: in its one start with the final image; an earlier one ran while the Mac slept).
+  - Android 1.6's wallpaper fills the screen: its default picture now goes
+    in as the wallpaper file (drawn at its own size), as when you picked
+    one from the list; before it was scaled down, with dark bars.
+  - Background apps are closed when memory runs low, as Android expects:
+    Android's own low memory killer (removed from Linux in 2017) is back,
+    with levels for this iPod, and Android may now set each app's
+    priority (before, every app kept the start-up value, and with many
+    apps open the kernel took a random small program instead). Emulator,
+    with ten apps opened one after another: 1.6, 2.2 and 2.3 opened all of
+    them, 7 to 31 background apps closed, nothing else killed.
+  - The date: the clock now comes from the iPod's own clock chip (read as
+    the iOS port does), so Android and Sailfish show today, not 1970.
+  - The yellow status lines go away 15 s after the home screen is up (60 s
+    before; on 1.6 they covered the bottom for a minute).
+  - Android 4.2 and up get their data in their own RAM disk (4.2.2 needs
+    it to start; android-images-4 can make a 4.2.2 image).
+  - Chat (TinyTalk 2):
+    - "selftest": checks the model in memory against its check numbers
+      from loading (and names any part that changed), does the same sum
+      three times (must be identical, and the same as in the emulator) and
+      the likeliest answer (a computer says "A dog says woof!"). Ends with
+      SELFTEST OK or SELFTEST FAILED. On the iPod (seventh test) Chat's
+      answers were muddled, while the same program and file answer well
+      on a computer and in the emulator; this tells which part differs.
+    - Before every answer it checks the model in memory; if any part
+      changed, it reads it again and says so in [brackets]. The model is
+      locked in RAM (never swapped out).
+    - Faster sums: whole-number maths with the Cortex-A5's SMLAD (two
+      multiply-adds at once); the same answers as before on a computer,
+      1.8 times fewer instructions in the emulator. "float maths" goes back
+      to the old way, "fast maths" to the new.
+    - The answer line shows tokens a second. "examples" lists six things
+      to say; type a number to send one.
+    - The first answer is always the same for the same first message (a
+      fixed random seed): in the emulator, "what sound does a dog make"
+      gets "Woof, woof! That is what a dog says."
+  - Sailfish: llvmpipe, the faster renderer, is the default now (an empty
+    file Sailfish/softpipe goes back); see sfos-real-extra-7.
+  Corrections to os-tiles-9 below: 1.6's Home was not "SdkSetup stops 1.6"
+  (those emulator runs were made while the Mac slept); 2.2's Home was the
+  race above, not its launcher.
+  Measured in the emulator only.
+
+Earlier (os-tiles-9, 3 Dec night)
   - Memory compaction is on. Every program that starts needs one 16 KB
     piece of memory in one piece (its page table); after a while the
     memory is cut up into small pieces, and this kernel could not move

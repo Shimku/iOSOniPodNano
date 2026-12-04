@@ -24,8 +24,11 @@ cp "$HERE/copy-android-images.sh" "$OUT/"
 cp "$A/mac/make-android-images.sh" "$A/mkandroid.py" "$A/dexpatch.py" "$OUT/mac/"
 cp "$A/files/iPod_nano_buttons.kl" "$A/files/iPod_nano_touch_screen.idc" "$OUT/mac/files/"
 for d in "$IMGS" ${IMGS2:+"$IMGS2"}; do
-	( cd "$d" && for r in 1.6 2.2 2.3 4.0; do
-		[ -f "android-$r.sqfs" ] || { echo "no android-$r.sqfs in $d" >&2; exit 1; }
+	( cd "$d" && for r in 1.6 2.2 2.3 4.0 4.2; do
+		if [ ! -f "android-$r.sqfs" ]; then
+			[ "$r" = 4.2 ] && continue	# 4.2.2 is optional (make-android-images.sh 4.2)
+			echo "no android-$r.sqfs in $d" >&2; exit 1
+		fi
 		echo "$(sha256 "android-$r.sqfs" | cut -d' ' -f1)  iPod/Android/android-$r.sqfs"
 	done ) || exit 1
 done > "$OUT/mac/IMAGES-SHA256SUMS.txt"

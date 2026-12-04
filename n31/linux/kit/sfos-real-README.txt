@@ -1,7 +1,31 @@
-Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-6)
+Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-7)
 ================================================================================
 
-New in sfos-real-extra-6 (after the fifth iPod test, 3 Dec)
+New in sfos-real-extra-7 (4 Dec, after the seventh iPod test)
+- llvmpipe is the default now. On the iPod Sailfish reached its home
+  screen in about 7 minutes with softpipe and about 2 with llvmpipe, and
+  felt much snappier once up. An empty file named softpipe in the iPod's
+  Sailfish folder goes back to softpipe (take it away again afterwards).
+  The Settings freeze you saw with llvmpipe: in the emulator at the iPod's
+  speed llvmpipe drew the home screen and opened Settings (21 s), so it
+  may have been memory; see the next point.
+- Jolla's own Calculator, Clock (with its alarm screen) and Notes, from
+  Jolla's 1.1.6.27 apps repository (the first time the image maker uses
+  it; about 2 MB more to download). They are on the home screen now, in
+  place of People, Gallery and Settings, which are in the app grid (swipe
+  up). Emulator: each opens and draws when it is the only app open; with
+  Settings still open, Calculator was "not responding" for a while and
+  Clock did not come up: Sailfish has room for one app at a time here.
+  Close an app (swipe it down from the top) before opening another.
+- The date is right now (os-tiles-10 reads the iPod's clock).
+- Not done: Jolla's real wallpapers (ambiences). They are in Jolla's
+  repository, but set directly as the home picture the home screen stayed
+  black in the emulator (Jolla's home screen expects the picture prepared
+  for its screen size by a service that does not run here). The wallpaper
+  stays our own plain one for now.
+- It expects os-tiles-10's linux.bin.
+
+Earlier (sfos-real-extra-6, after the fifth iPod test, 3 Dec)
 - llvmpipe, Mesa's faster renderer, works now (in the emulator), as a
   choice: an empty file named llvmpipe in the iPod's Sailfish folder
   switches to it; take it away to go back to softpipe, the default.
@@ -20,7 +44,7 @@ New in sfos-real-extra-6 (after the fifth iPod test, 3 Dec)
   (it did in every normal-speed run): Settings may need a second tap.
   Whether it then draws faster than softpipe the emulator cannot say: try
   it on the iPod and compare.
-- It expects os-tiles-9's linux.bin.
+- It expected os-tiles-9's linux.bin.
 
 Earlier (sfos-real-extra-5, after the fourth iPod test)
 - Jolla's own translations (all-translations-pack): Settings shows
@@ -30,7 +54,7 @@ Earlier (sfos-real-extra-5, after the fourth iPod test)
 Only use this on your own iPod. Never on your friend's iPod.
 
 This puts a real, older Sailfish OS behind the Sailfish Home tile of the
-OS tiles kit (os-tiles-9): Jolla's own Sailfish OS 1.1.6.27 (2015)
+OS tiles kit (os-tiles-10): Jolla's own Sailfish OS 1.1.6.27 (2015)
 programs, running on the nano under Linux. You see Jolla's home screen
 (lipstick with the Jolla home, Silica look), its app launcher, its
 switcher with the clock and status icons, and Jolla Settings starts.
@@ -112,7 +136,7 @@ KNOWN PROBLEMS
 WHAT IS IN THIS FOLDER
 - copy-sfos-real.sh: puts the image on the iPod as Sailfish/sailfish.sqfs
   (keeps a copy of any image that was there on the Mac), and --undo puts
-  that one back. Needs os-tiles-9 on the iPod first.
+  that one back. Needs os-tiles-10 on the iPod first.
 - mac/make-sfos-real-image.sh: makes the image on this Mac (mksfreal.py
   does the work; downloads 349 Jolla packages, about 114 MB, the first
   time; the image is about 170 MB).
@@ -122,7 +146,7 @@ WHAT IS IN THIS FOLDER
   src/build-open-libs.sh builds the programs in it again).
 - mac/IMAGE-SHA256SUMS.txt: the image the emulator tests used; the
   script says whether yours is the same file.
-- tiles-SHA256SUMS.txt: os-tiles-9's check numbers (its linux.bin).
+- tiles-SHA256SUMS.txt: os-tiles-10's check numbers (its linux.bin).
 - LICENSES/, SOURCES.txt, SHA256SUMS.txt.
 
 TO LEAVE SAILFISH
@@ -132,7 +156,7 @@ writes stays in memory.
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
     source ~/nano7/env.sh
-    cd ~/nano7-tests/sfos-real-extra-6
+    cd ~/nano7-tests/sfos-real-extra-7
     shasum -a 256 -c SHA256SUMS.txt
     sh mac/make-sfos-real-image.sh --tools
 If it says mksquashfs is missing: it also uses one that an android-images
@@ -148,9 +172,9 @@ sfos-real-extra-4's downloads are next to it)
 It ends with SFOS_REAL_IMAGE_OK.
 
 STEP 2: COPY (iPod in Disk Mode, after a fresh backup)
-os-tiles-9 must already be on the iPod (its copy-os-tiles.sh). Then:
+os-tiles-10 must already be on the iPod (its copy-os-tiles.sh). Then:
     cd ~/nano7/nano7kit-nabase && ./start nabase backup     (ends NABASE_BACKUP_OK)
-    cd ~/nano7-tests/sfos-real-extra-6
+    cd ~/nano7-tests/sfos-real-extra-7
     sh copy-sfos-real.sh --check
     sh copy-sfos-real.sh
 It ends with SFOS_REAL_COPY_OK. Eject the iPod in Finder.

@@ -3,27 +3,42 @@ Android images for the Android tile (android-images-4)
 
 Only use this on your own iPod.
 
-This makes the Android images (1.6, 2.2, 2.3, 4.0) on this Mac again and
-copies them to the iPod's Android folder, where the Android Home tile of
-the OS tiles kit (os-tiles-5) lists them. The iPod's iOS/linux.bin is not
-touched (the first Android kit's copy step replaced it; this one does not).
+This makes the Android images (1.6, 2.2, 2.3, 4.0, and 4.2.2 if you want
+it) on this Mac again and copies them to the iPod's Android folder, where
+the Android Home tile lists them. The iPod's iOS/linux.bin is not touched
+(the OS tiles kit does that). Use it with os-tiles-10.
 
-What is new in these images
-- The Home key works in 2.2, 2.3 and 4.0. Before, it did nothing in every
-  release (found in the emulator, 2 Dec): the images left out the SDK's
-  small first-start app (SdkSetup), which marks the device as set up;
-  Android ignores Home on a device that is not set up. It is kept now;
-  it runs for a moment at every start and switches itself off.
-- 1.6 is as before (Home does nothing there; Power is Back, Play is
-  Menu): with SdkSetup, 1.6's keys and touches stopped working in 2 of 3
-  emulator starts, so it is left out of 1.6.
-- 4.0: the home screen comes up (os-tiles-5's linux.bin asks for it if it
-  does not show 15 s after Android has started; 4.0 waited forever when
-  the first-start app switched itself off on a slow start).
-Measured in NanoEmu only (the emulator), not yet on an iPod. The first
-iPod test (2 Dec: os-tiles-3, an older 1.6 image made before these, at
-684 MHz) stayed on a black screen and hold Home did nothing; next: these
-images at 342 MHz (the default since os-tiles-4) with the USB log on.
+What is new in these images (4 Dec, after the seventh iPod test, where all
+four ran on the iPod)
+- 1.6 has the SDK's setup app (SdkSetup) again, so its Home key works (with
+  os-tiles-10, which also runs it once more after start). It had been left
+  out after emulator runs that, it turned out, were made while the Mac slept.
+- 4.0's home screen is clean: SystemUI is back. From 4.0 it also draws the
+  wallpaper, and without it the home screen was drawn over old frames
+  (the doubled clock and repeated icons on the iPod). The status bar is
+  back too. Emulator: every check passed twice, home in 51 and 54 s.
+- More apps:
+  - Android's own: Music, Spare Parts, Dev Tools (1.6 also Gestures
+    Builder). 2.2 has the keyboard again (typing in the Browser); 4.0 still
+    has none: with it 4.0 ran out of memory at home.
+  - Open-source apps from F-Droid's archive, builds that run on these old
+    releases: Solitaire, Frozen Bubble, OpenSudoku, Notepad, Arity (a
+    calculator), Replica Island (Google's own open-source platform game),
+    and Blockinger (from 2.2). They are downloaded here from f-droid.org
+    and checked against F-Droid's own SHA-256 (SOURCES.txt).
+  Each app adds a little to the start time (Android prepares every app's
+  code at each start here). Emulator, with os-tiles-10 and ten apps opened
+  one after another: 1.6, 2.2 and 2.3 opened every one (Music, Spare Parts,
+  Dev Tools, Blockinger, Arity, Frozen Bubble, OpenSudoku, Notepad, Replica
+  Island, Solitaire); 4.0 opened seven (OpenSudoku and Notepad were running
+  but had not drawn within 15 s). The cost: 4.0 now takes about twice as
+  long to reach its home screen in the emulator (125 s, against 51 and 54 s
+  without the added apps), as each app's code is prepared at every start.
+- 4.2.2 (Jelly Bean) can be made too: sh mac/make-android-images.sh 4.2
+  (about 120 MB more to download from Google). Emulator: home 64 s after
+  Start, the keys mostly worked (Menu and Back as in 4.0); it is the
+  heaviest here, an experiment.
+Measured in the emulator only (NanoEmu); the iPod test will tell.
 
 Nothing from Google comes with this folder: each zip is downloaded from
 dl.google.com/android/repository/ and checked against the sha1 Google

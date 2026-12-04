@@ -8,6 +8,7 @@
 #
 #   sh mac/make-android-images.sh            1.6 2.2 2.3 4.0 (about 245 MB on the iPod)
 #   sh mac/make-android-images.sh 2.3        only 2.3.7 (61 MB)
+#   sh mac/make-android-images.sh 4.2        4.2.2 too (an experiment; about 120 MB to download)
 #   sh mac/make-android-images.sh --tools    only check the tools
 #   sh mac/make-android-images.sh --build-tools
 #                                 make mksquashfs and debugfs here, from their
@@ -29,7 +30,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 KIT=$(dirname "$HERE")
 OUT="$KIT/images"
 DL="$KIT/dl"
-for d in "$KIT/tools/bin" /usr/local/bin /opt/homebrew/bin /usr/local/opt/e2fsprogs/sbin /opt/homebrew/opt/e2fsprogs/sbin; do
+# an earlier android-images kit next to this one may have built them (--build-tools)
+for d in "$KIT/tools/bin" "$KIT"/../android-images-*/tools/bin /usr/local/bin /opt/homebrew/bin /usr/local/opt/e2fsprogs/sbin /opt/homebrew/opt/e2fsprogs/sbin; do
 	[ -d "$d" ] && PATH="$PATH:$d"
 done
 # tools/bin (--build-tools) comes first
@@ -138,7 +140,7 @@ for r in $RELS; do
 done
 rm -f "$CAND"
 for r in $RELS; do
-	case "$r" in 1.6|2.2|2.3|4.0|4.4) ;; *) die "release $r: one of 1.6 2.2 2.3 4.0 (4.4 also builds, it is very slow)";; esac
+	case "$r" in 1.6|2.2|2.3|4.0|4.2|4.4) ;; *) die "release $r: one of 1.6 2.2 2.3 4.0 4.2 (4.4 also builds, it is very slow)";; esac
 	echo "== Android $r"
 	python3 "$HERE/mkandroid.py" "$r" "$OUT/work" --dl "$DL" || die "making the $r image failed (the text above says why)"
 	mv -f "$OUT/work/android-$r.sqfs" "$OUT/iPod/Android/android-$r.sqfs" || die "move failed"
