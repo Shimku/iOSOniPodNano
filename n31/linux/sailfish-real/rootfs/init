@@ -56,7 +56,12 @@ export QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=${QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS
 dconf write /desktop/jolla/components/screen_rotation_angle 0 2>/dev/null
 dconf write /desktop/sailfish/silica/default_allowed_orientations 1 2>/dev/null
 dconf write /desktop/sailfish/silica/theme_pixel_ratio ${SFREAL_RATIO:-0.45} 2>&1 | head -2
-# the ambience wallpaper packages are not in the 1.1.6.27 repo, so use a small own wallpaper at panel size
+# The wallpaper: our own small one at panel size, for home and apps.
+# Jolla's ambience pictures (jolla-preload-ambiences, 540 x 1600) are in the
+# 1.1.6.27 repo, but set directly as the home picture the home screen
+# stayed black (NanoEmu, 4 Dec). Most likely because the home screen moves
+# its wallpaper by offsets meant for a picture as wide as the screen
+# (ambienced, not run here, scales it so). Left for later.
 dconf write /desktop/jolla/background/portrait/home_picture_filename "'${SFREAL_WALLPAPER:-/usr/share/nano-sfreal/wallpaper.jpg}'" 2>/dev/null
 dconf write /desktop/jolla/background/portrait/app_picture_filename "'${SFREAL_WALLPAPER:-/usr/share/nano-sfreal/wallpaper.jpg}'" 2>/dev/null
 say "dconf done at $(up) s"

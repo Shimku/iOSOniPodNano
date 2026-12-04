@@ -4,8 +4,9 @@
 # images/iPod/Sailfish/sailfish.sqfs. Two inputs:
 # - Jolla's Sailfish OS 1.1.6.27 packages (armv7hl, the last release built
 #   without NEON): downloaded here from Jolla's public repository,
-#   releases.jolla.com, and checked against the SHA-256 in rpms.lock
-#   (348 packages, about 113 MB). Many are Jolla's closed software
+#   releases.jolla.com (the 1.1.6.27 release and its jolla-apps
+#   repository), and checked against the SHA-256 in rpms.lock (367
+#   packages, about 116 MB). Many are Jolla's closed software
 #   (Silica, the Jolla home screen, Jolla's apps): they are NOT in this
 #   kit, only downloaded on this Mac for your own iPod.
 # - sfreal-nano.tar.xz (in this folder, 0.1 MB): our start script, touch
@@ -101,7 +102,7 @@ for old in "$KIT"/../sfos-real-extra-*/dl; do
 done
 [ $n -gt 0 ] && echo "  reusing $n Jolla packages downloaded before"
 rm -f "$OUT/BUILT-SHA256SUMS.txt"
-echo "== Sailfish OS 1.1.6.27 image: about 113 MB of Jolla packages to download from releases.jolla.com the first time"
+echo "== Sailfish OS 1.1.6.27 image: about 116 MB of Jolla packages to download from releases.jolla.com the first time (only new ones after an earlier kit)"
 MKSQUASHFS=$(command -v mksquashfs) python3 "$HERE/mksfreal.py" "$DL" "$OUT/iPod/Sailfish/sailfish.sqfs.part" \
 	|| die "making the image failed (the text above says why)"
 mv -f "$OUT/iPod/Sailfish/sailfish.sqfs.part" "$OUT/iPod/Sailfish/sailfish.sqfs" || die "move failed"
