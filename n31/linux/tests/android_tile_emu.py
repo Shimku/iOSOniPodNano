@@ -418,13 +418,26 @@ try:
     e.key("p")
     time.sleep(3 * SLOW)
     e.key("up")                                   # Volume + (Android's volume panel)
-    time.sleep(1.5)
-    s8 = e.shot("08-volume-up")
-    step("key_volume", changed(home_shot, s8), "Volume +: the volume panel shows")
+    # 1.6's "Ringer volume" panel is small and see-through: 3.4 mean
+    # difference over the screen (run 4 Dec, plainly on the screenshot),
+    # under the 4.0 used elsewhere; a still screen differs by 0.05 (the clock)
+    s8 = until(e, "08-volume-up", lambda s: changed(home_shot, s, 1.5), 10)
+    step("key_volume", changed(home_shot, s8, 1.5), "Volume +: the volume panel shows")
     # the volume panel goes by itself (4.0: late, run 00:15); then Home from the app list
     until(e, "08b-panel-gone", lambda s: not changed(home_shot, s), 40)
     e.ptap(120, 410)
     s9a = until(e, "09a-all-apps", lambda s: changed(home_shot, s), 20)
+    # and until the app list has finished opening: 2.2's Home went in while
+    # it was still fading in (runs 3 and 4 Dec, shot 09a: the dock still
+    # showing through) and the list stayed
+    import shutil
+    prev = os.path.join(SHOTS, "09a-before.png")
+    shutil.copy(s9a, prev)                        # until() reuses one file name
+    def settled(s):
+        still = not changed(prev, s, 1.0)
+        shutil.copy(s, prev)
+        return changed(home_shot, s) and still
+    s9a = until(e, "09a-all-apps", settled, 20)
     e.key("home")
     t0 = time.time()
     s9 = until(e, "09-home-key", lambda s: not changed(home_shot, s), 30)
@@ -439,6 +452,16 @@ try:
         R["home_diag"] = [l.strip()[:200] for l in diag if l.strip()]
         for l in R["home_diag"][:30]:
             print("  home-diag:", l[:180])
+        # 2.2 (4 Dec, 2 of 6 runs): the kernel sent Home down and up and the
+        # window manager took it (its "Unable to find ITelephony interface" is
+        # on Home's key-up path), yet the launcher's app list stayed, and stayed
+        # after a second press too (run 2.2d). Whether a second press works
+        # (logcat has nothing to read here: logger_lite keeps no log)
+        e.key("home")
+        t0 = time.time()
+        s9c = until(e, "09c-home-again", lambda s: not changed(home_shot, s), 30)
+        R["home_again"] = not changed(home_shot, s9c)
+        print("  home-again: %s (%.0f s)" % ("back on the home screen after a second press" if R["home_again"] else "still not home after a second press", time.time() - t0))
     # sound through Android's own mixer: AudioFlinger -> /dev/eac -> eacpipe ->
     # ALSA (the capture is the emulator's I2S output, before the codec's gain)
     f0 = wav_frames()
