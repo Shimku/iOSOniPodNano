@@ -223,13 +223,53 @@ static void answer_tinytalk(const char *line)
 	if (!fresh_line)
 		printf("\n");
 	fresh_line = 0;
+	/* the model in RAM against its sums from when it was read: on the iPod
+	 * (4 Dec) the answers were muddled where the same file answered well in
+	 * the emulator; a changed part is read again and said here */
+	int bad = tinytalk_check_memory(tt);
+	if (bad)
+		say("[the model in memory had changed (%d parts): %s]\n", bad < 0 ? 0 : bad,
+		    bad < 0 ? "reading it again FAILED" : "read again from the iPod");
 	n = tinytalk_reply(tt, line, out, sizeof(out), 60, tt_text, NULL, &secs, &first);
 	if (n < 0) {
 		say("\nllm: TinyTalk 2 failed to answer\n");
 		return;
 	}
-	say("\n[%d letters in %.1f s; first after %.2f s; chat %d of %d tokens]\n", n, secs, first,
-	    tinytalk_tokens(tt), TT_MAXCTX);
+	/* tokens a second after the first piece: the writing speed (the first
+	 * piece also reads the message in) */
+	int nt = tinytalk_last_tokens(tt);
+	say("\n[%d letters in %.1f s; first after %.2f s; %.1f tokens/s; chat %d of %d tokens]\n", n, secs, first,
+	    nt > 1 && secs > first ? (nt - 1) / (secs - first) : 0.0, tinytalk_tokens(tt), TT_MAXCTX);
+}
+
+/* a few things to say, sent by typing their number (like the preset
+ * buttons in other small chat apps); "examples" lists them */
+static const char *const tt_examples[] = {
+	"Hi! How are you?",
+	"What sound does a dog make?",
+	"Tell me a joke.",
+	"What is your favourite colour?",
+	"Do you like music?",
+	"What do you like to do for fun?",
+};
+#define TT_NEX ((int)(sizeof tt_examples / sizeof tt_examples[0]))
+
+/* "selftest": see tinytalk_selftest(). NanoEmu runs this same program with
+ * exact IEEE arithmetic, so its sum is what the iPod's must be too */
+#define TT_FILE_CRC     0xcef368b4u	/* TINYTALK2.BIN of 2 Dec (sha256 e57eea84...), its stored CRC */
+/* that file's sums in NanoEmu (tests/tinytalk_emu.py, 4 Dec), whole-number
+ * and float maths: they change if tinytalk.c or musl does */
+#define TT_SELFTEST_SUM       0u
+#define TT_SELFTEST_SUM_FLOAT 0xcfbb0c3fu
+static void tt_selftest(void)
+{
+	static char rep[1500];
+	int r = tinytalk_selftest(tt, tinytalk_file_crc(tt) == TT_FILE_CRC ? (tinytalk_integer(tt) ? TT_SELFTEST_SUM : TT_SELFTEST_SUM_FLOAT) : 0,
+	                          rep, sizeof rep);
+
+	printf("\n%s", rep);
+	if (con >= 0)
+		dprintf(con, "llm: selftest %d\n%s", r, rep);
 }
 
 static void tt_banner(void)
@@ -238,9 +278,10 @@ static void tt_banner(void)
 	 * the commands are behind "help", the details go to the log only */
 	printf("\nTinyTalk 2, TheREZOR, CC BY-NC-SA 4.0. Back key: exit\n");	/* under 54 columns */
 	if (tt && con >= 0)
-		dprintf(con, "llm: TinyTalk 2 ready (%d wide, %d layers, %d tokens, %s, %zu KB file + %zu KB work)\n",
+		dprintf(con, "llm: TinyTalk 2 ready (%d wide, %d layers, %d tokens, %s, %zu KB file + %zu KB work, %s, %s)\n",
 		    tinytalk_dim(tt), tinytalk_layers(tt), tinytalk_vocab(tt), TT_IPOD,
-		    (tinytalk_file_bytes(tt) + 1023) / 1024, (tinytalk_work_bytes(tt) + 1023) / 1024);
+		    (tinytalk_file_bytes(tt) + 1023) / 1024, (tinytalk_work_bytes(tt) + 1023) / 1024,
+		    tinytalk_locked(tt) ? "locked in RAM" : "not locked", tinytalk_integer(tt) ? "whole-number maths" : "float maths");
 	if (con >= 0)
 		dprintf(con, "llm: ready\n");
 }
@@ -258,6 +299,31 @@ static int tt_command(const char *line)
 	if (tt_mode && (!strcasecmp(line, "new chat") || !strcasecmp(line, "forget"))) {
 		tinytalk_reset(tt);
 		printf("New chat: the earlier one is forgotten.\n");
+		return 1;
+	}
+	if (tt_mode && (!strcasecmp(line, "float maths") || !strcasecmp(line, "fast maths"))) {
+		tinytalk_set_integer(tt, !strcasecmp(line, "fast maths"));
+		printf("Now %s.\n", tinytalk_integer(tt) ? "fast maths (whole numbers, as on 4 Dec)" : "float maths (as before 4 Dec)");
+		return 1;
+	}
+	if (tt_mode && (!strcasecmp(line, "selftest") || !strcasecmp(line, "self test"))) {
+		tt_selftest();
+		return 1;
+	}
+	if (tt_mode && (!strcasecmp(line, "examples") || !strcasecmp(line, "presets"))) {
+		for (int i = 0; i < TT_NEX; i++)
+			printf("%d: %s\n", i + 1, tt_examples[i]);
+		printf("Type a number to send it.\n");
+		return 1;
+	}
+	if (tt_mode && line[0] >= '1' && line[0] < '1' + TT_NEX && !line[1]) {
+		const char *ex = tt_examples[line[0] - '1'];
+
+		printf("%s", ex);
+		if (con >= 0)
+			dprintf(con, "(example %c) %s\n", line[0], ex);
+		fresh_line = 0;
+		answer_tinytalk(ex);
 		return 1;
 	}
 	if (tt_mode && !strncasecmp(line, "creativity", 10)) {
@@ -1265,8 +1331,12 @@ int main(int argc, char **argv)
 				fprintf(stderr, "llm: -T wants talk, tiny21 or stories\n");
 				return 2;
 			}
-		} else if (!strcmp(argv[i], "-c") && i + 1 < argc)
+		} else if (!strcmp(argv[i], "-c") && i + 1 < argc) {
+			/* both models (until 4 Dec only Tiny 2.1's: tests that meant
+			 * TinyTalk 2 greedy got its default 0.8) */
 			t21_creativity = atoi(argv[++i]);
+			tt_temp = t21_creativity <= 0 ? 0.f : 0.2f + 0.1f * (t21_creativity > 9 ? 9 : t21_creativity);
+		}
 		else {
 			fprintf(stderr, "usage: llm [-m MODEL] [-l] [-p TEXT] [-e plain|vfp|neon] [-s SEED] [-t TEMP] [-k]"
 				" [-S] [-R N] [-a] [-b] [-n N] [-v] [-T talk|tiny21|stories] [-c 0-9]\n");
@@ -1362,7 +1432,8 @@ int main(int argc, char **argv)
 	/* one-shot TinyTalk 2 or Tiny 2.1 does not load a story model */
 	if (once && tt_mode && tt) {
 		say("%s", once);	/* say() prints to stdout too */
-		answer_tinytalk(once);
+		if (!tt_command(once))	/* e.g. -p selftest */
+			answer_tinytalk(once);
 		tinytalk_close(tt);
 		close_tiny21();
 		return 0;
@@ -1461,6 +1532,9 @@ chat_loop:
 			say("%s", line);
 		if (!strcasecmp(line, "help")) {
 			printf("new chat: forget this chat, start again.\n"
+			       "examples: things to say; type 1 to 6 to send one.\n"
+			       "selftest: checks the model in memory and its sums.\n"
+			       "float maths / fast maths: the older or faster sums.\n"
 			       "tiny model: Tiny 2.1, a toy with a few facts.\n"
 			       "talk model: back to TinyTalk 2.\n"
 			       "story model: type a beginning, it writes on.\n"

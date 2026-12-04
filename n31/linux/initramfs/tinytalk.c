@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,7 +49,29 @@ struct TinyTalk {
 	float temp;
 	uint64_t rng;
 	size_t work;
+	int last_tokens;	/* tokens in the last reply */
+	uint32_t *chunk_crc;	/* CRC-32 of each TT_CHUNK of the file, at open (tinytalk_selftest) */
+	uint32_t *chunk_sum;	/* a quicker sum of each, checked before every reply */
+	int nchunk;
+	char *path;		/* the file, to read it again if the copy in RAM changed */
+	int reloads;		/* times it was read again */
+	int locked;		/* mlock worked */
+	int use_int;		/* 1: integer dot products (the default), 0: float */
+	int16_t *xq;		/* an input vector in whole numbers, for the integer path */
 };
+
+#define TT_CHUNK (256 * 1024)
+
+/* a quick sum of 32-bit words (FNV-style), for the check before each reply:
+ * reading 20 MB once, about 15 million instructions */
+static uint32_t quick_sum(const uint8_t *p, size_t n)
+{
+	uint32_t h = 2166136261u, w;
+	size_t i = 0;
+	for (; i + 4 <= n; i += 4) { memcpy(&w, p + i, 4); h = (h ^ w) * 16777619u; }
+	for (; i < n; i++) h = (h ^ p[i]) * 16777619u;
+	return h;
+}
 
 static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
@@ -82,6 +105,18 @@ TinyTalk *tinytalk_open_mem(uint8_t *b, size_t n, char *err, size_t errn)
 	t->size = n;
 	if (n < 48 || memcmp(b, TT_MAGIC, 4) || rd32(b + 4) != 1) { snprintf(err, errn, "not a TTK2 version 1 file"); goto bad; }
 	if (rd32(b + n - 4) != crc32_of(b, n - 4)) { snprintf(err, errn, "the file is damaged (CRC)"); goto bad; }
+	/* each 256 KB part's CRC, so a self-test can tell later which part of
+	 * the file in RAM changed, if any (on the iPod, 4 Dec, Chat's answers
+	 * were muddled where the same file answered well in NanoEmu) */
+	t->nchunk = (int)((n + TT_CHUNK - 1) / TT_CHUNK);
+	t->chunk_crc = calloc((size_t)t->nchunk, sizeof *t->chunk_crc);
+	t->chunk_sum = calloc((size_t)t->nchunk, sizeof *t->chunk_sum);
+	if (!t->chunk_crc || !t->chunk_sum) { snprintf(err, errn, "no memory"); goto bad; }
+	for (int i = 0; i < t->nchunk; i++) {
+		size_t o0 = (size_t)i * TT_CHUNK, m = n - o0 < TT_CHUNK ? n - o0 : TT_CHUNK;
+		t->chunk_crc[i] = crc32_of(b + o0, m);
+		t->chunk_sum[i] = quick_sum(b + o0, m);
+	}
 	t->L = rd32(b + 8); t->D = rd32(b + 12); t->H = rd32(b + 16); t->F = rd32(b + 20);
 	t->V = rd32(b + 24); t->C = rd32(b + 28); t->M = rd32(b + 32); t->eot = rd32(b + 36);
 	if (t->L < 1 || t->L > 64 || t->D % t->H || t->D > 4096 || t->C > TT_MAXCTX || t->V > 65535 || t->eot >= t->V) {
@@ -146,6 +181,23 @@ TinyTalk *tinytalk_open_mem(uint8_t *b, size_t n, char *err, size_t errn)
 	WORK(t->hb, t->F > t->D ? t->F : t->D); WORK(t->logits, t->V);
 	WORK(t->kc, (size_t)t->L * t->C * t->D); WORK(t->vc, (size_t)t->L * t->C * t->D);
 	WORK(t->hist, t->C);
+	WORK(t->xq, (t->F > t->D ? t->F : t->D) + 4);
+	/* the integer path (see dot_q) wants every matrix's rows in whole 32-bit
+	 * words; the converter writes them so, check rather than fault */
+	t->use_int = getenv("TINYTALK_FLOAT") == NULL;
+	{
+		if (t->wte.cols % 4 || ((uintptr_t)t->wte.q & 3)) t->use_int = 0;
+		for (int l = 0; l < t->L; l++) {
+			const Mat *lm[] = { &t->layer[l].q, &t->layer[l].k, &t->layer[l].v, &t->layer[l].o,
+			                    &t->layer[l].fc, &t->layer[l].proj };
+			for (int k = 0; k < 6; k++)
+				if (lm[k]->cols % 4 || ((uintptr_t)lm[k]->q & 3)) t->use_int = 0;
+		}
+	}
+	/* kept in RAM, never swapped out to zram and back (on the iPod the
+	 * answers were muddled where the same file answered well in NanoEmu,
+	 * 4 Dec; this rules swap out); root may lock, others just go on */
+	t->locked = mlock(t->blob, t->size) == 0;
 	t->temp = 0.8f;
 	t->rng = 0x2545f4914f6cdd1dull;
 	return t;
@@ -167,7 +219,9 @@ TinyTalk *tinytalk_open_file(const char *path, char *err, size_t errn)
 		free(b); fclose(f); return NULL;
 	}
 	fclose(f);
-	return tinytalk_open_mem(b, (size_t)n, err, errn);
+	TinyTalk *t = tinytalk_open_mem(b, (size_t)n, err, errn);
+	if (t) t->path = strdup(path);
+	return t;
 }
 
 void tinytalk_close(TinyTalk *t)
@@ -176,6 +230,8 @@ void tinytalk_close(TinyTalk *t)
 	free(t->x); free(t->xb); free(t->q); free(t->att); free(t->hb); free(t->logits);
 	free(t->kc); free(t->vc); free(t->hist);
 	free(t->layer); free(t->mkey); free(t->mrank); free(t->tok); free(t->toklen);
+	free(t->chunk_crc); free(t->chunk_sum); free(t->xq); free(t->path);
+	if (t->locked) munlock(t->blob, t->size);
 	free(t->blob);
 	free(t);
 }
@@ -248,8 +304,66 @@ int tinytalk_encode(const TinyTalk *t, const char *text, int *ids, int cap)
 }
 
 /* ---- the network ---- */
+/* Integer path (4 Dec): the input vector in whole numbers once per matrix
+ * (one scale), then each row's 8-bit weights times it with 32-bit sums.
+ * On ARMv6 and up SMLAD does two multiply-adds a time on the four weights
+ * of a word (SXTB16 unpacks them in pairs); the plain C below gives the
+ * same sums on other computers. The float path did each weight on its own
+ * through the VFP. qmax keeps every sum inside 32 bits (127 * qmax * cols). */
+#if defined(__ARM_FEATURE_SIMD32) && !defined(__aarch64__)
+#include <arm_acle.h>
+#define TT_SIMD32 1
+#endif
+
+static float quant_x(int16_t *q, const float *x, int n)
+{
+	float mx = 0.f;
+	for (int i = 0; i < n; i++) { float a = fabsf(x[i]); if (a > mx) mx = a; }
+	long qm = 2147483647L / (127L * n);
+	int qmax = qm > 32767 ? 32767 : (int)qm;
+	if (mx == 0.f) { memset(q, 0, (size_t)n * sizeof *q); return 0.f; }
+	float inv = (float)qmax / mx;
+	/* in each group of 4 the order x0 x2 x1 x3, which SXTB16's pairs need */
+	for (int i = 0; i < n; i += 4) {
+		static const int ord[4] = { 0, 2, 1, 3 };
+		for (int k = 0; k < 4; k++) {
+			float v = x[i + ord[k]] * inv;
+			q[i + k] = (int16_t)(v >= 0.f ? v + 0.5f : v - 0.5f);
+		}
+	}
+	return mx / (float)qmax;
+}
+
+static int32_t dot_q(const int8_t *w, const int16_t *q, int n)
+{
+	int32_t acc = 0;
+#ifdef TT_SIMD32
+	for (int i = 0; i < n; i += 4) {
+		uint32_t ww, xa, xb;
+		memcpy(&ww, w + i, 4); memcpy(&xa, q + i, 4); memcpy(&xb, q + i + 2, 4);
+		acc = __smlad(__sxtb16(ww), xa, acc);			/* w0*x0 + w2*x2 */
+		acc = __smlad(__sxtb16(__ror(ww, 8)), xb, acc);		/* w1*x1 + w3*x3 */
+	}
+#else
+	for (int i = 0; i < n; i += 4)
+		acc += w[i] * q[i] + w[i + 2] * q[i + 1] + w[i + 1] * q[i + 2] + w[i + 3] * q[i + 3];
+#endif
+	return acc;
+}
+
+static int16_t *g_xq;	/* the open model's buffer (one model at a time) */
+static int g_use_int;
+
 static void matvec(float *y, const Mat *m, const float *x, const float *bias)
 {
+	if (g_use_int) {
+		float sx = quant_x(g_xq, x, m->cols);
+		for (int r = 0; r < m->rows; r++) {
+			int32_t acc = dot_q(m->q + (size_t)r * m->cols, g_xq, m->cols);
+			y[r] = (float)acc * (m->s[r] * sx) + (bias ? bias[r] : 0.f);
+		}
+		return;
+	}
 	for (int r = 0; r < m->rows; r++) {
 		const int8_t *w = m->q + (size_t)r * m->cols;
 		float acc = 0.f;
@@ -281,6 +395,8 @@ static float gelu_new(float x)
 static void step(TinyTalk *t, int tok, int pos, int want)
 {
 	const int D = t->D, H = t->H, hd = D / H;
+	g_xq = t->xq;
+	g_use_int = t->use_int;
 	for (int i = 0; i < D; i++)
 		t->x[i] = t->wte.q[(size_t)tok * D + i] * t->wte.s[tok] + t->wpe.q[(size_t)pos * D + i] * t->wpe.s[pos];
 	for (int l = 0; l < t->L; l++) {
@@ -327,7 +443,7 @@ int tinytalk_logits(TinyTalk *t, const int *ids, int n, float *out)
 {
 	if (n < 1 || n > t->C) return -1;
 	for (int i = 0; i < n; i++) step(t, ids[i], i, i == n - 1);
-	memcpy(out, t->logits, (size_t)t->V * sizeof *out);
+	if (out && out != t->logits) memcpy(out, t->logits, (size_t)t->V * sizeof *out);
 	t->ncache = 0;		/* the cache no longer matches the conversation */
 	return 0;
 }
@@ -348,7 +464,17 @@ static int sample(TinyTalk *t)
 	static int cand[512];
 	static float pr[512];
 	int n = 0;
-	float lim = lg[best] - 12.f * t->temp;	/* e^-12 of the best: no part in top-p 0.9 */
+	/* the tokens within e^-12 of the best (no part in top-p 0.9), at most
+	 * 512 of them: when more are that close, the limit goes up until the
+	 * likeliest 512 are left. (Until 4 Dec the first 512 in vocabulary order
+	 * were taken, which could leave out likely tokens with high ids.) */
+	float lim = lg[best] - 12.f * t->temp;
+	for (int round = 0; round < 40; round++) {
+		int c = 0;
+		for (int i = 0; i < t->V; i++) c += lg[i] >= lim;
+		if (c <= 512) break;
+		lim += 0.5f * t->temp;
+	}
 	for (int i = 0; i < t->V && n < 512; i++)
 		if (lg[i] >= lim) { cand[n] = i; pr[n] = expf((lg[i] - lg[best]) / t->temp); n++; }
 	/* sort candidates by probability, highest first (n is small) */
@@ -393,6 +519,37 @@ static void make_room(TinyTalk *t, int room)
 	t->ncache = 0;
 }
 
+/* the file in RAM against its sums from when it was read; a changed part
+ * means it is read again into the same place (its pointers stay right).
+ * Returns the number of changed parts (0: all well), -1 if reading failed */
+int tinytalk_check_memory(TinyTalk *t)
+{
+	int bad = 0;
+	for (int i = 0; i < t->nchunk; i++) {
+		size_t o0 = (size_t)i * TT_CHUNK, m = t->size - o0 < TT_CHUNK ? t->size - o0 : TT_CHUNK;
+		if (quick_sum(t->blob + o0, m) != t->chunk_sum[i]) bad++;
+	}
+	if (!bad || !t->path) return bad;
+	FILE *f = fopen(t->path, "rb");
+	size_t got = f ? fread(t->blob, 1, t->size, f) : 0;
+	if (f) fclose(f);
+	t->reloads++;
+	t->ncache = 0;		/* the cache was made with the damaged copy */
+	if (got != t->size || rd32(t->blob + t->size - 4) != crc32_of(t->blob, t->size - 4)) return -1;
+	return bad;
+}
+
+int tinytalk_reloads(const TinyTalk *t) { return t->reloads; }
+int tinytalk_locked(const TinyTalk *t) { return t->locked; }
+int tinytalk_integer(const TinyTalk *t) { return t->use_int; }
+void tinytalk_set_integer(TinyTalk *t, int on)
+{
+	/* only where the open check allowed it */
+	int ok = getenv("TINYTALK_FLOAT") == NULL && t->wte.cols % 4 == 0;
+	t->use_int = on && ok;
+	t->ncache = 0;		/* the cache was made with the other maths */
+}
+
 int tinytalk_reply(TinyTalk *t, const char *message, char *out, int outcap, int max_tokens,
                    tinytalk_text_fn on_text, void *user, double *secs, double *first_secs)
 {
@@ -431,5 +588,72 @@ int tinytalk_reply(TinyTalk *t, const char *message, char *out, int outcap, int 
 	/* end the turn the way the model was trained, even if it ran out */
 	if (t->hist[t->nhist - 1] != t->eot && t->nhist < t->C) t->hist[t->nhist++] = t->eot;
 	if (secs) *secs = now() - t0;
+	t->last_tokens = ntok;
 	return len;
+}
+
+int tinytalk_last_tokens(const TinyTalk *t) { return t->last_tokens; }
+
+/* physical address of the page holding p, from /proc/self/pagemap (root
+ * only; 0 if not known) */
+static unsigned long long phys_of(const void *p)
+{
+	FILE *f = fopen("/proc/self/pagemap", "rb");
+	unsigned long long e = 0;
+	long pg = 4096;
+	if (!f) return 0;
+	if (fseek(f, (long)((uintptr_t)p / (uintptr_t)pg) * 8, SEEK_SET) || fread(&e, 8, 1, f) != 1) e = 0;
+	fclose(f);
+	if (!(e >> 63) || !(e & ((1ull << 55) - 1))) return 0;
+	return (e & ((1ull << 55) - 1)) * (unsigned long long)pg + (uintptr_t)p % (uintptr_t)pg;
+}
+
+uint32_t tinytalk_file_crc(const TinyTalk *t) { return rd32(t->blob + t->size - 4); }
+
+int tinytalk_selftest(TinyTalk *t, uint32_t expect_sum, char *rep, int cap)
+{
+	int len = 0, bad = 0, ok = 1;
+#define SAY(...) do { if (len < cap) len += snprintf(rep + len, (size_t)(cap - len), __VA_ARGS__); } while (0)
+	/* 1: the file in RAM, part by part, against its CRCs from when it was read */
+	for (int i = 0; i < t->nchunk; i++) {
+		size_t o0 = (size_t)i * TT_CHUNK, m = t->size - o0 < TT_CHUNK ? t->size - o0 : TT_CHUNK;
+		if (crc32_of(t->blob + o0, m) == t->chunk_crc[i]) continue;
+		if (bad < 6) SAY("model part %d (bytes %zu-%zu, RAM %#llx) CHANGED since it was read\n",
+		                 i, o0, o0 + m - 1, phys_of(t->blob + o0));
+		bad++;
+	}
+	if (bad) { SAY("model in RAM: %d of %d parts changed\n", bad, t->nchunk); ok = 0; }
+	else SAY("model in RAM: unchanged (%d parts)\n", t->nchunk);
+	/* 2: the same sum three times: the answers of the network must not vary */
+	static const char *q = "User: what sound does a dog make?\nBot:";
+	int ids[64], n = tinytalk_encode(t, q, ids, 64);
+	uint32_t c[3];
+	for (int r = 0; r < 3; r++) {
+		if (tinytalk_logits(t, ids, n, NULL) < 0) { SAY("sums: failed\n"); return -1; }
+		c[r] = crc32_of((const uint8_t *)t->logits, (size_t)t->V * sizeof *t->logits);
+	}
+	if (c[0] == c[1] && c[1] == c[2]) SAY("same sum 3 times: identical (%08x)\n", (unsigned)c[0]);
+	else { SAY("same sum 3 times: DIFFERENT (%08x %08x %08x)\n", (unsigned)c[0], (unsigned)c[1], (unsigned)c[2]); ok = 0; }
+	if (expect_sum && c[0] == expect_sum) SAY("sum: the same as in the emulator\n");
+	else if (expect_sum) { SAY("sum: NOT the emulator's %08x\n", (unsigned)expect_sum); ok = 0; }
+	/* 3: the likeliest answer, as on a computer (tools/tinytalk2.py ref --greedy) */
+	int nh = t->nhist;
+	int *saved = malloc((size_t)t->C * sizeof *saved);
+	float temp = t->temp;
+	char out[200];
+	if (saved) memcpy(saved, t->hist, (size_t)t->C * sizeof *saved);
+	t->nhist = t->ncache = 0;
+	t->temp = 0.f;
+	tinytalk_reply(t, "what sound does a dog make?", out, sizeof out, 20, NULL, NULL, NULL, NULL);
+	t->temp = temp;
+	int good = !strcmp(out, "A dog says woof!");
+	SAY("likeliest answer: \"%s\" (%s)\n", out, good ? "as on a computer" : "a computer says \"A dog says woof!\"");
+	if (!good) ok = 0;
+	/* the conversation goes on from where it was (its cache is built again) */
+	if (saved) { memcpy(t->hist, saved, (size_t)t->C * sizeof *saved); free(saved); t->nhist = nh; }
+	else t->nhist = 0;
+	t->ncache = 0;
+	SAY("SELFTEST %s\n", ok ? "OK" : "FAILED");
+#undef SAY
+	return ok ? 0 : 1;
 }

@@ -2,7 +2,8 @@
  *   tinytalk_host MODEL tok TEXT            token ids of TEXT
  *   tinytalk_host MODEL logits TEXT         the 5 largest logits after TEXT
  *   tinytalk_host MODEL chat [-t T] MSG...  one reply per message (one
- *                                           conversation; -t 0 greedy)
+ *                                           conversation; -t 0 greedy); a
+ *                                           MSG "selftest" runs Chat's self-test
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,9 +41,15 @@ int main(int argc, char **argv)
 		for (; a < argc; a++) {
 			char out[600];
 			double secs, first;
+			if (!strcmp(argv[a], "selftest")) {	/* the Chat command, between messages */
+				char rep[1200];
+				int r = tinytalk_selftest(t, 0, rep, sizeof rep);
+				printf("%sselftest %d\n", rep, r);
+				continue;
+			}
 			int n = tinytalk_reply(t, argv[a], out, sizeof out, 40, NULL, NULL, &secs, &first);
 			printf("reply %d: %s\n", n, out);
-			printf("tokens %d\n", tinytalk_tokens(t));
+			printf("tokens %d (reply %d)\n", tinytalk_tokens(t), tinytalk_last_tokens(t));
 		}
 	}
 	tinytalk_close(t);

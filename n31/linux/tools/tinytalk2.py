@@ -13,6 +13,7 @@ same network to check the C engine against.
                                                "A dog says woof!" became
                                                "moo!" in the float reference)
   tinytalk2.py ref MODEL --prompt TEXT [--n N] [--greedy] [--logits]
+                  [--temp T] [--top-p P] [--seed S]   (sampling: default 0.8, no top-p, seed 1)
                                                MODEL: DIR (float weights) or
                                                a TTK2 file (its int8 weights)
 
@@ -309,7 +310,8 @@ def ref(model, prompt, n, greedy, show_logits):
         enc, dec = t.encode.__get__(t), t.decode.__get__(t)
     ids = enc("User: %s\nBot:" % prompt)
     print("tokens:", ids)
-    rng = np.random.default_rng(1)
+    rng = np.random.default_rng(int(opt("--seed", "1")))
+    temp, top_p = float(opt("--temp", "0.8")), float(opt("--top-p", "1"))
     out = []
     for _ in range(n):
         lg = forward(w, cfg, ids[-CTX:])[-1]
@@ -319,8 +321,15 @@ def ref(model, prompt, n, greedy, show_logits):
         if greedy:
             nxt = int(np.argmax(lg))
         else:
-            pr = np.exp((lg - lg.max()) / 0.8)
+            pr = np.exp((lg - lg.max()) / temp)
             pr /= pr.sum()
+            if top_p < 1:
+                # nucleus: the smallest set of tokens whose probability reaches top_p
+                order = np.argsort(-pr)
+                keep = order[:int(np.searchsorted(np.cumsum(pr[order]), top_p)) + 1]
+                q = np.zeros_like(pr)
+                q[keep] = pr[keep]
+                pr = q / q.sum()
             nxt = int(rng.choice(len(pr), p=pr))
         if nxt == eot:
             break

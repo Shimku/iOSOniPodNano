@@ -115,6 +115,12 @@ class Emu:
                 return r
 
     def text(self):
+        # Defender holds a fresh file for a moment (EPERM, 4 Dec): try again
+        for k in range(20):
+            try:
+                return open(self.log, errors="replace").read()
+            except PermissionError:
+                time.sleep(0.5)
         return open(self.log, errors="replace").read()
 
     def wait(self, pat, sec, start=0):
@@ -161,7 +167,7 @@ def ask(e, q, tag):
     if NOMODEL:
         m = e.wait(r"\[(\d+) letters, ([0-9.]+) letters/s; first letter after ([0-9.]+) s\]", 900, start)
     else:
-        m = e.wait(r"\[(\d+) letters in ([0-9.]+) s; first after ([0-9.]+) s; chat (\d+) of (\d+) tokens\]", 900, start)
+        m = e.wait(r"\[(\d+) letters in ([0-9.]+) s; first after ([0-9.]+) s; [0-9.]+ tokens/s; chat (\d+) of (\d+) tokens\]", 900, start)
     e.shot(tag)
     return m
 
@@ -178,8 +184,14 @@ try:
     e.shot("01-ready")
     step("ready", bool(m), "%s (%s)" % ("Tiny 2.1" if NOMODEL else "TinyTalk 2", m.group(1) if m else "never; " + " | ".join(
         l for l in e.text().splitlines() if "llm:" in l)[-300:]))
+    at = len(e.text())
     m1 = ask(e, "what sound does a dog make", "02-answer")
     step("ask", bool(m1), "reply line: %s" % (m1.group(0) if m1 else "none"))
+    if not NOMODEL:
+        # what it said, not only that it said something (4 Dec: on the iPod the
+        # replies were muddled while this test passed); TinyTalk 2 says woof here
+        said = e.text()[at:].split("[", 1)[0]
+        step("answer_makes_sense", "woof" in said.lower(), "reply: %r" % " ".join(said.split())[-90:])
     if not NOMODEL:
         m2 = ask(e, "and a cat", "03-second")
         step("memory", bool(m1 and m2) and int(m2.group(4)) > int(m1.group(4)),

@@ -89,6 +89,12 @@ class Emu:
         self.f.readline()
 
     def text(self):
+        # Defender holds a fresh file for a moment (EPERM, 4 Dec): try again
+        for k in range(20):
+            try:
+                return open(self.log, errors="replace").read()
+            except PermissionError:
+                time.sleep(0.5)
         return open(self.log, errors="replace").read()
 
     def wait(self, pat, sec):
@@ -140,6 +146,23 @@ try:
         k = [l.strip() for l in k if l.strip() and not l.startswith("~")][-4:]
         step("kernel", k == ["1", "10", "120", "0"], "softlockup_panic, threshold, hung task s, flash timeouts: %s" % k)
         step("greedy_reply", "A dog says woof!" in txt, "reply: %r" % " ".join(l.strip() for l in out if "woof" in l or "dog" in l)[:80])
+        # Chat's selftest (4 Dec): the model in RAM against its CRCs, one pass three
+        # times, the greedy reply; the sum printed here is the one the iPod must match
+        st = e.run("llm -T talk -p selftest", 1200) or []
+        for l in st:
+            if l.strip() and not l.startswith("~"):
+                say("  selftest: " + l.strip()[:120])
+        sm = re.search(r"same sum 3 times: identical \(([0-9a-f]{8})\)", "\n".join(st))
+        R["selftest_sum"] = sm.group(1) if sm else None
+        step("selftest", any("SELFTEST OK" in l for l in st), "sum %s" % (sm.group(1) if sm else "none"))
+        # the same with the float maths (Chat's "float maths"; as before 4 Dec)
+        st = e.run("TINYTALK_FLOAT=1 llm -T talk -p selftest", 1200) or []
+        for l in st:
+            if l.strip() and not l.startswith("~"):
+                say("  selftest float: " + l.strip()[:120])
+        sm = re.search(r"same sum 3 times: identical \(([0-9a-f]{8})\)", "\n".join(st))
+        R["selftest_sum_float"] = sm.group(1) if sm else None
+        step("selftest_float", any("SELFTEST OK" in l for l in st), "sum %s" % (sm.group(1) if sm else "none"))
         if m:
             n, secs, first = int(m.group(1)), float(m.group(2)), float(m.group(3))
             R["letters"], R["secs"], R["first"] = n, secs, first
