@@ -1,6 +1,45 @@
-OS tiles kit (os-tiles-8)
+OS tiles kit (os-tiles-9)
 
-New since os-tiles-7 (after the fifth iPod test, 3 Dec)
+New since os-tiles-8 (3 Dec evening; os-tiles-8 itself never went to the iPod)
+  - Memory compaction is on. Every program that starts needs one 16 KB
+    piece of memory in one piece (its page table); after a while the
+    memory is cut up into small pieces, and this kernel could not move
+    them together, so it killed the biggest program instead, with 19 MB
+    still free: in the emulator lipstick (Sailfish's home screen) was
+    killed that way while a program started ("order=2 ... COMPACTION is
+    disabled!!!", 3 Dec). That may be the glitch when Sailfish opened a
+    second app on the iPod. Android starts programs all the time too.
+    With this kernel: 7 Sailfish starts and 10 Android starts in the
+    emulator, no program killed. In a Sailfish start with Settings open,
+    the kernel's background compactor woke 7 times by itself and 652
+    pages were moved, so there were always free blocks of 4 pages (16 KB)
+    and more; no program ever had to wait for it.
+  - The USB serial log (an empty file iOS/usblog): the USB controller's
+    FIFO memory is now split the way freemyipod's Linux splits it on this
+    iPod (they run a USB network link on it): every sending FIFO holds a
+    whole 512-byte USB packet. The split before (the iOS driver's) can
+    give each sending FIFO less than one packet; Linux's dwc2 driver then
+    refuses the serial port's data endpoint ("No suitable fifo found"),
+    which would explain the port that appeared on the Mac but sent 0
+    bytes. Not checked on an iPod yet. The kernel log says which split
+    it used ("s5l8740 FIFOs: ...").
+  - Chat's "kernel" shows the lines that matter most first: a panic or
+    lockup, then the USB lines (the FIFO split, any dwc2 error), then the
+    others, 6 at most.
+  - With sfos-real-extra-6, Sailfish's faster renderer (an empty file
+    Sailfish/llvmpipe) works in the emulator; see its README.
+  - Still open: Android 1.6's Home key does nothing (Back, Menu and Volume
+    work). 1.6 only takes Home once the device counts as set up, and its
+    lock screen reads that once at start; the SDK's setup app that sets it
+    stops 1.6 from reaching its home screen (emulator, 3 of 3 starts).
+  - Also open: on Android 2.2, Home sometimes leaves the app list open
+    (emulator, 2 of 6 runs; a second Home did nothing either). The kernel
+    sends the key and Android takes it; 2.2's own launcher keeps the list.
+    Hold Home 2 s to leave as usual. 1.6's Volume panel shows (the
+    emulator check missed it before: it is small and see-through).
+  Measured in the emulator only.
+
+Earlier (os-tiles-8, after the fifth iPod test, 3 Dec)
   - Why Android was black on the iPod: the screen's pixels are 32 bits,
     the top 8 bits are transparency, and the iPod's display controller
     uses them. Everything the kernel drew (Android's whole picture, which
@@ -174,7 +213,7 @@ What it does
   then the kernel's and Android's log goes to the Mac over the dock cable
   at every start. To save it on the Mac, before tapping the tile, with the
   iPod on the dock cable:
-    sh ~/nano7-tests/os-tiles-7/mac/nano-usb-log.sh
+    sh ~/nano7-tests/os-tiles-9/mac/nano-usb-log.sh
   (it waits for the port; the log goes to ~/nano7-tests/usb-logs/; Ctrl-C
   stops). Take the usblog file away again afterwards.
 
@@ -186,14 +225,14 @@ Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
   cd ~/nano7/nano7kit-nabase
   ./start nabase backup                        (must end with NABASE_BACKUP_OK)
-  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh --check
-  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh  (last line OSTILES7_COPY_OK)
+  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh --check
+  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh  (last line OSTILES9_COPY_OK)
   diskutil eject /Volumes/IPOD
 
 Take it off again
-  sh ~/nano7-tests/os-tiles-7/copy-os-tiles.sh --undo   (OSTILES7_UNDO_OK)
+  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh --undo   (OSTILES9_UNDO_OK)
   puts back exactly the files that were there before (saved in
-  ~/nano7-tests/ipod-originals/os-tiles-7/).
+  ~/nano7-tests/ipod-originals/os-tiles-9/).
 
 What to check on the iPod
   1. Chat: type screen test, enter. One photo of the whole screen, then

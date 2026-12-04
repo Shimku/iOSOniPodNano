@@ -1,33 +1,44 @@
-Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-5)
+Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-6)
 ================================================================================
 
-New in sfos-real-extra-5 (after the fourth iPod test, 3 Dec)
-- Jolla's own translations (all-translations-pack, from the same Jolla
-  repository) are in the image now: Settings and the other Jolla parts show
-  their names instead of "!!applications", "!!system_settings". The
-  image is 0.9 MB bigger.
-- It expects os-tiles-7's linux.bin (684 MHz by default: about 7 frames a
-  second on the iPod at 684 MHz against about 4 at 342, estimated by eye).
-- Renderer: Sailfish draws everything in software, with softpipe (Mesa's
-  simple renderer). Mesa's faster renderer, llvmpipe, is in the image too
-  but is not ready: Jolla's build of it assumed NEON and died on this CPU
-  ("Illegal instruction"); the image maker now patches its LLVM settings
-  to the iPod's CPU (VFPv4, 16 registers, no NEON), and then it starts,
-  but opening Settings makes LLVM 3.3 stop with an internal error
-  ("Mapped to new node!") and the home screen restarts (emulator, 3 Dec).
-  Leave it off: don't make a file named llvmpipe in the Sailfish folder.
+New in sfos-real-extra-6 (after the fifth iPod test, 3 Dec)
+- llvmpipe, Mesa's faster renderer, works now (in the emulator), as a
+  choice: an empty file named llvmpipe in the iPod's Sailfish folder
+  switches to it; take it away to go back to softpipe, the default.
+  Jolla's build of it carries LLVM 3.3 with its self-checks on. One of
+  them stopped LLVM when Settings opened ("Mapped to new node!"); LLVM's
+  own developers deleted that check in LLVM 3.4 as wrong ("it is possible
+  for a node to be put in the map before being processed"). The image maker now takes out that one check, so LLVM 3.3
+  does what 3.4 does there, as well as giving it the iPod's CPU features
+  (no NEON, 16 VFP registers) as before.
+  Emulator (3 Dec): with llvmpipe, Sailfish starts, Settings opens, the
+  swipes work, no crash and no LLVM check fails; its screenshots match
+  softpipe's (the only differences are in the status lines' text). At
+  the iPod's instruction speed it starts more slowly (the compositor 22 s
+  after Start against 9 s), because llvmpipe compiles its drawing code
+  first. In that slower run the test's tap on Settings did not open it
+  (it did in every normal-speed run): Settings may need a second tap.
+  Whether it then draws faster than softpipe the emulator cannot say: try
+  it on the iPod and compare.
+- It expects os-tiles-9's linux.bin.
+
+Earlier (sfos-real-extra-5, after the fourth iPod test)
+- Jolla's own translations (all-translations-pack): Settings shows
+  "System settings", "Applications", "Accounts" (checked on the iPod, 3 Dec,
+  about 11 frames a second at 684 MHz by eye).
 
 Only use this on your own iPod. Never on your friend's iPod.
 
 This puts a real, older Sailfish OS behind the Sailfish Home tile of the
-OS tiles kit (os-tiles-7): Jolla's own Sailfish OS 1.1.6.27 (2015)
+OS tiles kit (os-tiles-9): Jolla's own Sailfish OS 1.1.6.27 (2015)
 programs, running on the nano under Linux. You see Jolla's home screen
 (lipstick with the Jolla home, Silica look), its app launcher, its
 switcher with the clock and status icons, and Jolla Settings starts.
 
-It is slow and it is tight on memory. It was tested in NanoEmu (the
-emulator) only; nothing has run on a real iPod yet. Every figure below
-is from the emulator (measured there), not from an iPod.
+It is slow and it is tight on memory. It has run on an iPod (3 Dec,
+sfos-real-extra-5: the home screen, the launcher and Settings, about 11
+frames a second at 684 MHz by eye); every other figure below is from the
+emulator (NanoEmu, measured there), not from an iPod.
 
 WHY 1.1.6.27
 - The nano's CPU (Cortex-A5 class, VFPv3-D16) has no NEON. Jolla built
@@ -101,7 +112,7 @@ KNOWN PROBLEMS
 WHAT IS IN THIS FOLDER
 - copy-sfos-real.sh: puts the image on the iPod as Sailfish/sailfish.sqfs
   (keeps a copy of any image that was there on the Mac), and --undo puts
-  that one back. Needs os-tiles-7 on the iPod first.
+  that one back. Needs os-tiles-9 on the iPod first.
 - mac/make-sfos-real-image.sh: makes the image on this Mac (mksfreal.py
   does the work; downloads 349 Jolla packages, about 114 MB, the first
   time; the image is about 170 MB).
@@ -111,7 +122,7 @@ WHAT IS IN THIS FOLDER
   src/build-open-libs.sh builds the programs in it again).
 - mac/IMAGE-SHA256SUMS.txt: the image the emulator tests used; the
   script says whether yours is the same file.
-- tiles-SHA256SUMS.txt: os-tiles-7's check numbers (its linux.bin).
+- tiles-SHA256SUMS.txt: os-tiles-9's check numbers (its linux.bin).
 - LICENSES/, SOURCES.txt, SHA256SUMS.txt.
 
 TO LEAVE SAILFISH
@@ -121,7 +132,7 @@ writes stays in memory.
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
     source ~/nano7/env.sh
-    cd ~/nano7-tests/sfos-real-extra-5
+    cd ~/nano7-tests/sfos-real-extra-6
     shasum -a 256 -c SHA256SUMS.txt
     sh mac/make-sfos-real-image.sh --tools
 If it says mksquashfs is missing: it also uses one that an android-images
@@ -137,9 +148,9 @@ sfos-real-extra-4's downloads are next to it)
 It ends with SFOS_REAL_IMAGE_OK.
 
 STEP 2: COPY (iPod in Disk Mode, after a fresh backup)
-os-tiles-7 must already be on the iPod (its copy-os-tiles.sh). Then:
+os-tiles-9 must already be on the iPod (its copy-os-tiles.sh). Then:
     cd ~/nano7/nano7kit-nabase && ./start nabase backup     (ends NABASE_BACKUP_OK)
-    cd ~/nano7-tests/sfos-real-extra-5
+    cd ~/nano7-tests/sfos-real-extra-6
     sh copy-sfos-real.sh --check
     sh copy-sfos-real.sh
 It ends with SFOS_REAL_COPY_OK. Eject the iPod in Finder.

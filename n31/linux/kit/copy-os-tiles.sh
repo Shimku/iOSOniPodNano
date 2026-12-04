@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# The OS tiles kit (os-tiles-8): plain file copies onto the iPod's disk in
+# The OS tiles kit (os-tiles-9): plain file copies onto the iPod's disk in
 # Disk Mode, nothing else. No firmware, no install, no restore.
 #
 #   sh copy-os-tiles.sh           copy the Android, Sailfish and Chat Home
@@ -18,7 +18,7 @@
 # - every file to copy matches its check number (SHA256SUMS.txt here);
 # - there is room on the iPod.
 # Every file it replaces is first saved to
-# ~/nano7-tests/ipod-originals/os-tiles-8/<time>/ and checked; every file it
+# ~/nano7-tests/ipod-originals/os-tiles-9/<time>/ and checked; every file it
 # copies is read back and checked. It also takes away what the first tiles
 # kit left that no longer belongs: iOS/.boot-once and its Linux tile
 # (Apps/Linux.nanoapp), both saved first like everything else.
@@ -29,8 +29,8 @@
 # IPOD_TEST_DIR=1 (accept a plain folder as the iPod), IPOD_FREE_KB.
 set -u
 
-NAME=os-tiles-8
-TAG=OSTILES8
+NAME=os-tiles-9
+TAG=OSTILES9
 KIT=$(cd "$(dirname "$0")" && pwd)
 SUMS="$KIT/SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}

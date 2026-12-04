@@ -24,3 +24,13 @@ In this kit (mac/sfreal-nano.tar.xz):
 - nano-os.name, android.zram: two one-line settings for the os-tiles
   linux.bin's stage 1 (the name on the start-up status lines, 56 MB of
   compressed swap).
+
+Changed at build time, on the Mac (mac/mksfreal.py, PATCHES):
+- usr/lib/egl/egl_gallium.so from Jolla's mesa-llvmpipe 9.2.5 package
+  (Mesa: MIT; the LLVM 3.3 inside it: University of Illinois/NCSA). Two
+  byte patches, applied only to the exact file they were made for
+  (SHA-256 checked, each old byte string found exactly once): LLVM's ARM
+  CPU features (no NEON, 16 VFP registers, as the iPod's Cortex-A5 has),
+  and one assertion branch in LLVM 3.3's DAGTypeLegalizer::RemapValue
+  turned into a no-op, as LLVM 3.4 removed that assertion. Sources: the
+  same release's src/ folder (mesa) and https://releases.llvm.org/ (LLVM).
