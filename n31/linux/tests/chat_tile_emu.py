@@ -190,8 +190,11 @@ try:
     if not NOMODEL:
         # what it said, not only that it said something (4 Dec: on the iPod the
         # replies were muddled while this test passed); TinyTalk 2 says woof here
-        said = e.text()[at:].split("[", 1)[0]
+        # the reply: between the question (as Chat logs it) and its timing line
+        m2 = re.search(r"what sound does a dog make\s*\n(.*?)\n\[\d+ letters", e.text()[at:], re.S)
+        said = m2.group(1) if m2 else ""
         step("answer_makes_sense", "woof" in said.lower(), "reply: %r" % " ".join(said.split())[-90:])
+        R["first_reply"] = said.strip()
     if not NOMODEL:
         m2 = ask(e, "and a cat", "03-second")
         step("memory", bool(m1 and m2) and int(m2.group(4)) > int(m1.group(4)),

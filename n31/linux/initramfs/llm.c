@@ -259,7 +259,7 @@ static const char *const tt_examples[] = {
 #define TT_FILE_CRC     0xcef368b4u	/* TINYTALK2.BIN of 2 Dec (sha256 e57eea84...), its stored CRC */
 /* that file's sums in NanoEmu (tests/tinytalk_emu.py, 4 Dec), whole-number
  * and float maths: they change if tinytalk.c or musl does */
-#define TT_SELFTEST_SUM       0u
+#define TT_SELFTEST_SUM       0xdd204a8eu
 #define TT_SELFTEST_SUM_FLOAT 0xcfbb0c3fu
 static void tt_selftest(void)
 {
