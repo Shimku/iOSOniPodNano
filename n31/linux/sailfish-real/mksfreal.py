@@ -69,29 +69,48 @@ DROP_DIRS = ("usr/src/", "usr/lib/debug/", "usr/include/", "usr/share/doc/", "us
 KEEP_SERVICES = ("dconf", "settings", "NonGraphic")
 
 # Byte patches to open (MIT, LGPL) files, each checked: the file's SHA-256
-# before, the old bytes found exactly once, the new bytes the same length.
-# egl_gallium.so (mesa-llvmpipe 9.2.5, MIT) carries LLVM 3.3, whose ARM
-# triple parser gives a plain armv7 target "+v7,+neon,+db,+t2dsp,+t2xtpk":
-# llvmpipe's generated code then uses NEON and d16-d31, which the iPod's
-# Cortex-A5 (VFPv4-D16, no NEON) does not have, and lipstick died of SIGILL
-# (NanoEmu, neon=off,vfp-d32=off, 3 Dec). The patch gives LLVM what the CPU
-# has: v7, VFP3/VFP4 with 16 D registers, no NEON.
+# before, then for each patch the old bytes found exactly once and the new
+# bytes the same length. egl_gallium.so (mesa-llvmpipe 9.2.5, MIT) carries
+# LLVM 3.3 (University of Illinois/NCSA), built with assertions on:
+# - its ARM triple parser gives a plain armv7 target
+#   "+v7,+neon,+db,+t2dsp,+t2xtpk": llvmpipe's generated code then uses NEON
+#   and d16-d31, which the iPod's Cortex-A5 (VFPv4-D16, no NEON) does not
+#   have, and lipstick died of SIGILL (NanoEmu, neon=off,vfp-d32=off, 3 Dec).
+#   The patch gives LLVM what the CPU has: v7, VFP3/VFP4, 16 D registers.
+# - then opening Settings stopped LLVM at LegalizeTypes.cpp:618, the
+#   assertion "Mapped to new node!" in DAGTypeLegalizer::RemapValue, and
+#   lipstick restarted (NanoEmu, 3 Dec). LLVM 3.4 deleted that assertion
+#   ("it is possible to have N.getNode()->getNodeId() == NewNode at this
+#   point because it is possible for a node to be put in the map before
+#   being processed"). The patch turns its one branch, "beq" to the
+#   __assert_fail block after "cmn r3, #1" (NodeId == NewNode) at
+#   +0x6dbd14, into a NOP: RemapValue then does what LLVM 3.4's does.
 PATCHES = {
     "usr/lib/egl/egl_gallium.so": (
-        "4d4f76325dd1ed5beaf0da360baa935d125718c6fc29420d92d368b844b40ed7",
-        b"+v7,+neon,+db,+t2dsp,+t2xtpk\x00", b"+v7,+vfp3,+vfp4,+d16,+t2xtpk\x00"),
+        "4d4f76325dd1ed5beaf0da360baa935d125718c6fc29420d92d368b844b40ed7", [
+            ("LLVM's armv7 features without NEON, 16 D registers",
+             b"+v7,+neon,+db,+t2dsp,+t2xtpk\x00", b"+v7,+vfp3,+vfp4,+d16,+t2xtpk\x00"),
+            ("LLVM 3.3's RemapValue assertion gone, as in LLVM 3.4",
+             # stm r6, {r0, r1}; cmn r3, #1; beq +0x30 (-> nop); add sp, sp, #24
+             bytes.fromhex("030086e8" "010073e3" "0c00000a" "18d08de2"),
+             bytes.fromhex("030086e8" "010073e3" "00f020e3" "18d08de2")),
+        ]),
 }
 
 
 def patched(p, data):
     if p not in PATCHES:
         return data
-    want, old, new = PATCHES[p]
-    assert len(old) == len(new)
-    if hashlib.sha256(data).hexdigest() != want or data.count(old) != 1:
-        sys.exit("mksfreal: %s is not the file the patch was made for" % p)
-    log("patched %s: LLVM's armv7 features without NEON, 16 D registers" % p)
-    return data.replace(old, new)
+    want, patches = PATCHES[p]
+    if hashlib.sha256(data).hexdigest() != want:
+        sys.exit("mksfreal: %s is not the file the patches were made for" % p)
+    for what, old, new in patches:
+        assert len(old) == len(new)
+        if data.count(old) != 1:
+            sys.exit("mksfreal: %s: the bytes for \"%s\" are not there exactly once" % (p, what))
+        data = data.replace(old, new)
+        log("patched %s: %s" % (p, what))
+    return data
 
 def place(name):
     """Where a file goes in the image, or None to leave it out (same rules as the emulator tests)."""
