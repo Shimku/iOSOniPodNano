@@ -3,18 +3,23 @@ usb: dwc2: parameters for the Apple S5L8740 (iPod nano 7G)
 The values follow the iOS kernel's driver for this SoC (n31_usb_blk.c,
 dwc2_hardware_init, in this repository): GAHBCFG without DMA (slave
 mode), GUSBCFG for a 16-bit UTMI+ PHY (turnaround 5, which dwc2 sets for
-a 16-bit PHY), DCFG high speed, PCGCCTL left at 0 (no clock gating), and
-the FIFO sizes picked from the FIFO RAM depth in GHWCFG3: receive 1280
+a 16-bit PHY), DCFG high speed, PCGCCTL left at 0 (no clock gating).
+The FIFO split is the one freemyipod's Linux uses on this iPod (receive
+256 words, non-periodic transmit 256, each of up to 6 IN FIFOs 256) when
+that fits the FIFO RAM depth in GHWCFG3: every IN FIFO must hold a whole
+512-byte high-speed packet. Otherwise the iOS driver's: receive 1280
 words (depth >= 2000), 512 (>= 1200) or 256; non-periodic transmit 128 or
 64 with dedicated FIFOs (GHWCFG4 bit 25), else 512 or 256; each IN FIFO
-up to 512 or 256, shared out evenly.
+up to 512 or 256, shared out evenly. The split goes to the kernel log.
 
 --- a/drivers/usb/dwc2/params.c
 +++ b/drivers/usb/dwc2/params.c
-@@ -303,6 +303,41 @@
+@@ -301,6 +301,59 @@
+ 	p->lpm_clock_gating = false;
+ 	p->besl = false;
  	p->hird_threshold_en = false;
- }
- 
++}
++
 +static void dwc2_set_s5l8740_params(struct dwc2_hsotg *hsotg)
 +{
 +	/*
@@ -38,22 +43,38 @@ up to 512 or 256, shared out evenly.
 +	p->lpm_clock_gating = false;
 +	p->besl = false;
 +	p->hird_threshold_en = false;
-+	p->g_rx_fifo_size = depth >= 2000 ? 1280 : (big ? 512 : 256);
-+	if (hsotg->hw_params.en_multiple_tx_fifo)
-+		p->g_np_tx_fifo_size = big ? 128 : 64;
-+	else
-+		p->g_np_tx_fifo_size = big ? 512 : 256;
 +	memset(p->g_tx_fifo_size, 0, sizeof(p->g_tx_fifo_size));
 +	n = dwc2_hsotg_tx_fifo_count(hsotg);
-+	avg = dwc2_hsotg_tx_fifo_average_depth(hsotg);
-+	for (i = 1; i <= n && i < MAX_EPS_CHANNELS; i++)
-+		p->g_tx_fifo_size[i] = min(avg, big ? 512 : 256);
-+}
-+
++	/*
++	 * The split freemyipod's Linux uses on this iPod (s5l8740-n31.dts, run
++	 * with a USB Ethernet gadget, Aug 2026): receive 256 words,
++	 * non-periodic transmit 256, each IN FIFO 256 (6 of them). An IN FIFO
++	 * must hold a whole 512-byte high-speed packet, or dwc2 finds "No
++	 * suitable fifo" for a bulk IN endpoint; the split below (the iOS
++	 * driver's) gives each about 106 words on a 2048-word FIFO RAM. Used
++	 * when it fits the RAM; the iOS driver's split otherwise.
++	 */
++	if (n >= 1 && 256 + 256 + 256 * min(n, 6) <= depth) {
++		p->g_rx_fifo_size = 256;
++		p->g_np_tx_fifo_size = 256;
++		for (i = 1; i <= min(n, 6) && i < MAX_EPS_CHANNELS; i++)
++			p->g_tx_fifo_size[i] = 256;
++	} else {
++		p->g_rx_fifo_size = depth >= 2000 ? 1280 : (big ? 512 : 256);
++		if (hsotg->hw_params.en_multiple_tx_fifo)
++			p->g_np_tx_fifo_size = big ? 128 : 64;
++		else
++			p->g_np_tx_fifo_size = big ? 512 : 256;
++		avg = dwc2_hsotg_tx_fifo_average_depth(hsotg);
++		for (i = 1; i <= n && i < MAX_EPS_CHANNELS; i++)
++			p->g_tx_fifo_size[i] = min(avg, big ? 512 : 256);
++	}
++	dev_info(hsotg->dev, "s5l8740 FIFOs: %u words, %d IN; receive %u, non-periodic %u, IN 1 %u\n",
++		 depth, n, p->g_rx_fifo_size, p->g_np_tx_fifo_size, p->g_tx_fifo_size[1]);
+ }
+ 
  const struct of_device_id dwc2_of_match_table[] = {
- 	{ .compatible = "brcm,bcm2835-usb", .data = dwc2_set_bcm_params },
- 	{ .compatible = "hisilicon,hi6220-usb", .data = dwc2_set_his_params },
-@@ -320,6 +355,7 @@
+@@ -320,6 +373,7 @@
  	{ .compatible = "lantiq,xrx200-usb", .data = &dwc2_set_ltq_xrx200_params },
  	{ .compatible = "lantiq,xrx300-usb", .data = &dwc2_set_ltq_xrx200_params },
  	{ .compatible = "snps,dwc2" },

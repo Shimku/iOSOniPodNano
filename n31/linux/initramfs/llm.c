@@ -643,18 +643,22 @@ static void screen_test(void)
 	fflush(stdout);
 }
 
-/* "kernel": first the lines that say how the screen, the flash and the CPU
- * started (mach-nano7/lcd.c's "panel refresh from ...", simplefb, fb565,
- * nanda, cpufreq, lockups; up to 6, from anywhere in the log), then the
+/* "kernel": first up to 6 lines that matter, from anywhere in the log and
+ * most important first (in this order: a panic or lockup, the USB serial
+ * log's own lines (dwc2's FIFO split, a "No suitable fifo"), the ARMv5
+ * fix, then how the screen, the flash and the CPU started), then the
  * kernel log's last lines (the buttons' and PMU's own lines left out),
  * short enough for the screen */
-static const char *const KEY_LINES[] = { "nano7-lcd", "panel refresh", "simple-framebuffer", "fb0:", "fb565",
-					 "nanda", "nano7-cpufreq", "soft lockup", "Kernel panic", NULL };
+static const char *const KEY_LINES[] = { "Kernel panic", "soft lockup", "dwc2", "nano7-usb", "g_serial", "gadget",
+					 "armv5_ldrd", "nano7-lcd", "panel refresh", "fb565", "simple-framebuffer",
+					 "fb0:", "nanda", "nano7-cpufreq", NULL };
+#define NKEY 6
 
 static void kernel_lines(int n)
 {
 	FILE *f = popen("dmesg 2>/dev/null", "r");
-	static char ring[24][56], key[6][56];
+	static char ring[24][56], key[NKEY][56];
+	int keyp[NKEY], keyo[NKEY];	/* priority (index in KEY_LINES), arrival */
 	char l[512];
 	int k = 0, total = 0, nk = 0;
 
@@ -672,11 +676,24 @@ static void kernel_lines(int n)
 		/* the time stamp, shortened to whole seconds */
 		char *e = *m == '[' ? strchr(m, ']') : NULL;
 
-		for (int j = 0; KEY_LINES[j] && nk < 6; j++)
+		for (int j = 0; KEY_LINES[j]; j++)
 			if (strstr(l, KEY_LINES[j])) {
-				snprintf(key[nk], sizeof(key[nk]), "%.55s", e ? (e[1] == ' ' ? e + 2 : e + 1) : m);
-				key[nk][strcspn(key[nk], "\n")] = 0;
-				nk++;
+				int w = nk;	/* a free place, or the least important one if it is less so */
+
+				if (nk == NKEY) {
+					w = 0;
+					for (int i = 1; i < NKEY; i++)
+						if (keyp[i] > keyp[w] || (keyp[i] == keyp[w] && keyo[i] > keyo[w]))
+							w = i;
+					if (keyp[w] <= j)
+						break;
+				} else {
+					nk++;
+				}
+				snprintf(key[w], sizeof(key[w]), "%.55s", e ? (e[1] == ' ' ? e + 2 : e + 1) : m);
+				key[w][strcspn(key[w], "\n")] = 0;
+				keyp[w] = j;
+				keyo[w] = total;
 				break;
 			}
 
@@ -689,8 +706,15 @@ static void kernel_lines(int n)
 		total++;
 	}
 	pclose(f);
-	for (int i = 0; i < nk; i++)
-		printf("* %s\n", key[i]);
+	for (int done = 0; done < nk; done++) {	/* most important first, then in log order */
+		int b = -1;
+
+		for (int i = 0; i < nk; i++)
+			if (keyp[i] >= 0 && (b < 0 || keyp[i] < keyp[b] || (keyp[i] == keyp[b] && keyo[i] < keyo[b])))
+				b = i;
+		printf("* %s\n", key[b]);
+		keyp[b] = -1;
+	}
 	if (nk)
 		printf("--\n");
 	for (int i = 0; i < n && i < total; i++)
