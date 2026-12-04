@@ -7,7 +7,7 @@ In this folder (MIT, LICENSES/MIT-nano-parts.txt):
   claude/os-tiles, n31/linux/kit/ and n31/linux/android/.
 - mac/IMAGES-SHA256SUMS.txt: the check numbers of the images made with
   these same scripts for the emulator tests (only numbers, no image).
-- tiles-SHA256SUMS.txt: os-tiles-5's check numbers (its linux.bin).
+- tiles-SHA256SUMS.txt: the OS tiles kit's check numbers (its linux.bin).
 
 Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
 - Google's Android SDK system images (Android SDK licence), each checked
@@ -17,7 +17,20 @@ Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
     2.2  android-2.2_r03.zip                       sha1 231262c63eefdff8fd0386e9ccfefeb27a8f9202
     2.3  sys-img/android/armeabi-v7a-10_r05.zip    sha1 8537616a7add47cce24c60f18bc2429e3dc90ae3
     4.0  sys-img/android/armeabi-v7a-15_r05.zip    sha1 03d7ed95a9d3b107e3f2e5b166d017ea12529e70
+    4.2  sys-img/android/armeabi-v7a-17_r06.zip    sha1 a18a3fd0958ec4ef52507f58e414fc5c7dfd59d6
   Android's source code: source.android.com.
+- Open-source apps from F-Droid's archive (https://f-droid.org/archive/),
+  each checked against the SHA-256 in F-Droid's own index, put into the
+  images as system apps (mkandroid.py's EXTRA_APKS). Their licences and
+  sources (from F-Droid's index):
+    Solitaire 1.12.2 (com.kmagic.solitaire)           Apache-2.0
+    Frozen Bubble 1.12 (org.jfedor.frozenbubble)      GPL-2.0-or-later
+    OpenSudoku 1.1.5 (cz.romario.opensudoku)          GPL-3.0-only
+    Notepad 1.06 (bander.notepad)                     Apache-2.0
+    Arity 1.27 (arity.calculator)                     Apache-2.0
+    Replica Island 1.4 (com.replica.replicaisland)    Apache-2.0
+    Blockinger 1.8.2 (org.blockinger.game; 2.2 and up) GPL-3.0-or-later
+  Each app's source is linked from its page at f-droid.org/packages/<id>.
 - with --build-tools only: lz4 1.10.0 (BSD-2-Clause library),
   squashfs-tools 4.6.1 (GPL-2.0-or-later), e2fsprogs 1.47.1 (GPL-2.0),
   release sources checked by SHA-256, built in tools/ on the Mac.

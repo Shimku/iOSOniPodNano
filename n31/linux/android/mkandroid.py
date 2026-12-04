@@ -31,7 +31,7 @@ S = B + "sys-img/android/"
 # REL: (url, sha1, name inside the zip, system format, label)
 # sha1: as listed in Google's repository XML: platform zips in
 # dl.google.com/android/repository/repository2-1.xml, system images in
-# .../sys-img/android/sys-img2-1.xml (all ten checked 2026-11-29).
+# .../sys-img/android/sys-img2-1.xml (all ten checked 2026-11-29; 4.2 added 2026-12-04).
 RELS = {
     "1.5": (B + "android-1.5_r04-linux.zip", "5c134b7df5f4b8bd5b61ba93bdaebada8fa3468c", "android-1.5_r04-linux/images/", "yaffs2", "Android 1.5 (API 3, armeabi)"),
     "1.6": (B + "android-1.6_r03-linux.zip", "483ed088e45bbdf3444baaf9250c8b02e5383cb0", "android-1.6_r03-linux/images/", "yaffs2", "Android 1.6 (API 4, armeabi)"),
@@ -40,6 +40,7 @@ RELS = {
     "2.3": (S + "armeabi-v7a-10_r05.zip", "8537616a7add47cce24c60f18bc2429e3dc90ae3", "armeabi-v7a/", "ext4", "Android 2.3.7 (API 10, armeabi-v7a)"),
     "4.0": (S + "armeabi-v7a-15_r05.zip", "03d7ed95a9d3b107e3f2e5b166d017ea12529e70", "armeabi-v7a/", "ext4", "Android 4.0.4 (API 15, armeabi-v7a)"),
     "4.1": (S + "armeabi-v7a-16_r06.zip", "69b944b0d5a18c8563fa80d7d229af64890f724e", "armeabi-v7a/", "ext4", "Android 4.1 (API 16, armeabi-v7a)"),
+    "4.2": (S + "armeabi-v7a-17_r06.zip", "a18a3fd0958ec4ef52507f58e414fc5c7dfd59d6", "armeabi-v7a/", "ext4", "Android 4.2.2 (API 17, armeabi-v7a)"),
     "4.4": (S + "armeabi-v7a-19_r05.zip", "d1a5fd4f2e1c013c3d3d9bfe7e9db908c3ed56fa", "armeabi-v7a/", "ext4", "Android 4.4 (API 19, armeabi-v7a)"),
     "5.0": (S + "armeabi-v7a-21_r04.zip", "8c606f81306564b65e41303d2603e4c42ded0d10", "armeabi-v7a/", "ext4", "Android 5.0 (API 21, armeabi-v7a)"),
     "7.0": (S + "armeabi-v7a-24_r07.zip", "3454546b4eed2d6c3dd06d47757d6da9f4176033", "armeabi-v7a/", "ext4", "Android 7.0 (API 24, armeabi-v7a)"),
@@ -61,8 +62,56 @@ KEEP_APPS = {"Launcher", "Launcher2", "Launcher3", "SystemUI", "SettingsProvider
              # the SDK images' first-boot app: sets device_provisioned=1 and disables itself.
              # Without it the Home key did nothing in 1.6 to 4.0 (KeyguardViewMediator
              # treats an unprovisioned device as input-restricted; NanoEmu, 2 Dec). It runs
-             # at every start here, as /data is in RAM. Not in 1.6 (see below).
+             # at every start here, as /data is in RAM (and once more later: the
+             # stage-1 init's setup-again.sh).
              "SdkSetup"}
+# More of the SDK image's own apps per release (4 Dec: "more apps, like iOS has").
+# They are only started when opened; each one costs start-up time (every
+# app's code is compiled at each start: /data is in RAM). The keyboard
+# (LatinIME, with the contacts and user dictionary providers 2.2's needs) goes
+# back into 2.2, whose lean image had none: no typing in the Browser.
+KEEP_MORE = {
+    "1.6": {"Music", "SpareParts", "Development", "GestureBuilder"},
+    "2.2": {"LatinIME", "ContactsProvider", "UserDictionaryProvider", "Music", "SpareParts", "Development"},
+    "2.3": {"Music", "SpareParts", "Development"},
+    # 4.x: no keyboard after all: with SystemUI (needed for the wallpaper)
+    # 4.0's swap was nearly full at home, and with the keyboard too it took
+    # 106-122 s to get there and missed keys (NanoEmu, 4 Dec)
+    "4.0": {"Music", "Development"},
+    "4.2": {"Music", "Development"},
+}
+# Open-source apps from F-Droid's archive (builds that run on these releases),
+# put in as system apps: name: (URL, SHA-256 from F-Droid's index, first release)
+EXTRA_APKS = {
+    "Solitaire": ("https://f-droid.org/archive/com.kmagic.solitaire_450.apk",
+                  "62d3800098cffb9f7137b41a609ea5617cb2caad5e6413af3d4b699a98ae1276", "1.5"),        # Apache-2.0
+    "FrozenBubble": ("https://f-droid.org/archive/org.jfedor.frozenbubble_13.apk",
+                     "93b2e25005974b6168b3c6fba98c9aec96a30109d5f06e3fe23a18b4b86fdd60", "1.5"),     # GPL-2.0+
+    "OpenSudoku": ("https://f-droid.org/archive/cz.romario.opensudoku_1105.apk",
+                   "84d7778cae3560ccb3cc9b3e03d9fe7974d55d50d9cc775ecbb4e7d7b632d75e", "1.5"),       # GPL-3.0
+    "Notepad": ("https://f-droid.org/archive/bander.notepad_12.apk",
+                "f10b04137a7d9968f65171d97c56d793e559a76584f388589f52def440cb7ae3", "1.5"),          # Apache-2.0
+    "Arity": ("https://f-droid.org/archive/arity.calculator_27.apk",
+              "7b494b4c0fa0ec3c3047fc980d12b82b8049e125c91baf571df8071e3126dcc9", "1.5"),            # Apache-2.0
+    "ReplicaIsland": ("https://f-droid.org/archive/com.replica.replicaisland_14.apk",
+                      "35d900fabe6bbc05899c3fcc0fb5926a5a901d807889d0d111b34a1e87d7acde", "1.6"),    # Apache-2.0
+    "Blockinger": ("https://f-droid.org/archive/org.blockinger.game_14.apk",
+                   "0c51e2255401eeb16ada6ea4eaa8aec1c2b715a789b12a004355a3812fe1c111", "2.2"),       # GPL-3.0+
+}
+
+
+def fetch256(url, sha256, dl):
+    os.makedirs(dl, exist_ok=True)
+    path = os.path.join(dl, os.path.basename(url))
+    if not os.path.exists(path) or hashlib.sha256(open(path, "rb").read()).hexdigest() != sha256:
+        subprocess.run(["curl", "-fL", "--retry", "3", "-o", path + ".part", url], check=True)
+        os.rename(path + ".part", path)
+    h = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    if h != sha256:
+        sys.exit("%s: sha256 %s, expected %s" % (path, h, sha256))
+    return path
+
+
 PROPS = {
     "ro.sf.lcd_density": "120",          # 240 x 432 on 1.5": ldpi
     "dalvik.vm.heapsize": "24m",         # CDD 2.x: at least 16 MB per app (ldpi/mdpi)
@@ -372,7 +421,7 @@ ART_PROPS = {
 
 def set_props(path, notes, rel=""):
     props = dict(PROPS, **(ART_PROPS if rel >= "5" else {}))
-    if rel >= "4" and ("--lean" in sys.argv or rel == "4.0"):
+    if rel >= "4" and ("--lean" in sys.argv or rel in ("4.0", "4.2")):
         # Launcher2 shows no first-run hints ("clings") in a test harness:
         # in run 00:15 they covered the home screen and slowed it down
         props["ro.test_harness"] = "1"
@@ -387,6 +436,8 @@ def main():
     rel, out = sys.argv[1], os.path.abspath(sys.argv[2])
     dl = sys.argv[sys.argv.index("--dl") + 1] if "--dl" in sys.argv else os.path.join(out, "dl")
     keep_apps = "--keep-apps" in sys.argv
+    keep_names = {sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--keep" and i + 1 < len(sys.argv)}
+    keep_names |= KEEP_MORE.get(sys.argv[1], set()) if "--no-more-apps" not in sys.argv else set()
     # research (7.0): SELinux labels from the image's file_contexts as
     # squashfs xattrs; the images for the tile are made without
     labels_on = "--selinux-labels" in sys.argv
@@ -394,7 +445,7 @@ def main():
     # open, swap not full at home); 2.2 since run 01:43 (the full image ran
     # out of swap after Calculator, 01:37; lean: all four apps, 34 of 57 MB
     # swap free at home); --lean is kept for trying it elsewhere
-    lean = "--lean" in sys.argv or rel in ("2.2", "4.0")
+    lean = "--lean" in sys.argv or rel in ("2.2", "4.0", "4.2")	# 4.2 since 4 Dec, as 4.0
     url, sha1, inner, fmt, label = RELS[rel]
     z = fetch(url, sha1, os.path.join(dl, "android-sdk"))
     work = os.path.join(out, "work-" + rel)
@@ -523,16 +574,32 @@ def main():
                                                         "UserDictionaryProvider", "TelephonyProvider",
                                                         "WallpaperCropper", "PrintSpooler"))
                 # lean (4.0, 21:50): also no keyboard, no status
-                # bar, no backup/search helpers, for memory at home
-                drop = drop or (lean and base in ("LatinIME", "SystemUI", "ApplicationsProvider",
+                # bar, no backup/search helpers, for memory at home.
+                # SystemUI is kept on 4.x since 4 Dec: from 4.0 it also draws the
+                # wallpaper (ImageWallpaper), and without it the launcher's
+                # see-through window was drawn over old frames on the iPod
+                # (doubled clock, repeated icons; in NanoEmu the menu stayed after
+                # Back). With it: 15 of 15 in NanoEmu twice, home 51 s and 54 s,
+                # no process killed, swap 2-4 of 56 MB free at home
+                drop = drop or (lean and base == "SystemUI" and rel < "4")
+                drop = drop or (lean and base in ("LatinIME", "ApplicationsProvider",
                                                   "SharedStorageBackup", "BackupRestoreConfirmation",
                                                   "MediaProvider", "DownloadProvider", "TelephonyProvider",
                                                   "UserDictionaryProvider", "Term"))
-                # 1.6: with SdkSetup the keys and touches stopped working in 2 of 3
-                # starts (NanoEmu, 2 Dec; the old images were fine): left out there,
-                # so Home does nothing in 1.6 (Back, Menu, Volume work)
-                drop = drop or (base == "SdkSetup" and rel in ("1.5", "1.6"))
-                if drop or (base not in KEEP_APPS and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider" and not lean)):
+                # SdkSetup is kept in 1.6 too since 4 Dec. It had been left out of
+                # 1.6 after "keys stopped working in 2 of 3 starts" (2 Dec, an
+                # older kernel: before the binder wait, the LDRD fix and others)
+                # and "no home screen in 3 of 3" (3 Dec, runs made while the Mac
+                # slept: pmset shows clamshell sleep 19:58-22:57, which stalls the
+                # emulator). With linux.bin c9c3ff4a and the Mac awake, 1.6 with
+                # SdkSetup reached its home screen in 5 of 5 starts, keys and touch
+                # working (Home in 4: the 5th was the race that setup-again.sh in
+                # the stage-1 init deals with; NanoEmu, 4 Dec). Without it Home did nothing in 1.6
+                # (also on the iPod, 4 Dec)
+                # --keep NAME (repeatable, for trying things): keep that app whatever the rules say
+                drop = drop and base not in keep_names
+                if drop or (base not in KEEP_APPS and base not in keep_names
+                            and not (rel in ("2.1", "2.2", "2.3") and base == "ContactsProvider" and not lean)):
                     shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
                     if not f.endswith(".odex"):
                         gone.append(sub + "/" + base)
@@ -540,14 +607,26 @@ def main():
                     kept.append(sub + "/" + base)
         notes.append("apps left out: " + " ".join(gone))
         notes.append("apps kept: " + " ".join(kept))
+    if "--no-more-apps" not in sys.argv:
+        added = []
+        for name, (url, sha256, first) in sorted(EXTRA_APKS.items()):
+            if rel < first:
+                continue
+            apk = fetch256(url, sha256, os.path.join(dl, "f-droid"))
+            shutil.copyfile(apk, os.path.join(sysdir, "app", name + ".apk"))
+            added.append(name)
+        if added:
+            notes.append("apps added from F-Droid: " + " ".join(added))
     for d in ("data", "cache", "mnt", "sdcard", "acct", "config"):
         if not os.path.lexists(os.path.join(root, d)):
             os.makedirs(os.path.join(root, d))
     open(os.path.join(root, "android.release"), "w").write(label + "\n")
-    # 4.4 and up import /init.${ro.hardware}.rc for the storage setup; the
+    # 4.2 and up import /init.${ro.hardware}.rc for the storage setup; the
     # nano's kernel reports "Generic DT based system". Without
-    # EXTERNAL_STORAGE, android.os.Debug's static init throws and zygote dies.
-    if rel >= "4.4":
+    # EXTERNAL_STORAGE, android.os.Debug's static init throws and zygote dies
+    # (4.4; 4.2 too: "could not import file '/init.genericdtbasedsystem.rc'",
+    # then the same NullPointerException, zygote every 5 s, NanoEmu 4 Dec).
+    if rel >= "4.2":
         open(os.path.join(root, "init.genericdtbasedsystem.rc"), "w").write(
             "# nano: storage part of init.goldfish.rc (RAM only)\n"
             "on init\n"
