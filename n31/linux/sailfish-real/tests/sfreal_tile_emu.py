@@ -250,10 +250,24 @@ try:
         R["settings_log"] = [l.rstrip()[:200] for l in (e.run("tail -n 40 /tmp/jolla-settings.log", 60) or [])]
         for l in R["settings_log"][-12:]:
             say("  jolla-settings: " + l)
+    if APP:
+        # (while Settings is still open: --open-apps below closes it first)
+        # Sailfish's way out of an app: swipe in from the side edge; the app goes to the
+        # switcher as its cover (CATEGORY=cover, QT_QPA_PLATFORM=wayland in the invoker)
+        before = e.shot("05-settings-last")
+        e.pswipe(238, 216, 30, 216, n=12); time.sleep(15)
+        after = e.shot("06-edge-swipe")
+        d = picture(after) - picture(before)
+        step("edge_swipe", abs(d) > 2, "the screen changed (mean brightness %.1f -> %.1f; shots/06-edge-swipe.png)" % (picture(before), picture(after)))
     if "--open-apps" in sys.argv:
         # the apps added on 4 Dec (Jolla's Calculator, Clock, Notes): each started
         # the way the launcher starts it (our invoker), running 20 s later with a
-        # window drawn, then closed again (memory); one step each
+        # window drawn, then closed again (memory); one step each. Settings is
+        # closed first, as the kit's instructions say (one app at a time). Each
+        # app must draw with the apps' renderer (its environment), the home
+        # screen with its own (since kit-11: llvmpipe home, softpipe apps)
+        if APP:
+            e.run("kill $(pidof jolla-settings) 2>/dev/null; sleep 5", 60)
         for app in sys.argv[sys.argv.index("--open-apps") + 1].split(","):
             before = e.shot("09-before-%s" % app)
             e.run("invoker --type=silica-qt5 /usr/bin/%s" % app, 30)
@@ -268,6 +282,10 @@ try:
             after = e.shot("09-app-%s" % app)
             out = e.run("pidof %s" % app, 60) or []
             alive = any(re.match(r"^\d+", l.strip()) for l in out)
+            env = " ".join(l.strip() for l in (e.run("tr '\\000' '\\n' < /proc/$(pidof %s)/environ | grep GALLIUM_DRIVER" % app, 60) or [])
+                           if l.strip().startswith("GALLIUM_DRIVER="))
+            R.setdefault("app_renderer", {})[app] = env
+            say("  %s: %s" % (app, env or "no GALLIUM_DRIVER seen"))
             log = [l.rstrip()[:160] for l in (e.run("tail -n 6 /tmp/%s.log" % app, 60) or [])]
             for l in log:
                 say("  %s: %s" % (app, l))
@@ -297,14 +315,6 @@ try:
              % (v.get("compact_migrate_scanned"), v.get("compact_isolated"), v.get("pgmigrate_success"),
                 v.get("pgmigrate_fail"), v.get("compact_daemon_wake"),
                 big(bi[0]) if bi else "?", big(bi[1]) if len(bi) == 2 else "?"))
-    if APP:
-        # Sailfish's way out of an app: swipe in from the side edge; the app goes to the
-        # switcher as its cover (CATEGORY=cover, QT_QPA_PLATFORM=wayland in the invoker)
-        before = e.shot("05-settings-last")
-        e.pswipe(238, 216, 30, 216, n=12); time.sleep(15)
-        after = e.shot("06-edge-swipe")
-        d = picture(after) - picture(before)
-        step("edge_swipe", abs(d) > 2, "the screen changed (mean brightness %.1f -> %.1f; shots/06-edge-swipe.png)" % (picture(before), picture(after)))
     for k, name in (("home", "06-key-home"), ("up", "07-key-volup"), ("p", "08-key-power")):
         e.key(k); time.sleep(10); e.shot(name)
     step("still_running", e.p.poll() is None and "lipstick stopped" not in e.text(), "after the keys")

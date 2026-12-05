@@ -21,7 +21,10 @@ echo "invoker: $* at $(cut -d' ' -f1 /proc/uptime) s" > /dev/console
 # QT_QPA_PLATFORM=wayland, not wayland-egl (the same Qt client, another name): Silica
 # checks for the name "wayland" and only then marks its cover window as a cover
 # (CATEGORY=cover); without it Jolla home showed the cover over the app (NanoEmu, 2 Dec)
-env="EGL_PLATFORM=wayland EGL_SOFTWARE=1 QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=/usr/lib/nano-touchfix.so"
+# GALLIUM_DRIVER: the apps' renderer, softpipe unless the iPod's Sailfish
+# folder chose one for everything (the image's /init: an LLVM in every app
+# did not fit next to the home screen's)
+env="EGL_PLATFORM=wayland EGL_SOFTWARE=1 QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=wayland-0 GALLIUM_DRIVER=${NANO_APP_GALLIUM:-softpipe} LD_PRELOAD=/usr/lib/nano-touchfix.so"
 cmd="cd /tmp; env $env $* > /tmp/$name.log 2>&1 < /dev/null; echo \"invoker: $name ended (\$?) at \$(cut -d' ' -f1 /proc/uptime) s\" > /dev/console"
 if [ -p /run/nano-apps ]; then echo "$cmd" > /run/nano-apps
 else ( setsid sh -c "$cmd" & ); fi

@@ -1,7 +1,27 @@
-Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-7)
+Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-8)
 ================================================================================
 
-New in sfos-real-extra-7 (4 Dec, after the seventh iPod test)
+New in sfos-real-extra-8 (5 Dec, after the eighth iPod test)
+- Apps open again. On the iPod (eighth test) Settings and Calculator hung
+  with llvmpipe, the faster renderer, which kit-10 had made the default for
+  everything. In the emulator at the iPod's speed the same thing ran out of
+  memory: llvmpipe puts a copy of LLVM in every app, and with Settings
+  open the 56 MB swap filled and 5 to 10 MB of memory was left. Now the
+  home screen keeps llvmpipe (it got Sailfish to its home screen in about 2
+  minutes on the iPod instead of about 7) and the apps draw with softpipe,
+  the smaller one. Emulator at the iPod's speed (5 Dec): Settings opened
+  and ran; then, one at a time, Calculator and Clock opened and drew
+  (screenshots), each drawing with softpipe; nothing was killed for
+  memory. Memory is still tight while an app starts (down to 6-8 MB for a
+  moment, swap full), then about 21 MB free with the app open.
+- An empty file softpipe or llvmpipe in the iPod's Sailfish folder still
+  puts home and apps on that one renderer (llvmpipe for everything is what
+  hung on the iPod).
+- Close an app (swipe down from the top edge) before opening another, as
+  before.
+- It expects os-tiles-11's linux.bin (os-tiles-10's works too).
+
+Earlier (sfos-real-extra-7, 4 Dec, after the seventh iPod test)
 - llvmpipe is the default now. On the iPod Sailfish reached its home
   screen in about 7 minutes with softpipe and about 2 with llvmpipe, and
   felt much snappier once up. An empty file named softpipe in the iPod's
@@ -156,7 +176,7 @@ writes stays in memory.
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
     source ~/nano7/env.sh
-    cd ~/nano7-tests/sfos-real-extra-7
+    cd ~/nano7-tests/sfos-real-extra-8
     shasum -a 256 -c SHA256SUMS.txt
     sh mac/make-sfos-real-image.sh --tools
 If it says mksquashfs is missing: it also uses one that an android-images
@@ -174,7 +194,7 @@ It ends with SFOS_REAL_IMAGE_OK.
 STEP 2: COPY (iPod in Disk Mode, after a fresh backup)
 os-tiles-10 must already be on the iPod (its copy-os-tiles.sh). Then:
     cd ~/nano7/nano7kit-nabase && ./start nabase backup     (ends NABASE_BACKUP_OK)
-    cd ~/nano7-tests/sfos-real-extra-7
+    cd ~/nano7-tests/sfos-real-extra-8
     sh copy-sfos-real.sh --check
     sh copy-sfos-real.sh
 It ends with SFOS_REAL_COPY_OK. Eject the iPod in Finder.
