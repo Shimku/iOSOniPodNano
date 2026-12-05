@@ -36,6 +36,9 @@ can go there too: old releases need old builds (F-Droid's archive keeps
 them).
 
 What else is new in these images (5 Dec, after the eighth and ninth iPod tests)
+- Home always works: Android's lock screen is made to answer "set up"
+  (a timing race could leave Home dead for a whole start), and 4.0 and 4.2
+  have no lock screen (os-tiles-12's README says why).
 - Built-in apps: Android's own Browser, Calculator, Clock, Settings, Music,
   Dev Tools, Spare Parts (not 4.x) and Gestures Builder (1.6), and the
   keyboard (not 4.2). Music finds no songs (there is no SD card). With the

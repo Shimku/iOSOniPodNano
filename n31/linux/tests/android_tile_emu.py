@@ -198,6 +198,14 @@ class Emu:
             time.sleep(0.5)
         return False
 
+    def wait_from(self, pat, start, sec):
+        end = time.time() + sec
+        while time.time() < end and self.p.poll() is None:
+            if re.search(pat, self.text()[start:]):
+                return True
+            time.sleep(0.5)
+        return False
+
     def run(self, line, t=60):
         self.n += 1
         mark = "ZZ%dQ" % self.n
@@ -536,6 +544,34 @@ try:
             res.append((a, has == (a[0] == "+")))
         step("apps_folder", all(ok for _, ok in res) and bool(said),
              "; ".join("%s %s" % (a, "ok" if ok else "WRONG") for a, ok in res) + " | stage 1: " + " / ".join(dict.fromkeys(said)))
+    # --home-presses N: from an app, Home N times: every press must start the
+    # home screen (the log's HOME start after each key-up), as the lock
+    # screen's "set up" race could leave Home dead for the whole start
+    if "--home-presses" in sys.argv:
+        n = int(opt("--home-presses", "3"))
+        starts = 0
+        for k in range(n):
+            e.run("am start -n %s%s" % (APPS["settings"], " &" if REL < "2.3" else ""), 60)
+            time.sleep(20 if REL >= "4" else 10)
+            at = len(e.text())
+            e.key("home")
+            # 1.6-2.3 "Starting activity: Intent { act=...", 4.x "START {act=..."
+            if e.wait_from(r"(Starting|START)[^\n]{0,40}act=android\.intent\.action\.MAIN cat=\[android\.intent\.category\.HOME\]", at, 30):
+                starts += 1
+            time.sleep(5)
+        e.shot("12-after-home-presses")
+        step("home_presses", starts == n, "%d of %d Home presses started the home screen" % (starts, n))
+    # --sleep-wake (4.x): Power puts Android to sleep (input keyevent 26),
+    # Menu wakes it: the home screen must come back, with no lock screen
+    if "--sleep-wake" in sys.argv and REL >= "4":
+        before = e.shot("12-before-sleep")
+        e.run("input keyevent 26", 120)
+        time.sleep(10)
+        e.run("input keyevent 82", 120)
+        time.sleep(15)
+        after = e.shot("12-after-wake")
+        kg = " ".join(l.strip() for l in (e.run("dumpsys window windows", 60) or []) if "Keyguard" in l and "isVisible" not in l)[:200]
+        step("sleep_wake", not changed(before, after), "after Power then Menu the screen is as before (no lock screen); %s" % (kg or "no Keyguard window listed"))
     # --open-apps: the apps added on 4 Dec (mkandroid's KEEP_MORE and F-Droid
     # list), each opened by its launcher entry (monkey, which finds it by
     # package), running 15 s later with something drawn, then Home

@@ -15,9 +15,19 @@ New since os-tiles-11 (5 Dec, after the ninth iPod test)
     service answers, each try given 120 s, for up to 20 minutes; Sailfish:
     every 5 s for up to 5 minutes), and the kernel log says when it took
     ("stay awake while charging: on", "display never blanks").
-  - Android 4.0 and 4.2: no lock screen at all (if they ever do sleep, a
-    button brings the screen back as it was). In os-tiles-11's 4.0 the
-    lock screen should open with Play (Menu); the emulator was not tried.
+  - Home: no more starts where Home does nothing at all. Android ignores
+    Home until its lock screen believes the device is set up, and a timing
+    race at every start could leave it believing "not set up" (seen about
+    1 start in 6 in the emulator, again on 5 Dec). Running Google's setup
+    app once more (since os-tiles-10) could not fix that, it turned out:
+    Android skips writing a setting that already has that value, so the
+    lock screen was never told. The images (android-images-6) now make that
+    check answer "set up" outright, and the re-run is gone (two fewer slow
+    helper programs right after the start).
+  - Android 4.0 and 4.2: no lock screen at all (android-images-6), so if
+    they ever do sleep, a button brings the screen back as it was. In
+    os-tiles-11's 4.0 the lock screen should open with Play (Menu); the
+    emulator was not tried.
   Emulator: os-tiles-11 never slept there (the setting took in time), so
   the emulator cannot show the fix; what it shows is that the setting is
   on after the start, that Android keeps working, and the log lines.

@@ -543,25 +543,62 @@ def main():
             os.rename(sw, os.path.join(egl, "libGLES_swagl.so"))
             notes.append("renamed /system/lib/egl/libGLES_android.so -> libGLES_swagl.so")
     here = os.path.dirname(os.path.abspath(__file__))
-    # 4.x: no GLES 2.0 here, so hwui must report "not available" (dexpatch.py)
-    if "4" <= rel < "5":
+    def dexpatch(base, cls_names, method, val):
+        """make method (in the first of cls_names found) return val, in
+        /system/framework/BASE.odex, or in the classes.dex of BASE.jar"""
         fw = os.path.join(sysdir, "framework")
-        odex, jar = os.path.join(fw, "framework.odex"), os.path.join(fw, "framework.jar")
-        args = ["Landroid/view/GLES20Canvas;", "isAvailable", "0"]
+        odex, jar = os.path.join(fw, base + ".odex"), os.path.join(fw, base + ".jar")
+        tmp = None
         if os.path.exists(odex):
-            subprocess.run([sys.executable, os.path.join(here, "dexpatch.py"), odex] + args, check=True)
+            target = odex
         else:
-            tmp = os.path.join(work, "classes.dex")
+            tmp = target = os.path.join(work, "classes.dex")
             with zipfile.ZipFile(jar) as z:
                 open(tmp, "wb").write(z.read("classes.dex"))
-                items = [(i, z.read(i.filename)) for i in z.infolist() if i.filename != "classes.dex"]
-            subprocess.run([sys.executable, os.path.join(here, "dexpatch.py"), tmp] + args, check=True)
+                items = [(i, z.read(i.filename)) for i in z.infolist()]
+        done = [c for c in cls_names if subprocess.run(
+            [sys.executable, os.path.join(here, "dexpatch.py"), target, c, method, str(val)],
+            stdout=subprocess.DEVNULL).returncode == 0]
+        if not done:
+            sys.exit("dexpatch: no %s in %s" % (method, base))
+        if tmp:
+            # same entries, order and times (the same input gives the same image)
             with zipfile.ZipFile(jar, "w") as z:
                 for i, data in items:
-                    z.writestr(i, data)
-                z.write(tmp, "classes.dex", zipfile.ZIP_DEFLATED)
+                    z.writestr(i, open(tmp, "rb").read() if i.filename == "classes.dex" else data)
             os.unlink(tmp)
-        notes.append("framework: GLES20Canvas.isAvailable() -> false (software drawing, no GLES 2.0)")
+        notes.append("%s: %s.%s() -> %s" % (base, done[0].strip("L;").replace("/", "."), method,
+                                             "does nothing" if val == "void" else "true" if val else "false"))
+    # 4.x: no GLES 2.0 here, so hwui must report "not available": with no GLES
+    # 2.0 on the nano (software EGL is GLES 1.x only), apps that ask for
+    # hardware drawing die in HardwareRenderer; every process draws in software
+    if "4" <= rel < "5":
+        dexpatch("framework", ["Landroid/view/GLES20Canvas;"], "isAvailable", 0)
+    # Home: Android ignores Home until the lock screen's monitor believes the
+    # device is set up (device_provisioned). It reads the flag once and then
+    # waits to be told of a change; when SdkSetup writes it at the first start,
+    # the settings provider raises sys.settings_secure_version (through init,
+    # without waiting) and then tells the monitor, which can re-read its cached
+    # 0 before the new number lands: Home then does nothing until the next start
+    # (NanoEmu: 1.6 and 2.2 about 1 start in 6, 2.3 too, 5 Dec). Writing the
+    # flag again later did not help: the provider skips a write of the value it
+    # already has (SettingsCache), so nothing is told. Every start here is a
+    # first start, so the monitor's answer is made "set up" outright.
+    dexpatch("android.policy", ["Lcom/android/internal/policy/impl/KeyguardUpdateMonitor;",
+                                "Lcom/android/internal/policy/impl/keyguard/KeyguardUpdateMonitor;"],
+             "isDeviceProvisioned", 1)
+    # No lock screen: with the device "set up" from the start, Android would
+    # show its lock screen at boot (2.3 in NanoEmu, 5 Dec: the launcher never
+    # came to the front), and if it ever goes to sleep (its screen-off
+    # timeout; the screen is kept on, see nanostay in the stage-1 init) a
+    # button would wake it into the lock screen: on the iPod 4.0 woke into one
+    # that touch could not open (ninth test, 5 Dec). 4.x has a switch for it
+    # (isLockScreenDisabled); 1.6-2.3 do not, so their doKeyguard() returns
+    # at once.
+    if "4" <= rel < "5":
+        dexpatch("framework", ["Lcom/android/internal/widget/LockPatternUtils;"], "isLockScreenDisabled", 1)
+    else:
+        dexpatch("android.policy", ["Lcom/android/internal/policy/impl/KeyguardViewMediator;"], "doKeyguard", "void")
     for f, d in (("iPod_nano_buttons.kl", "usr/keylayout"), ("iPod_nano_touch_screen.idc", "usr/idc")):
         os.makedirs(os.path.join(sysdir, d), exist_ok=True)
         shutil.copy(os.path.join(here, "files", f), os.path.join(sysdir, d, f))
