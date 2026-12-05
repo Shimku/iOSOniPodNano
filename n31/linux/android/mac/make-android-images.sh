@@ -20,10 +20,10 @@
 # (brew install squashfs e2fsprogs) or from --build-tools (needs the Xcode
 # command line tools: xcode-select --install). Plus the Mac's own python3
 # (3.9 or later) and curl.
-# Apps: seven open-source apps from F-Droid's archive (checked by SHA-256)
-# are downloaded too: Frozen Bubble into images/iPod/Android/apps/ (the copy
-# step puts it in the iPod's Android/apps folder), the other six into
-# more-apps/ here. On the iPod, Android/apps is yours: drag any .apk into it
+# Apps: six open-source apps from F-Droid's archive (checked by SHA-256)
+# are downloaded too: Frozen Bubble, Replica Island and OpenSudoku into
+# images/iPod/Android/apps/ (the copy step puts them in the iPod's
+# Android/apps folder), Notepad, Arity and Blockinger into more-apps/ here. On the iPod, Android/apps is yours: drag any .apk into it
 # in Finder (Disk Mode) to add an app, delete one to remove it.
 # Writes only inside this folder: downloads in dl/, the images in
 # images/iPod/Android/, their check numbers in images/BUILT-SHA256SUMS.txt,

@@ -65,26 +65,27 @@ KEEP_APPS = {"Launcher", "Launcher2", "Launcher3", "SystemUI", "SettingsProvider
              # at every start here, as /data is in RAM (and once more later: the
              # stage-1 init's setup-again.sh).
              "SdkSetup"}
-# More of the SDK image's own apps per release. Since kit-11 only what is
-# needed to type: the keyboard (LatinIME, with the contacts and user
-# dictionary providers 2.2's needs) goes back into 2.2, whose lean image had
-# none. Music, Spare Parts, Dev Tools and Gestures Builder (kit-10) are out
-# again: every app here costs start-up time on every start (its code is
-# compiled at each start: /data is in RAM; 4.0 reached home in 125 s with
-# the kit-10 extras, 51-54 s without, NanoEmu 4 Dec), Music has nothing to
-# play without an SD card, and the other three are developer tools. --keep
-# NAME puts one back. Apps of your own go in the iPod's Android/apps folder
-# instead (android/rootfs/init).
-# 4.0 has its keyboard again since kit-11: it had been left out of 4.x when
-# 4.0 ran out of memory with it (home 106-122 s, keys missed; NanoEmu 4 Dec,
-# before the low memory killer). With the killer, at the iPod's speed
-# (NanoEmu icount, 5 Dec): home 64 s with it, 72 s without; the Browser's
-# keyboard up 5 s after a tap; every key check passed; one background app
-# (Clock) closed for memory. 4.2 stays without: with it, Home from the app
-# list took over 30 s instead of 2, swap 1.5 of 56 MB free at home.
+# More of the SDK image's own apps per release (5 Dec, after the ninth iPod
+# test: "five apps is too few, about nine or ten if the start takes about as
+# long"). Every app here costs start-up time on every start (its code is
+# compiled at each start: /data is in RAM): on the iPod 2.3 reached its home
+# screen in about 1 min 30 s with five apps and Frozen Bubble, 1 min 50 s
+# with kit-10's fourteen. Google's own Music (it finds no songs: no SD card),
+# Spare Parts, Dev Tools (and 1.6's Gestures Builder), plus the keyboard where
+# a release's lean image had none: 2.2 (with the contacts and user dictionary
+# providers it needs) and 4.0. 4.0's keyboard fits since the low memory
+# killer (os-tiles-10): at the iPod's speed (NanoEmu icount, 5 Dec) home 64 s
+# with it, 72 s without, the Browser's keyboard up 5 s after a tap, every key
+# check passed. 4.2 stays without one: with it, Home from the app list took
+# over 30 s instead of 2 and swap had 1.5 of 56 MB free at home. --keep NAME
+# puts any other one back. The F-Droid apps are not in the images: they go in
+# the iPod's Android/apps folder (android/rootfs/init).
 KEEP_MORE = {
-    "2.2": {"LatinIME", "ContactsProvider", "UserDictionaryProvider"},
-    "4.0": {"LatinIME", "UserDictionaryProvider"},
+    "1.6": {"Music", "SpareParts", "Development", "GestureBuilder"},
+    "2.2": {"LatinIME", "ContactsProvider", "UserDictionaryProvider", "Music", "SpareParts", "Development"},
+    "2.3": {"Music", "SpareParts", "Development"},
+    "4.0": {"LatinIME", "UserDictionaryProvider", "Music", "Development"},
+    "4.2": {"Music", "Development"},
 }
 # Open-source apps from F-Droid's archive (builds that run on these
 # releases): name: (URL, SHA-256 from F-Droid's index, first release).
@@ -93,8 +94,6 @@ KEEP_MORE = {
 # DEFAULT_APPS go there with the images; the rest wait in the kit's
 # more-apps folder.
 EXTRA_APKS = {
-    "Solitaire": ("https://f-droid.org/archive/com.kmagic.solitaire_450.apk",
-                  "62d3800098cffb9f7137b41a609ea5617cb2caad5e6413af3d4b699a98ae1276", "1.5"),        # Apache-2.0
     "FrozenBubble": ("https://f-droid.org/archive/org.jfedor.frozenbubble_13.apk",
                      "93b2e25005974b6168b3c6fba98c9aec96a30109d5f06e3fe23a18b4b86fdd60", "1.5"),     # GPL-2.0+
     "OpenSudoku": ("https://f-droid.org/archive/cz.romario.opensudoku_1105.apk",
@@ -108,7 +107,7 @@ EXTRA_APKS = {
     "Blockinger": ("https://f-droid.org/archive/org.blockinger.game_14.apk",
                    "0c51e2255401eeb16ada6ea4eaa8aec1c2b715a789b12a004355a3812fe1c111", "2.2"),       # GPL-3.0+
 }
-DEFAULT_APPS = {"FrozenBubble"}
+DEFAULT_APPS = {"FrozenBubble", "ReplicaIsland", "OpenSudoku"}
 
 
 def fetch256(url, sha256, dl):

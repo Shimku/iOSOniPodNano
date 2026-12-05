@@ -59,7 +59,7 @@ run_with() {
 	while read -r h f; do [ "$(sha "$V/${f#iPod/}")" = "$h" ] || good=1; done < "$K/images/BUILT-SHA256SUMS.txt"
 	ok $good "$sh_name: every built image on the iPod, read back right"
 	echo "$out" | grep -q "same     Android/android-1.6.sqfs"; ok $? "$sh_name: an image already the same is not copied again"
-	s=$(ls -d "$W/orig/android-images-5"/2*/ | head -n 1)
+	s=$(ls -d "$W/orig/android-images-6"/2*/ | head -n 1)
 	[ "$(cat "$s/Android/android-2.3.sqfs")" = "old 2.3" ]; ok $? "$sh_name: the replaced 2.3 image kept on the Mac"
 	[ "$(cat "$V/iOS/linux.bin")" = "tiles linux" ] && [ "$(cat "$V/Android/android-4.4.sqfs")" = "old 4.4 not built here" ]; ok $? "$sh_name: linux.bin and the image not built here untouched"
 	[ "$(cat "$V/Android/apps/FrozenBubble.apk")" = "frozen bubble" ] && [ "$(cat "$V/Android/apps/Mine.apk")" = "my own app" ]; ok $? "$sh_name: the app copied into Android/apps, your own app there untouched"
@@ -73,7 +73,7 @@ run_with() {
 	printf 'someone else\n' > "$V/Android/android-2.2.sqfs"
 	out=$($sh_name "$S" --undo 2>&1)
 	echo "$out" | grep -q "left     Android/android-2.2.sqfs" && [ "$(cat "$V/Android/android-2.2.sqfs")" = "someone else" ]; ok $? "$sh_name: --undo leaves a file it did not copy"
-	printf 'other linux\n' > "$V/iOS/linux.bin"; rm -rf "$W/orig/android-images-5"
+	printf 'other linux\n' > "$V/iOS/linux.bin"; rm -rf "$W/orig/android-images-6"
 	out=$($sh_name "$S" 2>&1); r=$?
 	echo "$out" | grep -q "not os-tiles-5's" && echo "$out" | grep -q "ANDROID_IMAGES_COPY_OK"; ok $(( r + $? )) "$sh_name: another linux.bin: says so and still copies"
 	unset IPOD_TEST_DIR IPOD_ORIGINALS NABASE_BACKUPS IPOD_VOLUME

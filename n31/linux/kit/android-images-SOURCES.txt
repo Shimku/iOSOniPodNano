@@ -22,11 +22,11 @@ Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
 - Open-source apps from F-Droid's archive (https://f-droid.org/archive/),
   each checked against the SHA-256 in F-Droid's own index, downloaded on
   the Mac by make-android-images.sh (mkandroid.py --get-apps, EXTRA_APKS):
-  Frozen Bubble into images/iPod/Android/apps/ (the copy step puts it in
-  the iPod's Android/apps folder), the others into more-apps/. They are
+  Frozen Bubble, Replica Island and OpenSudoku into images/iPod/Android/apps/
+  (the copy step puts them in the iPod's Android/apps folder), the others
+  into more-apps/. They are
   not inside the images. Their licences and sources (from F-Droid's
   index):
-    Solitaire 1.12.2 (com.kmagic.solitaire)           Apache-2.0
     Frozen Bubble 1.12 (org.jfedor.frozenbubble)      GPL-2.0-or-later
     OpenSudoku 1.1.5 (cz.romario.opensudoku)          GPL-3.0-only
     Notepad 1.06 (bander.notepad)                     Apache-2.0

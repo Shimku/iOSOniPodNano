@@ -29,8 +29,19 @@ if [ "${SFREAL_UDEV:-1}" = 1 ]; then
 fi
 # mce: Sailfish's mode control (display state, keys, blanking); lipstick shows its window when mce says the display is on
 [ "${SFREAL_MCE:-1}" = 1 ] && { mce ${SFREAL_MCE_ARGS:-} & say "mce started at $(up) s"
-    # mce has no backlight to drive on the nano, so keep the panel on (lipstick stops drawing when mce blanks)
-    ( sleep 4; [ "${SFREAL_NEVERBLANK:-1}" = 1 ] && mcetool --set-never-blank=enabled >/dev/null 2>&1 ) & }
+    # mce has no backlight to drive on the nano, so keep the panel on: lipstick
+    # stops drawing when mce blanks, and the screen looks frozen (eighth iPod
+    # test, 5 Dec: Sailfish left alone for a few minutes). This used to be
+    # one try 4 s after mce started, early enough in the emulator but most
+    # likely not on the slower iPod (mcetool fails until mce is on D-Bus).
+    # Now tried every 5 s until mcetool succeeds, for up to 5 minutes; blank
+    # inhibit "stay-on" as well.
+    [ "${SFREAL_NEVERBLANK:-1}" = 1 ] && ( n=0
+        while [ $n -lt 60 ]; do
+            n=$((n + 1)); sleep 5
+            mcetool --set-never-blank=enabled >/dev/null 2>&1 && mcetool --set-inhibit-mode=stay-on >/dev/null 2>&1 &&
+                { say "display never blanks (mcetool, try $n, $(up) s)"; break; }
+        done ) & }
 # glibc gives each thread its own 1 MB malloc arena; one arena saves several MB on a 57 MB device
 export MALLOC_ARENA_MAX=${SFREAL_ARENAS:-1}
 # Qt 5.2's QML JIT reserves 32 MB and kept about 8 MB of code for lipstick-jolla-home (measured); the interpreter needs none

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Put the android-images-5 kit together: the Mac-side tools that make the
+# Put the android-images-6 kit together: the Mac-side tools that make the
 # Android images for the OS tiles kit's Android tile from Google's SDK
 # system images, and the copy step for the images only (iOS/linux.bin
 # stays the OS tiles kit's). No Google file and nothing made from one goes in it.
@@ -10,7 +10,7 @@
 # SHA-256 go in as the tested build, for the Mac build to compare with);
 # IMAGES_DIR_2: the same images made with the kit's --build-tools
 # (mksquashfs 4.6.1 packs the same files differently), also tested;
-# OS_TILES_KIT_DIR: os-tiles-11 (its SHA256SUMS.txt: the linux.bin to expect;
+# OS_TILES_KIT_DIR: os-tiles-12 (its SHA256SUMS.txt: the linux.bin to expect;
 # its folder name goes in tiles-NAME.txt for the copy step's messages).
 set -eu
 [ $# = 3 ] || [ $# = 4 ] || { sed -n '3,15p' "$0"; exit 2; }

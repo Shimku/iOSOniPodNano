@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# android-images-5's one copy step: puts the Android images made on this Mac
+# android-images-6's one copy step: puts the Android images made on this Mac
 # (mac/make-android-images.sh) in the iPod's Android folder, where the OS
-# tiles kit's Android tile lists them, and the app it downloaded (Frozen
-# Bubble) in Android/apps, the folder for your own apps (other files there
-# are left alone). Plain file copies, nothing else; the iPod's
+# tiles kit's Android tile lists them, and the apps it downloaded (Frozen
+# Bubble, Replica Island, OpenSudoku) in Android/apps, the folder for your
+# own apps (other files there are left alone). Plain file copies, nothing else; the iPod's
 # iOS/linux.bin is not touched (the first Android kit's copy step replaced
 # it; this one does not).
 #
@@ -21,7 +21,7 @@
 # named in tiles-NAME.txt (its check number in tiles-SHA256SUMS.txt):
 # the images work with it, the old Linux home just shows them differently.
 # Each image it replaces is first copied to
-# ~/nano7-tests/ipod-originals/android-images-5/<time>/ and checked; each new
+# ~/nano7-tests/ipod-originals/android-images-6/<time>/ and checked; each new
 # one is copied under a temporary name, read back, checked, then renamed.
 #
 # Settings for tests only: IPOD_VOLUME, IPOD_ORIGINALS, NABASE_BACKUPS,
@@ -32,7 +32,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ISUMS="$KIT/images/BUILT-SHA256SUMS.txt"
 TSUMS="$KIT/tiles-SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
-SAVE_TOP=$ORIG/android-images-5
+SAVE_TOP=$ORIG/android-images-6
 TNAME=$(cat "$KIT/tiles-NAME.txt" 2>/dev/null); TNAME=${TNAME:-the OS tiles kit}
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120

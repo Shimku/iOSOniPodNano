@@ -61,11 +61,11 @@ run_with() { # SHELL...
 	K="$W/kit/copy-os-tiles.sh"
 
 	out=$($sh_name "$K" --check 2>&1); r=$?
-	echo "$out" | grep -q OSTILES11_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
+	echo "$out" | grep -q OSTILES12_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: --check left the iPod as it was"
 
 	out=$($sh_name "$K" 2>&1); r=$?
-	echo "$out" | grep -q OSTILES11_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES11_COPY_OK"
+	echo "$out" | grep -q OSTILES12_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES12_COPY_OK"
 	good=0
 	( cd "$W/kit" && sed 's/^\([0-9a-f]*\)  iPod\//\1  /' SHA256SUMS.txt ) > "$W/want.txt"
 	while read -r h p; do [ "$(sha "$W/ipod/$p")" = "$h" ] || good=1; done < "$W/want.txt"
@@ -78,20 +78,20 @@ run_with() { # SHELL...
 	[ $r != 0 ] && echo "$out" | grep -q 'already copied'; ok $? "$sh_name: second copy refused"
 
 	out=$($sh_name "$K" --undo 2>&1); r=$?
-	echo "$out" | grep -q OSTILES11_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES11_UNDO_OK"
+	echo "$out" | grep -q OSTILES12_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES12_UNDO_OK"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: undo put back exactly what was there"
 	[ ! -d "$W/ipod/Apps/Chat.nanoapp" ] && [ ! -d "$W/ipod/Apps/Sailfish.nanoapp" ]; ok $? "$sh_name: undo took away the new app folders"
 	[ ! -d "$W/ipod/Apps/Data" ]; ok $? "$sh_name: undo took away the new model folder"
 	[ -f "$W/ipod/Apps/Linux.nanoapp/app.hbapp" ]; ok $? "$sh_name: undo brought back the old Linux tile"
 
-	# an earlier os-tiles-10 copy (its own record) does not block this kit
-	mkdir -p "$W/orig/os-tiles-10"
-	printf 'made 20261201-1300\n' > "$W/orig/os-tiles-10/last-copy.txt"
+	# an earlier os-tiles-11 copy (its own record) does not block this kit
+	mkdir -p "$W/orig/os-tiles-11"
+	printf 'made 20261201-1300\n' > "$W/orig/os-tiles-11/last-copy.txt"
 	out=$($sh_name "$K" 2>&1); r=$?
-	echo "$out" | grep -q OSTILES11_COPY_OK; ok $(( r + $? )) "$sh_name: copies over an earlier os-tiles-10"
+	echo "$out" | grep -q OSTILES12_COPY_OK; ok $(( r + $? )) "$sh_name: copies over an earlier os-tiles-11"
 	out=$($sh_name "$K" --undo 2>&1); r=$?
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $(( r + $? )) "$sh_name: and undo puts back what was there"
-	[ -f "$W/orig/os-tiles-10/last-copy.txt" ]; ok $? "$sh_name: the os-tiles-10 record left alone"
+	[ -f "$W/orig/os-tiles-11/last-copy.txt" ]; ok $? "$sh_name: the os-tiles-11 record left alone"
 
 	# backup older than 2 hours: refused, nothing changed
 	touch -t 202001010000 "$W/backups/20261201-1200/backup.json"

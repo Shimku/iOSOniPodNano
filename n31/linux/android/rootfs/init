@@ -314,16 +314,7 @@ cat > /newroot/nano-boot.sh <<'EOS'
 # tells the 2.2 start-up watchdog below that Android got this far (RAM only)
 echo 1 > /dev/.nano7-booted
 sleep 3
-# the screen stays on (Stay awake while charging): without it every key
-# and touch is taken as a wake event and dropped. Root is needed (WAKE_LOCK).
-# svc is an app_process: it can take more than 10 s to start under memory
-# pressure (2.3, run 23:04: killed at 10 s before it set anything) and can
-# stay running after its work (2.2). Start it, give it 60 s, then stop it.
-svc power stayon true >/dev/null 2>&1 &
-p=$!
-sleep 60
-kill $p 2>/dev/null
-log -p w -t nano7 "boot completed: svc power stayon true done"
+# (the screen staying on: nanostay below, from the start)
 # a short click when Android is ready (2.2 and up have the sound and the
 # player; 1.6 has neither, so this just fails there): a sound check through
 # the iPod's headphones, at the kernel's level
@@ -334,6 +325,40 @@ sleep 5
 kill $p 2>/dev/null
 EOS
 printf '\nservice nanoboot /system/bin/sh /nano-boot.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanoboot\n\non property:dev.bootcomplete=1\n    start nanoboot\n' >> /newroot/init.rc
+# The screen stays on: "Stay awake while charging" (the kernel's test power
+# supply always says AC). Without it Android goes to sleep after 60 s
+# without a touch: on this iPod the last picture stays on the panel, touches
+# are dropped (it looks frozen), and a button wakes it into the lock screen
+# (eighth iPod test, 5 Dec: 1.6, 2.3 and 4.0 left alone for a few minutes;
+# 4.0 woke to its lock screen). It used to be set once, 3 s after boot
+# completed, by svc (an app_process: slow to start under memory pressure)
+# given 60 s; the emulator always made it, the iPod evidently not. Now from
+# "on boot": as soon as the power service answers, svc is run until dumpsys
+# power shows it took (each try given 120 s), for up to about 20 minutes.
+# busybox's sh (Android 1.6-2.3's sh has no [ or $(...)); svc and dumpsys
+# are Android's. 4.2 calls the setting mStayOnWhilePluggedInSetting.
+cat > /newroot/nano/stay-on.sh <<'EOS'
+B=/nano/busybox
+on() { dumpsys power 2>/dev/null | $B grep -q -E 'mStayOnConditions=[1-9]|mStayOnWhilePluggedInSetting=[1-9]'; }
+up() { dumpsys power 2>/dev/null | $B grep -q mStayOn; }
+i=0
+while [ $i -lt 40 ]; do
+    i=$((i + 1))
+    if up; then
+        on && break
+        svc power stayon true >/dev/null 2>&1 &
+        p=$!
+        t=0
+        while [ $t -lt 120 ] && ! on; do $B sleep 5; t=$((t + 5)); done
+        kill $p 2>/dev/null
+        on && break
+    fi
+    $B sleep 10
+done
+if on; then log -p w -t nano7 "stay awake while charging: on (try $i)"
+else log -p e -t nano7 "stay awake while charging: still off after $i tries"; fi
+EOS
+printf '\nservice nanostay /nano/busybox sh /nano/stay-on.sh\n    oneshot\n    disabled\n\non boot\n    start nanostay\n' >> /newroot/init.rc
 # Home and the "set up" flag: Android ignores Home until device_provisioned
 # is 1, which the SDK's setup app (SdkSetup) writes at the first start. The
 # lock screen reads the flag once and then waits to be told of a change; the
@@ -354,6 +379,8 @@ cat > /newroot/nano/setup-again.sh <<'EOS'
 /nano/busybox mkdir /dev/.nano7-setup-again 2>/dev/null || exit 0
 /nano/busybox sleep 20
 ls /system/app/SdkSetup.apk >/dev/null 2>&1 || ls /system/priv-app/SdkSetup.apk >/dev/null 2>&1 || exit 0
+# 4.x: the lock screen off first (/nano/lock-off.sh, written for 4.x only)
+ls /nano/lock-off.sh >/dev/null 2>&1 && /nano/busybox sh /nano/lock-off.sh
 pm enable com.android.sdksetup/.DefaultActivity >/dev/null 2>&1 &
 p=$!
 /nano/busybox sleep 20
@@ -364,6 +391,25 @@ p=$!
 kill $p 2>/dev/null
 log -p w -t nano7 "SdkSetup run once more (device_provisioned for the Home key)"
 EOS
+# 4.x: no lock screen (lockscreen.disabled): if Android ever sleeps, a
+# button brings back the screen as it was (the ninth iPod test: 4.0 woke
+# into a lock screen that could not be unlocked by touch). Written straight
+# into the database by setup-again.sh. 4.0 reads it from the secure settings
+# (cached; SdkSetup's settings write right after raises the settings
+# version, so it is read again); 4.1 and up from LockSettingsService's
+# locksettings.db, read at every use (LockPatternUtils, 4.0.4 and 4.2.2).
+case "$REL" in "Android 4."*)
+    cat > /newroot/nano/lock-off.sh <<'EOS'
+s=/data/data/com.android.providers.settings/databases/settings.db
+l=/data/system/locksettings.db
+ok=
+sqlite3 $s "insert or replace into secure (name, value) values ('lockscreen.disabled', '1')" >/dev/null 2>&1 && ok="$ok settings"
+[ -f $l ] && sqlite3 $l "delete from locksettings where name='lockscreen.disabled' and user=0;
+    insert into locksettings (name, user, value) values ('lockscreen.disabled', 0, '1')" >/dev/null 2>&1 && ok="$ok locksettings"
+log -p w -t nano7 "lock screen off (lockscreen.disabled=1 in:${ok:- nothing})"
+EOS
+    ;;
+esac
 printf '\nservice nanosetup /system/bin/sh /nano/setup-again.sh\n    oneshot\n    disabled\n\non property:sys.boot_completed=1\n    start nanosetup\n\non property:dev.bootcomplete=1\n    start nanosetup\n' >> /newroot/init.rc
 # 4.x: the SDK's setup app (it sets device_provisioned; without that the
 # Home key does nothing) disables itself, which kills it before it can

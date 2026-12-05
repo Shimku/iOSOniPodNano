@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Put the OS tiles kit (os-tiles-11) together from what was built:
+# Put the OS tiles kit (os-tiles-12) together from what was built:
 #   iOS/linux.bin   make os-tiles (build/linux/os/linux-os.bin: Android,
 #                   Sailfish, Chat and the Linux shell only, the 62 MB level)
 #   Apps/*.nanoapp  NanoApps claude/os-tiles: ./start package ios, android,

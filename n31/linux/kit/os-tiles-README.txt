@@ -1,6 +1,28 @@
-OS tiles kit (os-tiles-11)
+OS tiles kit (os-tiles-12)
 
-New since os-tiles-10 (5 Dec, after the eighth iPod test)
+New since os-tiles-11 (5 Dec, after the ninth iPod test)
+  - The "freezes": Android 1.6, 2.3 and 4.0 and Sailfish stopped reacting
+    after a few minutes left alone, and 4.0 showed a lock screen that could
+    not be unlocked. Most likely that is Android (and Sailfish) going to sleep after a
+    minute without a touch: this iPod has no backlight for them to switch
+    off, so the last picture stays on the screen, touches are dropped, and
+    a button wakes Android into its lock screen. The setting that keeps the
+    screen on ("Stay awake while charging"; Sailfish: never blank) was set
+    once, early, by a slow Android helper (svc) given 60 s, and on Sailfish
+    4 s after its display service started: enough in the emulator, not on
+    the slower iPod, most likely. Now both are tried again and again until
+    the setting reads back as on (Android: from the moment its power
+    service answers, each try given 120 s, for up to 20 minutes; Sailfish:
+    every 5 s for up to 5 minutes), and the kernel log says when it took
+    ("stay awake while charging: on", "display never blanks").
+  - Android 4.0 and 4.2: no lock screen at all (if they ever do sleep, a
+    button brings the screen back as it was). In os-tiles-11's 4.0 the
+    lock screen should open with Play (Menu); the emulator was not tried.
+  Emulator: os-tiles-11 never slept there (the setting took in time), so
+  the emulator cannot show the fix; what it shows is that the setting is
+  on after the start, that Android keeps working, and the log lines.
+
+Earlier (os-tiles-11, 5 Dec, after the eighth iPod test)
   - A Linux tile: a Linux shell on the iPod's screen, with the same
     keyboard as Chat. It starts with a few lines about the iPod (Linux
     version, CPU clock, memory); then any busybox command (ls, top, free,

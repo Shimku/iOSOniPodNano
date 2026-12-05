@@ -1,7 +1,15 @@
-Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-8)
+Sailfish OS 1.1.6.27 on the iPod: the real Jolla home screen (sfos-real-extra-9)
 ================================================================================
 
-New in sfos-real-extra-8 (5 Dec, after the eighth iPod test)
+New in sfos-real-extra-9 (5 Dec, after the ninth iPod test)
+- Sailfish no longer "freezes" after a few minutes left alone (most
+  likely): its display service blanked the screen, which on this iPod just
+  stops the picture and the touches. The never-blank setting was one try 4
+  s after the display service started; now it is tried every 5 s until it
+  takes (up to 5 minutes), with blank inhibit "stay on" too. The log says
+  "display never blanks (mcetool, try N)".
+
+Earlier (sfos-real-extra-8, 5 Dec, after the eighth iPod test)
 - Apps open again. On the iPod (eighth test) Settings and Calculator hung
   with llvmpipe, the faster renderer, which kit-10 had made the default for
   everything. In the emulator at the iPod's speed the same thing ran out of
@@ -19,7 +27,7 @@ New in sfos-real-extra-8 (5 Dec, after the eighth iPod test)
   hung on the iPod).
 - Close an app (swipe down from the top edge) before opening another, as
   before.
-- It expects os-tiles-11's linux.bin (os-tiles-10's works too).
+- It expects os-tiles-11's linux.bin or later.
 
 Earlier (sfos-real-extra-7, 4 Dec, after the seventh iPod test)
 - llvmpipe is the default now. On the iPod Sailfish reached its home
@@ -176,7 +184,7 @@ writes stays in memory.
 
 STEP 0: THE MAC'S TOOLS (Mac, iPod unplugged, once)
     source ~/nano7/env.sh
-    cd ~/nano7-tests/sfos-real-extra-8
+    cd ~/nano7-tests/sfos-real-extra-9
     shasum -a 256 -c SHA256SUMS.txt
     sh mac/make-sfos-real-image.sh --tools
 If it says mksquashfs is missing: it also uses one that an android-images
@@ -194,7 +202,7 @@ It ends with SFOS_REAL_IMAGE_OK.
 STEP 2: COPY (iPod in Disk Mode, after a fresh backup)
 os-tiles-10 must already be on the iPod (its copy-os-tiles.sh). Then:
     cd ~/nano7/nano7kit-nabase && ./start nabase backup     (ends NABASE_BACKUP_OK)
-    cd ~/nano7-tests/sfos-real-extra-8
+    cd ~/nano7-tests/sfos-real-extra-9
     sh copy-sfos-real.sh --check
     sh copy-sfos-real.sh
 It ends with SFOS_REAL_COPY_OK. Eject the iPod in Finder.
