@@ -41,6 +41,13 @@ SLOW_SM = "--slow-sm" in sys.argv               # stage 1 starts servicemanager 
 # --ipod-file NAME (repeatable): an empty Android/NAME on the volume, as a person
 # makes one in Finder (console, nosound, boost684, noboost)
 IPOD_FILES = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--ipod-file"]
+# --ipod-add SRC=Android/apps/X.apk (repeatable): a file on the volume, as a
+# person puts one there in Finder (the apps folder, hide.txt)
+IPOD_ADDS = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--ipod-add"]
+# --apps-check +PKG,-PKG: after home, Android has (+) or has not (-) each
+# package (its data folder, made by the package manager at every start), and
+# stage 1 said what it did with Android/apps and Android/hide.txt
+APPS_CHECK = [a for a in opt("--apps-check", "").split(",") if a]
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
 import n7slot  # noqa: E402
@@ -123,6 +130,10 @@ for f in IPOD_FILES:
     empty = os.path.join(W, "ipod-file-" + f)
     open(empty, "w").close()
     adds += ["--add", empty + "=Android/" + f]
+for a in IPOD_ADDS:
+    src, dest = a.split("=", 1)
+    adds += ["--add", os.path.abspath(src) + "=" + dest]
+    mb += os.path.getsize(src) // 1000000 + 1
 subprocess.run([sys.executable, os.path.join(T, "nand_store.py"), d, "--mb", str(mb)] + adds,
                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 os.unlink(os.path.join(d, "volume.img"))
@@ -514,6 +525,17 @@ try:
     hp = [int(v, 16) for v in re.findall(r"\[nano7-codec\][^\n]* W 0x022[78] = (0x[0-9a-f]+)", e.text())]
     step("ear_safe", hp and max(hp) <= 0x6c and set(hp) == {0x5c},
          "headphone gain writes: %s (0x5c = -36 dB, ceiling 0x6c = -20 dB)" % (" ".join("0x%02x" % v for v in hp) or "none"))
+    if APPS_CHECK:
+        txt = e.text()
+        said = re.findall(r"android-stage1: ((?:your apps|hidden|hide\.txt|app ).*)", txt)
+        res = []
+        for a in APPS_CHECK:
+            # 1.6's ls has no -d and its sh no [: cd says whether the folder is there
+            out = e.run("cd /data/data/%s 2>/dev/null && echo HAS-%s; cd /" % (a[1:], a[1:]), 60) or []
+            has = any(l.strip() == "HAS-" + a[1:] for l in out)
+            res.append((a, has == (a[0] == "+")))
+        step("apps_folder", all(ok for _, ok in res) and bool(said),
+             "; ".join("%s %s" % (a, "ok" if ok else "WRONG") for a, ok in res) + " | stage 1: " + " / ".join(dict.fromkeys(said)))
     # --open-apps: the apps added on 4 Dec (mkandroid's KEEP_MORE and F-Droid
     # list), each opened by its launcher entry (monkey, which finds it by
     # package), running 15 s later with something drawn, then Home
@@ -537,6 +559,27 @@ try:
             if REL < "2.3":	# the monkey that did not return (its cmdline stays app_process)
                 e.run("for p in /proc/[0-9]*; do case \"$(cat $p/cmdline 2>/dev/null)\" in app_process*) kill ${p#/proc/};; esac; done", 30)
         mem(e, "after the apps")
+    # --keyboard: the Browser, a tap on its address bar: Android's keyboard
+    # must come up (dumpsys input_method: mInputShown=true; shots/12-keyboard)
+    if "--keyboard" in sys.argv:
+        e.run("am start -a android.intent.action.VIEW -d 'about:blank' -n %s%s" % (APPS["browser"], " &" if REL < "2.3" else ""), 60)
+        time.sleep(30 if REL >= "4" else 15)
+        e.shot("12-browser")
+        e.ptap(110, 32)
+        shown = False
+        for k in range(8):
+            time.sleep(5)
+            out = e.run("dumpsys input_method", 60) or []
+            if any("mInputShown=true" in l for l in out):
+                shown = True
+                break
+        e.shot("12-keyboard")
+        ime = [l.strip() for l in out if "mCurMethodId" in l][:1]
+        step("keyboard", shown, "%s after the tap on the address bar; %s (shots/12-keyboard.png)" % (
+            "keyboard shown %d s" % (5 * (k + 1)) if shown else "no keyboard", ime[0] if ime else "no input method"))
+        mem(e, "keyboard")
+        e.key("home")
+        time.sleep(4)
     if QUICK:
         raise SystemExit
     # apps

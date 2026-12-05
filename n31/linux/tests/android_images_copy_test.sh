@@ -2,7 +2,8 @@
 # Host test of kit/copy-android-images.sh on a plain folder standing in for
 # the iPod (no iPod): the backup gate, no images built, a changed image, no
 # room, copy (one image replaced and kept on the Mac, one new, one already
-# the same, one not built here left alone), linux.bin untouched, second copy
+# the same, one not built here left alone; an app into Android/apps next to
+# one of your own, left alone), linux.bin untouched, second copy
 # refused, --check, --undo back to exactly what was there, a foreign file
 # left by --undo. Runs with sh, dash and bash --posix if they are there.
 #   sh tests/android_images_copy_test.sh
@@ -28,6 +29,7 @@ run_with() {
 	printf 'old 2.3\n' > "$V/Android/android-2.3.sqfs"
 	printf 'same 1.6\n' > "$V/Android/android-1.6.sqfs"
 	printf 'old 4.4 not built here\n' > "$V/Android/android-4.4.sqfs"
+	mkdir -p "$V/Android/apps"; printf 'my own app\n' > "$V/Android/apps/Mine.apk"
 	before=$(snapshot "$V")
 	export IPOD_TEST_DIR=1 IPOD_ORIGINALS="$W/orig" NABASE_BACKUPS="$W/backups" IPOD_VOLUME="$V"
 	S="$K/copy-android-images.sh"
@@ -39,7 +41,8 @@ run_with() {
 	printf 'new 2.3\n' > "$K/images/iPod/Android/android-2.3.sqfs"
 	printf 'new 2.2\n' > "$K/images/iPod/Android/android-2.2.sqfs"
 	printf 'same 1.6\n' > "$K/images/iPod/Android/android-1.6.sqfs"
-	( cd "$K/images" && for f in iPod/Android/*.sqfs; do echo "$(sha "$f")  $f"; done ) > "$K/images/BUILT-SHA256SUMS.txt"
+	mkdir -p "$K/images/iPod/Android/apps"; printf 'frozen bubble\n' > "$K/images/iPod/Android/apps/FrozenBubble.apk"
+	( cd "$K/images" && for f in iPod/Android/*.sqfs iPod/Android/apps/*.apk; do echo "$(sha "$f")  $f"; done ) > "$K/images/BUILT-SHA256SUMS.txt"
 	printf 'x' >> "$K/images/iPod/Android/android-2.2.sqfs"
 	out=$($sh_name "$S" 2>&1); r=$?
 	[ $r != 0 ] && echo "$out" | grep -q "changed or is missing" && [ "$(snapshot "$V")" = "$before" ]; ok $? "$sh_name: refuses a changed image, iPod untouched"
@@ -48,16 +51,18 @@ run_with() {
 	[ $r != 0 ] && echo "$out" | grep -q "not enough room" && [ "$(snapshot "$V")" = "$before" ]; ok $? "$sh_name: refuses with no room, iPod untouched"
 	out=$($sh_name "$S" --check 2>&1); r=$?
 	echo "$out" | grep -q "ANDROID_IMAGES_CHECK_DONE" && echo "$out" | grep -q "os-tiles-5's" && echo "$out" | grep -q "android-4.4.sqfs .*left alone" &&
-		[ "$(snapshot "$V")" = "$before" ]; ok $? "$sh_name: --check sees os-tiles-5's linux.bin and the image not built here, changes nothing"
+		echo "$out" | grep -q "Android/apps/Mine.apk .*yours" && echo "$out" | grep -q "Android/apps/FrozenBubble.apk .*not on the iPod" &&
+		[ "$(snapshot "$V")" = "$before" ]; ok $? "$sh_name: --check sees os-tiles-5's linux.bin, the image not built here and your own app, changes nothing"
 	out=$($sh_name "$S" 2>&1); r=$?
 	echo "$out" | grep -q "ANDROID_IMAGES_COPY_OK"; ok $(( r + $? )) "$sh_name: copy ends with ANDROID_IMAGES_COPY_OK"
 	good=0
 	while read -r h f; do [ "$(sha "$V/${f#iPod/}")" = "$h" ] || good=1; done < "$K/images/BUILT-SHA256SUMS.txt"
 	ok $good "$sh_name: every built image on the iPod, read back right"
 	echo "$out" | grep -q "same     Android/android-1.6.sqfs"; ok $? "$sh_name: an image already the same is not copied again"
-	s=$(ls -d "$W/orig/android-images-4"/2*/ | head -n 1)
+	s=$(ls -d "$W/orig/android-images-5"/2*/ | head -n 1)
 	[ "$(cat "$s/Android/android-2.3.sqfs")" = "old 2.3" ]; ok $? "$sh_name: the replaced 2.3 image kept on the Mac"
 	[ "$(cat "$V/iOS/linux.bin")" = "tiles linux" ] && [ "$(cat "$V/Android/android-4.4.sqfs")" = "old 4.4 not built here" ]; ok $? "$sh_name: linux.bin and the image not built here untouched"
+	[ "$(cat "$V/Android/apps/FrozenBubble.apk")" = "frozen bubble" ] && [ "$(cat "$V/Android/apps/Mine.apk")" = "my own app" ]; ok $? "$sh_name: the app copied into Android/apps, your own app there untouched"
 	[ -z "$(find "$V" -name '*.part')" ]; ok $? "$sh_name: no temporary files left"
 	out=$($sh_name "$S" 2>&1); r=$?
 	[ $r != 0 ] && echo "$out" | grep -q "already copied"; ok $? "$sh_name: a second copy is refused"
@@ -68,7 +73,7 @@ run_with() {
 	printf 'someone else\n' > "$V/Android/android-2.2.sqfs"
 	out=$($sh_name "$S" --undo 2>&1)
 	echo "$out" | grep -q "left     Android/android-2.2.sqfs" && [ "$(cat "$V/Android/android-2.2.sqfs")" = "someone else" ]; ok $? "$sh_name: --undo leaves a file it did not copy"
-	printf 'other linux\n' > "$V/iOS/linux.bin"; rm -rf "$W/orig/android-images-4"
+	printf 'other linux\n' > "$V/iOS/linux.bin"; rm -rf "$W/orig/android-images-5"
 	out=$($sh_name "$S" 2>&1); r=$?
 	echo "$out" | grep -q "not os-tiles-5's" && echo "$out" | grep -q "ANDROID_IMAGES_COPY_OK"; ok $(( r + $? )) "$sh_name: another linux.bin: says so and still copies"
 	unset IPOD_TEST_DIR IPOD_ORIGINALS NABASE_BACKUPS IPOD_VOLUME

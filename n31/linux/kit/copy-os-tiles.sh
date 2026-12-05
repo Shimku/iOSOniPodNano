@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# The OS tiles kit (os-tiles-10): plain file copies onto the iPod's disk in
+# The OS tiles kit (os-tiles-11): plain file copies onto the iPod's disk in
 # Disk Mode, nothing else. No firmware, no install, no restore.
 #
 #   sh copy-os-tiles.sh           copy the Android, Sailfish and Chat Home
@@ -18,10 +18,11 @@
 # - every file to copy matches its check number (SHA256SUMS.txt here);
 # - there is room on the iPod.
 # Every file it replaces is first saved to
-# ~/nano7-tests/ipod-originals/os-tiles-10/<time>/ and checked; every file it
+# ~/nano7-tests/ipod-originals/os-tiles-11/<time>/ and checked; every file it
 # copies is read back and checked. It also takes away what the first tiles
-# kit left that no longer belongs: iOS/.boot-once and its Linux tile
-# (Apps/Linux.nanoapp), both saved first like everything else.
+# kit left that no longer belongs: iOS/.boot-once, saved first like
+# everything else. (os-tiles-2 to 10 also took away that kit's Linux tile;
+# since os-tiles-11 the Linux tile is this kit's own: a Linux shell.)
 # Android and Sailfish images are not in this kit: the ones already in the
 # Android and Sailfish folders are used.
 #
@@ -29,8 +30,8 @@
 # IPOD_TEST_DIR=1 (accept a plain folder as the iPod), IPOD_FREE_KB.
 set -u
 
-NAME=os-tiles-10
-TAG=OSTILES10
+NAME=os-tiles-11
+TAG=OSTILES11
 KIT=$(cd "$(dirname "$0")" && pwd)
 SUMS="$KIT/SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
@@ -38,7 +39,7 @@ SAVE_TOP=$ORIG/$NAME
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120
 SPARE_MB=10
-STALE="iOS/.boot-once Apps/Linux.nanoapp/manifest.napp Apps/Linux.nanoapp/app.hbapp Apps/Linux.nanoapp/icon.bin"
+STALE="iOS/.boot-once"
 
 die() {
 	echo "STOPPED: $*"
@@ -208,9 +209,8 @@ for p in $STALE; do
 		rm -f "$VOL/$p" && echo "  $p: taken away (saved)"
 	fi
 done
-rmdir "$VOL/Apps/Linux.nanoapp" 2>/dev/null
 sync
 echo "Done. Eject the iPod (diskutil eject \"$VOL\"), then on its Home Screen:"
-echo "  Android: pick a version (or it starts the only one). Sailfish, Chat: start at once."
+echo "  Android: pick a version (or it starts the only one). Sailfish, Chat, Linux: start at once."
 echo "  Back to the iPod from any of them: hold Home 2 s."
 echo "${TAG}_COPY_OK"

@@ -20,6 +20,11 @@
 # (brew install squashfs e2fsprogs) or from --build-tools (needs the Xcode
 # command line tools: xcode-select --install). Plus the Mac's own python3
 # (3.9 or later) and curl.
+# Apps: seven open-source apps from F-Droid's archive (checked by SHA-256)
+# are downloaded too: Frozen Bubble into images/iPod/Android/apps/ (the copy
+# step puts it in the iPod's Android/apps folder), the other six into
+# more-apps/ here. On the iPod, Android/apps is yours: drag any .apk into it
+# in Finder (Disk Mode) to add an app, delete one to remove it.
 # Writes only inside this folder: downloads in dl/, the images in
 # images/iPod/Android/, their check numbers in images/BUILT-SHA256SUMS.txt,
 # and with --build-tools the sources in tools/src and the programs in
@@ -147,9 +152,11 @@ for r in $RELS; do
 	mv -f "$OUT/work/android-$r.txt" "$OUT/android-$r-changes.txt"
 done
 rmdir "$OUT/work" 2>/dev/null
+echo "== apps from F-Droid"
+python3 "$HERE/mkandroid.py" --get-apps "$OUT/iPod/Android/apps" "$KIT/more-apps" --dl "$DL" || die "downloading the apps failed (the text above says why)"
 # check numbers of what is there now, and how they compare with the build
 # these instructions were tested with (IMAGES-SHA256SUMS.txt, made on Linux)
-(cd "$OUT" && for f in iPod/Android/android-*.sqfs; do
+(cd "$OUT" && for f in iPod/Android/android-*.sqfs iPod/Android/apps/*.apk; do
 	[ -f "$f" ] && shasum -a 256 "$f"
 done) > "$OUT/BUILT-SHA256SUMS.txt"
 # (a line per tested build: Homebrew's mksquashfs and --build-tools' 4.6.1

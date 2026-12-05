@@ -20,9 +20,12 @@ Not in this folder, downloaded on the Mac by mac/make-android-images.sh:
     4.2  sys-img/android/armeabi-v7a-17_r06.zip    sha1 a18a3fd0958ec4ef52507f58e414fc5c7dfd59d6
   Android's source code: source.android.com.
 - Open-source apps from F-Droid's archive (https://f-droid.org/archive/),
-  each checked against the SHA-256 in F-Droid's own index, put into the
-  images as system apps (mkandroid.py's EXTRA_APKS). Their licences and
-  sources (from F-Droid's index):
+  each checked against the SHA-256 in F-Droid's own index, downloaded on
+  the Mac by make-android-images.sh (mkandroid.py --get-apps, EXTRA_APKS):
+  Frozen Bubble into images/iPod/Android/apps/ (the copy step puts it in
+  the iPod's Android/apps folder), the others into more-apps/. They are
+  not inside the images. Their licences and sources (from F-Droid's
+  index):
     Solitaire 1.12.2 (com.kmagic.solitaire)           Apache-2.0
     Frozen Bubble 1.12 (org.jfedor.frozenbubble)      GPL-2.0-or-later
     OpenSudoku 1.1.5 (cz.romario.opensudoku)          GPL-3.0-only

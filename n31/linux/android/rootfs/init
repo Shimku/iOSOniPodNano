@@ -142,6 +142,65 @@ if [ -n "$ANDROID" ]; then
 for f in /usr/share/android/*.kl; do
     [ -f "$f" ] && mkdir -p /newroot/system/usr/keylayout && cp "$f" /newroot/system/usr/keylayout/
 done
+# Apps, chosen in Finder on the iPod (Disk Mode), at every start (kit-11):
+# - Every .apk in Android/apps is one of Android's apps from the next start
+#   on, and gone at the start after its file is deleted. It stays on the
+#   iPod (read-only): Android's root sees the folder at /nano/apps, and
+#   /system/app gets a link to each file, so Android takes it as one of its
+#   own apps. Nothing is installed or copied (every start begins from the
+#   image anyway). Android itself leaves out an app that needs a newer
+#   release. Native code (lib/armeabi in the .apk, else lib/armeabi-v7a)
+#   goes to /system/lib in RAM, where these releases look for a system
+#   app's libraries; a library name that is already there is left alone.
+#   Files starting with "._" (the Mac's extra files on FAT disks) are not apps.
+# - Android/hide.txt: built-in apps to leave out, one name a line, as in the
+#   image's /system/app (Browser, Calculator, AlarmClock or DeskClock,
+#   LatinIME...; "Clock" and "Keyboard" work too; any case). The ones Android
+#   needs to start (launcher, SystemUI, Settings, providers, setup) stay.
+APPS=/mnt/ipod/Android/apps
+lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+if [ -d $APPS ]; then
+    mkdir -p /newroot/nano/apps && mount --bind $APPS /newroot/nano/apps
+    n=0; names=
+    for f in $APPS/*; do
+        b=${f##*/}
+        case "$(lower "$b")" in ._*) continue ;; *.apk) ;; *) continue ;; esac
+        [ -f "$f" ] || continue
+        s=nano-$(printf '%s' "${b%.*}" | tr -c 'A-Za-z0-9._-' '_')
+        i=1; l=$s
+        while [ -e "/newroot/system/app/$l.apk" ] || [ -L "/newroot/system/app/$l.apk" ]; do i=$((i + 1)); l=$s-$i; done
+        ln -s "/nano/apps/$b" "/newroot/system/app/$l.apk" || continue
+        ents=$(unzip -l "$f" 2>/dev/null | awk '{ print $NF }')
+        abi=armeabi
+        echo "$ents" | grep -q '^lib/armeabi/[^/]*\.so$' || abi=armeabi-v7a
+        for e in $(echo "$ents" | grep "^lib/$abi/[^/]*\.so\$"); do
+            so=${e##*/}
+            [ -e "/newroot/system/lib/$so" ] && { say "app $b: $so is already in /system/lib, left alone"; continue; }
+            unzip -p "$f" "$e" > "/newroot/system/lib/$so" && chmod 644 "/newroot/system/lib/$so"
+        done
+        n=$((n + 1)); names="$names ${b%.*}"
+    done
+    say "your apps (Android/apps): $n$names"
+fi
+if [ -f /mnt/ipod/Android/hide.txt ]; then
+    hidden=
+    for w in $(tr -d '\r' < /mnt/ipod/Android/hide.txt | sed 's/#.*//'); do
+        case "$(lower "$w")" in clock) w="AlarmClock DeskClock" ;; keyboard) w=LatinIME ;; esac
+        for x in $w; do
+            for a in /newroot/system/app/*.apk; do
+                [ -e "$a" ] || continue
+                base=${a##*/}; base=${base%.apk}
+                [ "$(lower "$base")" = "$(lower "$x")" ] || continue
+                case "$base" in Launcher*|SystemUI|Settings|*Provider|PackageInstaller|DefaultContainerService|SdkSetup|\
+                    CertInstaller|KeyChain|InputDevices|FusedLocation|Shell|Keyguard|nano-*)
+                    say "hide.txt: $base stays (Android needs it; your own apps: delete the file)"; continue ;;
+                esac
+                rm -f "$a" "/newroot/system/app/$base.odex" && hidden="$hidden $base"
+            done
+        done
+    done
+    say "hidden (Android/hide.txt):${hidden:- none of those names are built in}"
+fi
 # 1.6's wallpaper: with no wallpaper file, 1.6 uses its default picture
 # (640 x 480) scaled to the screen's density, 480 x 360, which is shorter
 # than this screen: dark bars above and below it, and on the side pages
@@ -160,6 +219,20 @@ case "$REL" in "Android 1."*)
         else
             rm -rf $w
         fi
+    fi ;;
+esac
+# 4.0's wallpaper: a black strip 24 px wide down the left of the home screen
+# (NanoEmu, 4-5 Dec: (480 - 432) / 2, as if the picture had been made for a
+# 432-wide wallpaper while the launcher asks for 480 x 432; "dumpsys
+# wallpaper": mWidth=480 mHeight=432). The wallpaper service keeps that size
+# in wallpaper_info.xml; written here first, it has 480 x 432 from the start.
+case "$REL" in "Android 4.0"*|"Android 4.1"*)
+    w=/newroot/data/system
+    if [ ! -e $w/wallpaper_info.xml ]; then
+        mkdir -p $w && chown 1000:1000 $w && chmod 775 $w
+        printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<wp width=\"480\" height=\"432\" name=\"\" />\n" > $w/wallpaper_info.xml
+        chown 1000:1000 $w/wallpaper_info.xml && chmod 600 $w/wallpaper_info.xml
+        say "wallpaper size 480 x 432 (4.0)"
     fi ;;
 esac
 # Zygote waits until installd listens. At first boot system_server asks
@@ -454,12 +527,36 @@ EOS
     SMAX=1200; [ -z "$ANDROID" ] && [ ! -f /lower/nano-os.name ] && SMAX=60
     ( exec /ram/bin/busybox nice -n -15 /ram/bin/busybox sh /ram/nano-status.sh "$REL" $SMAX ) </dev/null >/dev/null 2>&1 9>/dev/kmsg &
 fi
-# the USB serial console's log, if it was on (Linux Settings > USB serial):
-# the Linux programs that sent it were stopped, so send it from here
+# the USB serial console's log, if it was on (an empty file iOS/usblog): the
+# Linux programs that sent it were stopped, so send it from here, from RAM
+# (/ram stays after switch_root; the old root's files do not). The word
+# "shot" from the computer (kit/mac/nano-shot.sh) sends what is on the screen
+# (nano-shot) and then the log again from the start; "log" only the latter.
 if [ -c /dev/ttyGS0 ]; then
-    ( exec /ram/bin/busybox awk -F';' '/^ / { next } { split($1, h, ","); m = $0; sub(/^[^;]*;/, "", m)
-        printf("[%5d.%06d] %s\r\n", h[3] / 1000000, h[3] % 1000000, m); fflush() }' ) </dev/kmsg >/dev/ttyGS0 2>/dev/null &
-    say "kernel and Android log: USB serial console"
+    mkdir -p /ram/dev && mount -t devtmpfs devtmpfs /ram/dev 2>/dev/null
+    cp /bin/nano-shot /ram/nano-shot 2>/dev/null
+    cat > /ram/nano-usb.sh <<'EOS'
+B=/ram/bin/busybox; P=/ram/dev/ttyGS0
+log() { exec $B awk -F';' '/^ / { next } { split($1, h, ","); m = $0; sub(/^[^;]*;/, "", m)
+        printf("[%5d.%06d] %s\r\n", h[3] / 1000000, h[3] % 1000000, m); fflush() }' /ram/dev/kmsg; }
+log >$P 2>/dev/null &
+lp=$!
+while :; do
+    while read -r line; do
+        case "$line" in
+        shot|shot?|log|log?)
+            kill $lp 2>/dev/null
+            wait $lp 2>/dev/null
+            case "$line" in shot*) B=$B $B sh /ram/nano-shot /ram/dev /ram/sys >$P 2>/dev/null ;; esac
+            log >$P 2>/dev/null &
+            lp=$! ;;
+        esac
+    done <$P
+    $B sleep 1
+done
+EOS
+    ( exec /ram/bin/busybox sh /ram/nano-usb.sh ) </dev/null >/dev/null 2>&1 &
+    say "kernel and Android log: USB serial console (and screenshots: shot)"
 fi
 umount /proc /sys 2>/dev/null
 umount -l /dev 2>/dev/null

@@ -1,6 +1,37 @@
-OS tiles kit (os-tiles-10)
+OS tiles kit (os-tiles-11)
 
-New since os-tiles-9 (4 Dec, after the seventh iPod test, where Android
+New since os-tiles-10 (5 Dec, after the eighth iPod test)
+  - A Linux tile: a Linux shell on the iPod's screen, with the same
+    keyboard as Chat. It starts with a few lines about the iPod (Linux
+    version, CPU clock, memory); then any busybox command (ls, top, free,
+    vi, dmesg...). The iPod's files are in /mnt/ipod (read-only); llm
+    starts Chat. The red back key or Home leaves (the iPod restarts).
+    Emulator: the hello is drawn, "ls /mnt/ipod" typed on the keyboard
+    lists the iPod's folders, "exit" leaves.
+  - Android: your own apps. Every .apk file in the iPod's Android/apps
+    folder (put there in Finder) is one of Android's apps from the next
+    start on; delete the file and it is gone. Android/hide.txt hides
+    built-in apps (one name a line: Browser, Calculator, Clock,
+    Keyboard...). Details in android-images-5's README. Emulator, all five
+    releases: two apps from the folder (one with a space in its name)
+    installed and Frozen Bubble opened and played from it, the Mac's "._"
+    files skipped, Calculator hidden, Settings refused (Android needs it).
+  - Screenshots over the dock cable: with the USB serial console on
+    (iOS/usblog), sh mac/nano-shot.sh on the Mac saves what is on the
+    iPod's screen as a PNG (Android, Sailfish, Chat, Linux). The emulator
+    has no USB, so this is tested on this Mac against a pretend iPod on a
+    pseudo terminal (the real iPod-side script, a made-up screen): the PNG
+    has exactly the screen's pixels. Not tried on an iPod yet.
+  - Android 4.0's home screen: no black strip down the left any more. The
+    wallpaper service is told the launcher's wallpaper size (480 x 432)
+    before it starts, instead of finding it out after it has made the
+    picture. Emulator: the strip is gone.
+  - The Linux tile comes with this kit now (os-tiles-2 to 10 took the first
+    tiles kit's Linux tile away; the copy saves it first, and --undo puts
+    it back).
+  Measured in the emulator only, apart from what the last test showed.
+
+Earlier (os-tiles-10, 4 Dec, after the seventh iPod test, where Android
 1.6, 2.2, 2.3 and 4.0 and Sailfish all ran on the iPod for the first time)
   - Home on Android: Android ignores Home until a flag says the device is
     set up, which the SDK's setup app (SdkSetup) writes at every start
@@ -243,33 +274,40 @@ Earlier (os-tiles-3)
     android-images-3 (not in 1.6, not with older images).
 
 What it does
-  Your Home Screen gets three tiles next to iOS: Android, Sailfish and Chat.
+  Your Home Screen gets four tiles next to iOS: Android, Sailfish, Chat and
+  Linux.
   - Android: lists the Android images in the Android folder (Android 1.6,
     2.2, 2.3 ...) and starts the one you tap, straight into Android. With
-    only one image it starts that one at once.
+    only one image it starts that one at once. Your own apps: .apk files in
+    the iPod's Android/apps folder (android-images-5's README).
   - Sailfish: starts Sailfish/sailfish.sqfs straight away. Android's own
     start-up steps are skipped for it.
   - Chat: the chatbot, full screen (TinyTalk 2, or Tiny 2.1 without its
     file).
-  The iOS app no longer lists Linux: each OS has its own tile. Linux is
-  only the engine underneath (as on every Android phone); its home screen,
-  games, paint and music are gone from this linux.bin. The first tiles
-  kit's Linux tile is taken away.
-  Back to the iPod from any of them: hold Home for 2 seconds.
+  - Linux: a Linux shell on the screen with an on-screen keyboard
+    (busybox: ls, top, free, vi, dmesg...); the iPod's files are in
+    /mnt/ipod, read-only; llm starts Chat from there. The red back key or
+    Home leaves.
+  The iOS app no longer lists Linux: each OS has its own tile. Back to the
+  iPod from any of them: hold Home for 2 seconds.
 
   What to start reaches Linux in memory. Nothing is written to the iPod's
   disk when you tap a tile (the first tiles kit wrote iOS/.boot-once just
   before handing over, which never reached the disk, so Android opened the
   Linux home; this kit takes that file away).
 
-  USB log (for finding out why something does not start): put an empty file
-  named usblog in the iPod's iOS folder (touch /Volumes/IPOD/iOS/usblog),
-  then the kernel's and Android's log goes to the Mac over the dock cable
-  at every start. To save it on the Mac, before tapping the tile, with the
-  iPod on the dock cable:
-    sh ~/nano7-tests/os-tiles-9/mac/nano-usb-log.sh
-  (it waits for the port; the log goes to ~/nano7-tests/usb-logs/; Ctrl-C
-  stops). Take the usblog file away again afterwards.
+  USB log and screenshots, over the dock cable: put an empty file named
+  usblog in the iPod's iOS folder (touch /Volumes/IPOD/iOS/usblog). Start a
+  tile, then plug the cable in (a plugged-in iPod shows "Connected" and
+  starts no tile). On the Mac:
+    sh ~/nano7-tests/os-tiles-11/mac/nano-usb-log.sh
+  saves the kernel's and Android's log in ~/nano7-tests/usb-logs/ (Ctrl-C
+  stops), and
+    sh ~/nano7-tests/os-tiles-11/mac/nano-shot.sh
+  saves what is on the iPod's screen as a PNG in ~/nano7-tests/shots/
+  (add --sideways for Chat and Linux, which are drawn sideways). One at a
+  time on the cable: stop the log first. Take the usblog file away again
+  afterwards.
 
   linux.bin also has the start diagnostics: status lines at the bottom of
   the screen while Android or Sailfish starts (time, CPU clock, free
@@ -279,23 +317,16 @@ Install (personal Mac, iPod in Disk Mode)
   source ~/nano7/env.sh
   cd ~/nano7/nano7kit-nabase
   ./start nabase backup                        (must end with NABASE_BACKUP_OK)
-  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh --check
-  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh  (last line OSTILES9_COPY_OK)
+  sh ~/nano7-tests/os-tiles-11/copy-os-tiles.sh --check
+  sh ~/nano7-tests/os-tiles-11/copy-os-tiles.sh  (last line OSTILES11_COPY_OK)
   diskutil eject /Volumes/IPOD
 
 Take it off again
-  sh ~/nano7-tests/os-tiles-9/copy-os-tiles.sh --undo   (OSTILES9_UNDO_OK)
+  sh ~/nano7-tests/os-tiles-11/copy-os-tiles.sh --undo   (OSTILES11_UNDO_OK)
   puts back exactly the files that were there before (saved in
-  ~/nano7-tests/ipod-originals/os-tiles-9/).
+  ~/nano7-tests/ipod-originals/os-tiles-11/).
 
-What to check on the iPod
-  1. Chat: type screen test, enter. One photo of the whole screen, then
-     any button. Type kernel, enter: a photo of the lines.
-  2. Android tile with an empty file Android/console: Android 2.3. The
-     text keeps going on the screen; photos of it every 30 s for 3 minutes,
-     and of the very last lines when it stops changing.
-  3. Sailfish (after sfos-real-extra-5): Settings shows names, no "!!".
-  4. If the screen freezes: wait 30 s. If yellow and white lines appear at
-     the bottom ("STOPPED: ..."), photograph them before the iPod restarts
-     by itself (10 s). If nothing appears and Home does nothing: hold
-     Sleep/Wake and Home until the screen goes off (about 8 s), and say so.
+If the screen freezes: wait 30 s. If yellow and white lines appear at the
+bottom ("STOPPED: ..."), photograph them before the iPod restarts by itself
+(10 s). If nothing appears and Home does nothing: hold Sleep/Wake and Home
+until the screen goes off (about 8 s), and say so.

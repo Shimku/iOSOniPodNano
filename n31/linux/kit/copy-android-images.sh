@@ -1,12 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# android-images-4's one copy step: puts the Android images made on this Mac
+# android-images-5's one copy step: puts the Android images made on this Mac
 # (mac/make-android-images.sh) in the iPod's Android folder, where the OS
-# tiles kit's Android tile lists them. Plain file copies, nothing else; the
-# iPod's iOS/linux.bin is not touched (the first Android kit's copy step
-# replaced it; this one does not).
+# tiles kit's Android tile lists them, and the app it downloaded (Frozen
+# Bubble) in Android/apps, the folder for your own apps (other files there
+# are left alone). Plain file copies, nothing else; the iPod's
+# iOS/linux.bin is not touched (the first Android kit's copy step replaced
+# it; this one does not).
 #
-#   sh copy-android-images.sh           copy images/iPod/Android/android-*.sqfs
+#   sh copy-android-images.sh           copy images/iPod/Android/android-*.sqfs and apps/*.apk
 #   sh copy-android-images.sh --check   only look
 #   sh copy-android-images.sh --undo    put back the images that were there before
 #
@@ -19,7 +21,7 @@
 # named in tiles-NAME.txt (its check number in tiles-SHA256SUMS.txt):
 # the images work with it, the old Linux home just shows them differently.
 # Each image it replaces is first copied to
-# ~/nano7-tests/ipod-originals/android-images-4/<time>/ and checked; each new
+# ~/nano7-tests/ipod-originals/android-images-5/<time>/ and checked; each new
 # one is copied under a temporary name, read back, checked, then renamed.
 #
 # Settings for tests only: IPOD_VOLUME, IPOD_ORIGINALS, NABASE_BACKUPS,
@@ -30,7 +32,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ISUMS="$KIT/images/BUILT-SHA256SUMS.txt"
 TSUMS="$KIT/tiles-SHA256SUMS.txt"
 ORIG=${IPOD_ORIGINALS:-$HOME/nano7-tests/ipod-originals}
-SAVE_TOP=$ORIG/android-images-4
+SAVE_TOP=$ORIG/android-images-5
 TNAME=$(cat "$KIT/tiles-NAME.txt" 2>/dev/null); TNAME=${TNAME:-the OS tiles kit}
 RECORD="$SAVE_TOP/last-copy.txt"
 MAX_AGE_MIN=120
@@ -61,7 +63,7 @@ case "${1:-}" in
 "") ;;
 --check) MODE=check ;;
 --undo) MODE=undo ;;
-*) sed -n '9,11p' "$0"; exit 2 ;;
+*) sed -n '10,12p' "$0"; exit 2 ;;
 esac
 
 # ---- the backup gate (same as the other kits) ------------------------------
@@ -89,7 +91,8 @@ echo "iPod:    $VOL"
 [ -n "$LAST" ] && echo "Backup:  $(dirname "$LAST")"
 
 LIST=
-[ -f "$ISUMS" ] && LIST=$(sed -n 's/^\([0-9a-f]\{64\}\)  iPod\/\(Android\/android-[0-9.]*\.sqfs\)$/\1 \2/p' "$ISUMS")
+[ -f "$ISUMS" ] && LIST=$(sed -n -e 's/^\([0-9a-f]\{64\}\)  iPod\/\(Android\/android-[0-9.]*\.sqfs\)$/\1 \2/p' \
+	-e 's/^\([0-9a-f]\{64\}\)  iPod\/\(Android\/apps\/[A-Za-z0-9._-]*\.apk\)$/\1 \2/p' "$ISUMS")
 TLINUX=
 [ -f "$TSUMS" ] && TLINUX=$(sed -n 's/^\([0-9a-f]\{64\}\)  iPod\/iOS\/linux.bin$/\1/p' "$TSUMS")
 cur_linux=missing; [ -f "$VOL/iOS/linux.bin" ] && cur_linux=$(sha "$VOL/iOS/linux.bin")
@@ -113,6 +116,12 @@ if [ "$MODE" = check ]; then
 		[ -f "$f" ] || continue
 		p=Android/$(basename "$f")
 		echo "$LIST" | grep -q " $p\$" || printf '  %-26s %s\n' "$p" "on the iPod, not built here (left alone)"
+	done
+	for f in "$VOL"/Android/apps/*; do
+		[ -f "$f" ] || continue
+		p=Android/apps/$(basename "$f")
+		case "$p" in Android/apps/._*) continue ;; esac
+		echo "$LIST" | grep -q " $p\$" || printf '  %-26s %s\n' "$p" "yours (left alone)"
 	done
 	[ -f "$RECORD" ] && echo "Last copy: $(sed -n 's/^made //p' "$RECORD") (sh copy-android-images.sh --undo puts back what was there)"
 	echo "ANDROID_IMAGES_CHECK_DONE (nothing was changed)"
@@ -170,7 +179,7 @@ echo "$LIST" | while read -r h p; do
 		c=$(sha "$VOL/$p")
 		# already the same file: nothing to copy, and --undo leaves it
 		if [ "$c" = "$h" ]; then echo "same     $p"; echo "same $h $p" >> "$RECORD"; continue; fi
-		cp $CPX "$VOL/$p" "$SAVE/$p.part" && mv -f "$SAVE/$p.part" "$SAVE/$p" && [ "$(sha "$SAVE/$p")" = "$c" ] ||
+		mkdir -p "$(dirname "$SAVE/$p")" && cp $CPX "$VOL/$p" "$SAVE/$p.part" && mv -f "$SAVE/$p.part" "$SAVE/$p" && [ "$(sha "$SAVE/$p")" = "$c" ] ||
 			{ echo "  saving the iPod's $p failed"; exit 1; }
 		echo "kept     $p (the iPod's copy, in $SAVE)"
 	fi

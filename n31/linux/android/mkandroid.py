@@ -65,23 +65,33 @@ KEEP_APPS = {"Launcher", "Launcher2", "Launcher3", "SystemUI", "SettingsProvider
              # at every start here, as /data is in RAM (and once more later: the
              # stage-1 init's setup-again.sh).
              "SdkSetup"}
-# More of the SDK image's own apps per release (4 Dec: "more apps, like iOS has").
-# They are only started when opened; each one costs start-up time (every
-# app's code is compiled at each start: /data is in RAM). The keyboard
-# (LatinIME, with the contacts and user dictionary providers 2.2's needs) goes
-# back into 2.2, whose lean image had none: no typing in the Browser.
+# More of the SDK image's own apps per release. Since kit-11 only what is
+# needed to type: the keyboard (LatinIME, with the contacts and user
+# dictionary providers 2.2's needs) goes back into 2.2, whose lean image had
+# none. Music, Spare Parts, Dev Tools and Gestures Builder (kit-10) are out
+# again: every app here costs start-up time on every start (its code is
+# compiled at each start: /data is in RAM; 4.0 reached home in 125 s with
+# the kit-10 extras, 51-54 s without, NanoEmu 4 Dec), Music has nothing to
+# play without an SD card, and the other three are developer tools. --keep
+# NAME puts one back. Apps of your own go in the iPod's Android/apps folder
+# instead (android/rootfs/init).
+# 4.0 has its keyboard again since kit-11: it had been left out of 4.x when
+# 4.0 ran out of memory with it (home 106-122 s, keys missed; NanoEmu 4 Dec,
+# before the low memory killer). With the killer, at the iPod's speed
+# (NanoEmu icount, 5 Dec): home 64 s with it, 72 s without; the Browser's
+# keyboard up 5 s after a tap; every key check passed; one background app
+# (Clock) closed for memory. 4.2 stays without: with it, Home from the app
+# list took over 30 s instead of 2, swap 1.5 of 56 MB free at home.
 KEEP_MORE = {
-    "1.6": {"Music", "SpareParts", "Development", "GestureBuilder"},
-    "2.2": {"LatinIME", "ContactsProvider", "UserDictionaryProvider", "Music", "SpareParts", "Development"},
-    "2.3": {"Music", "SpareParts", "Development"},
-    # 4.x: no keyboard after all: with SystemUI (needed for the wallpaper)
-    # 4.0's swap was nearly full at home, and with the keyboard too it took
-    # 106-122 s to get there and missed keys (NanoEmu, 4 Dec)
-    "4.0": {"Music", "Development"},
-    "4.2": {"Music", "Development"},
+    "2.2": {"LatinIME", "ContactsProvider", "UserDictionaryProvider"},
+    "4.0": {"LatinIME", "UserDictionaryProvider"},
 }
-# Open-source apps from F-Droid's archive (builds that run on these releases),
-# put in as system apps: name: (URL, SHA-256 from F-Droid's index, first release)
+# Open-source apps from F-Droid's archive (builds that run on these
+# releases): name: (URL, SHA-256 from F-Droid's index, first release).
+# Not in the images since kit-11: --get-apps downloads them for the iPod's
+# Android/apps folder, where a person adds and deletes apps in Finder.
+# DEFAULT_APPS go there with the images; the rest wait in the kit's
+# more-apps folder.
 EXTRA_APKS = {
     "Solitaire": ("https://f-droid.org/archive/com.kmagic.solitaire_450.apk",
                   "62d3800098cffb9f7137b41a609ea5617cb2caad5e6413af3d4b699a98ae1276", "1.5"),        # Apache-2.0
@@ -98,6 +108,7 @@ EXTRA_APKS = {
     "Blockinger": ("https://f-droid.org/archive/org.blockinger.game_14.apk",
                    "0c51e2255401eeb16ada6ea4eaa8aec1c2b715a789b12a004355a3812fe1c111", "2.2"),       # GPL-3.0+
 }
+DEFAULT_APPS = {"FrozenBubble"}
 
 
 def fetch256(url, sha256, dl):
@@ -125,6 +136,14 @@ PROPS = {
     "keyguard.no_require_sim": "true",
     "ro.kernel.android.checkjni": "0",
     "persist.sys.language": "en",
+    # Google's SDK images are "eng" builds, where StrictMode flashes a red
+    # border round the screen whenever an app's main thread reads or writes
+    # storage, and writes a report of each case to DropBox (4.0 on the iPod,
+    # 4 Dec: red borders all the time). On eng builds only this property
+    # turns that off (StrictMode.conditionallyEnableDebugLogging, 4.0.4 and
+    # 4.2.2); "persist.sys.strictmode.visual" alone does not. 2.3's StrictMode
+    # has no flash and no such switch.
+    "persist.sys.strictmode.disable": "true",
 }
 
 
@@ -432,12 +451,32 @@ def set_props(path, notes, rel=""):
     notes.append("%s: set %s" % (os.path.basename(path), ", ".join("%s=%s" % kv for kv in props.items())))
 
 
+def get_apps(default_dir, more_dir, dl):
+    """mkandroid.py --get-apps DEFAULT_DIR MORE_DIR [--dl DIR]: every app in
+    EXTRA_APKS from F-Droid (checked by SHA-256), DEFAULT_APPS into
+    DEFAULT_DIR (for the iPod's Android/apps), the others into MORE_DIR,
+    each as NAME.apk; a line per app with its first Android release"""
+    for d in (default_dir, more_dir):
+        os.makedirs(d, exist_ok=True)
+    for name, (url, sha256, first) in sorted(EXTRA_APKS.items()):
+        apk = fetch256(url, sha256, os.path.join(dl, "f-droid"))
+        dest = default_dir if name in DEFAULT_APPS else more_dir
+        for d in (default_dir, more_dir):
+            if d != dest and os.path.exists(os.path.join(d, name + ".apk")):
+                os.unlink(os.path.join(d, name + ".apk"))
+        shutil.copyfile(apk, os.path.join(dest, name + ".apk"))
+        print("  %-14s Android %s and up  %s" % (name, first, "Android/apps (on the iPod)" if dest == default_dir else os.path.basename(more_dir)))
+
+
 def main():
+    if sys.argv[1] == "--get-apps":
+        dl = sys.argv[sys.argv.index("--dl") + 1] if "--dl" in sys.argv else "dl"
+        return get_apps(os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), dl)
     rel, out = sys.argv[1], os.path.abspath(sys.argv[2])
     dl = sys.argv[sys.argv.index("--dl") + 1] if "--dl" in sys.argv else os.path.join(out, "dl")
     keep_apps = "--keep-apps" in sys.argv
     keep_names = {sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--keep" and i + 1 < len(sys.argv)}
-    keep_names |= KEEP_MORE.get(sys.argv[1], set()) if "--no-more-apps" not in sys.argv else set()
+    keep_names |= KEEP_MORE.get(sys.argv[1], set())
     # research (7.0): SELinux labels from the image's file_contexts as
     # squashfs xattrs; the images for the tile are made without
     labels_on = "--selinux-labels" in sys.argv
@@ -607,16 +646,6 @@ def main():
                     kept.append(sub + "/" + base)
         notes.append("apps left out: " + " ".join(gone))
         notes.append("apps kept: " + " ".join(kept))
-    if "--no-more-apps" not in sys.argv:
-        added = []
-        for name, (url, sha256, first) in sorted(EXTRA_APKS.items()):
-            if rel < first:
-                continue
-            apk = fetch256(url, sha256, os.path.join(dl, "f-droid"))
-            shutil.copyfile(apk, os.path.join(sysdir, "app", name + ".apk"))
-            added.append(name)
-        if added:
-            notes.append("apps added from F-Droid: " + " ".join(added))
     for d in ("data", "cache", "mnt", "sdcard", "acct", "config"):
         if not os.path.lexists(os.path.join(root, d)):
             os.makedirs(os.path.join(root, d))

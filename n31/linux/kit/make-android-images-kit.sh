@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Put the android-images-4 kit together: the Mac-side tools that make the
+# Put the android-images-5 kit together: the Mac-side tools that make the
 # Android images for the OS tiles kit's Android tile from Google's SDK
 # system images, and the copy step for the images only (iOS/linux.bin
 # stays the OS tiles kit's). No Google file and nothing made from one goes in it.
@@ -10,7 +10,7 @@
 # SHA-256 go in as the tested build, for the Mac build to compare with);
 # IMAGES_DIR_2: the same images made with the kit's --build-tools
 # (mksquashfs 4.6.1 packs the same files differently), also tested;
-# OS_TILES_KIT_DIR: os-tiles-5 (its SHA256SUMS.txt: the linux.bin to expect;
+# OS_TILES_KIT_DIR: os-tiles-11 (its SHA256SUMS.txt: the linux.bin to expect;
 # its folder name goes in tiles-NAME.txt for the copy step's messages).
 set -eu
 [ $# = 3 ] || [ $# = 4 ] || { sed -n '3,15p' "$0"; exit 2; }
@@ -32,6 +32,13 @@ for d in "$IMGS" ${IMGS2:+"$IMGS2"}; do
 		echo "$(sha256 "android-$r.sqfs" | cut -d' ' -f1)  iPod/Android/android-$r.sqfs"
 	done ) || exit 1
 done > "$OUT/mac/IMAGES-SHA256SUMS.txt"
+# the app(s) the copy step puts in Android/apps (mkandroid.py DEFAULT_APPS):
+# F-Droid's own SHA-256, which the download is checked against
+python3 -c '
+import sys
+ns = {}; exec(open(sys.argv[1]).read().split("def fetch256")[0], ns)
+for n in sorted(ns["DEFAULT_APPS"]):
+    print("%s  iPod/Android/apps/%s.apk" % (ns["EXTRA_APKS"][n][1], n))' "$A/mkandroid.py" >> "$OUT/mac/IMAGES-SHA256SUMS.txt"
 cp "$TILES/SHA256SUMS.txt" "$OUT/tiles-SHA256SUMS.txt"
 basename "$TILES" > "$OUT/tiles-NAME.txt"
 cp "$HERE/android-images-README.txt" "$OUT/README.txt"

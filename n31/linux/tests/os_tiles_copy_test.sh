@@ -1,7 +1,8 @@
 #!/bin/sh
 # Host test of kit/copy-os-tiles.sh on a fake iPod folder (no iPod):
 # copy, second copy refused, --check, --undo back to the exact files that
-# were there (including the first tiles kit's iOS/.boot-once), the backup
+# were there (including the first tiles kit's iOS/.boot-once and its Linux
+# tile, which this kit's Linux tile replaces), the backup
 # gate, a damaged kit file, too little room. Runs the script with each
 # shell it finds: sh, dash, bash --posix.
 #
@@ -24,7 +25,7 @@ make_kit() { # DIR
 	mkdir -p "$k/iPod/Apps/Data/TinyTalk"
 	printf 'TTK2 model\n' > "$k/iPod/Apps/Data/TinyTalk/TINYTALK2.BIN"
 	printf 'credit\n' > "$k/iPod/Apps/Data/TinyTalk/README.txt"
-	for a in iOS Android Sailfish Chat; do
+	for a in iOS Android Sailfish Chat Linux; do
 		mkdir -p "$k/iPod/Apps/$a.nanoapp"
 		for f in manifest.napp app.hbapp icon.bin; do printf 'new %s %s\n' "$a" "$f" > "$k/iPod/Apps/$a.nanoapp/$f"; done
 	done
@@ -60,37 +61,37 @@ run_with() { # SHELL...
 	K="$W/kit/copy-os-tiles.sh"
 
 	out=$($sh_name "$K" --check 2>&1); r=$?
-	echo "$out" | grep -q OSTILES10_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
+	echo "$out" | grep -q OSTILES11_CHECK_DONE; ok $(( r + $? )) "$sh_name: --check runs and changes nothing"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: --check left the iPod as it was"
 
 	out=$($sh_name "$K" 2>&1); r=$?
-	echo "$out" | grep -q OSTILES10_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES10_COPY_OK"
+	echo "$out" | grep -q OSTILES11_COPY_OK; ok $(( r + $? )) "$sh_name: copy ends with OSTILES11_COPY_OK"
 	good=0
 	( cd "$W/kit" && sed 's/^\([0-9a-f]*\)  iPod\//\1  /' SHA256SUMS.txt ) > "$W/want.txt"
 	while read -r h p; do [ "$(sha "$W/ipod/$p")" = "$h" ] || good=1; done < "$W/want.txt"
 	ok $good "$sh_name: every kit file on the iPod, read back right"
 	[ ! -e "$W/ipod/iOS/.boot-once" ]; ok $? "$sh_name: the first kit's iOS/.boot-once taken away"
-	[ ! -e "$W/ipod/Apps/Linux.nanoapp" ]; ok $? "$sh_name: the first kit's Linux tile taken away"
+	[ "$(cat "$W/ipod/Apps/Linux.nanoapp/app.hbapp")" = "new Linux app.hbapp" ]; ok $? "$sh_name: the first kit's Linux tile replaced by this kit's (the Linux shell)"
 	[ -f "$W/ipod/Apps/keep-me.txt" ] && [ -f "$W/ipod/Android/android-2.3.sqfs" ]; ok $? "$sh_name: other files untouched"
 
 	out=$($sh_name "$K" 2>&1); r=$?
 	[ $r != 0 ] && echo "$out" | grep -q 'already copied'; ok $? "$sh_name: second copy refused"
 
 	out=$($sh_name "$K" --undo 2>&1); r=$?
-	echo "$out" | grep -q OSTILES10_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES10_UNDO_OK"
+	echo "$out" | grep -q OSTILES11_UNDO_OK; ok $(( r + $? )) "$sh_name: undo ends with OSTILES11_UNDO_OK"
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $? "$sh_name: undo put back exactly what was there"
 	[ ! -d "$W/ipod/Apps/Chat.nanoapp" ] && [ ! -d "$W/ipod/Apps/Sailfish.nanoapp" ]; ok $? "$sh_name: undo took away the new app folders"
 	[ ! -d "$W/ipod/Apps/Data" ]; ok $? "$sh_name: undo took away the new model folder"
 	[ -f "$W/ipod/Apps/Linux.nanoapp/app.hbapp" ]; ok $? "$sh_name: undo brought back the old Linux tile"
 
-	# an earlier os-tiles-9 copy (its own record) does not block this kit
-	mkdir -p "$W/orig/os-tiles-9"
-	printf 'made 20261201-1300\n' > "$W/orig/os-tiles-9/last-copy.txt"
+	# an earlier os-tiles-10 copy (its own record) does not block this kit
+	mkdir -p "$W/orig/os-tiles-10"
+	printf 'made 20261201-1300\n' > "$W/orig/os-tiles-10/last-copy.txt"
 	out=$($sh_name "$K" 2>&1); r=$?
-	echo "$out" | grep -q OSTILES10_COPY_OK; ok $(( r + $? )) "$sh_name: copies over an earlier os-tiles-9"
+	echo "$out" | grep -q OSTILES11_COPY_OK; ok $(( r + $? )) "$sh_name: copies over an earlier os-tiles-10"
 	out=$($sh_name "$K" --undo 2>&1); r=$?
 	[ "$(snapshot "$W/ipod")" = "$before" ]; ok $(( r + $? )) "$sh_name: and undo puts back what was there"
-	[ -f "$W/orig/os-tiles-9/last-copy.txt" ]; ok $? "$sh_name: the os-tiles-9 record left alone"
+	[ -f "$W/orig/os-tiles-10/last-copy.txt" ]; ok $? "$sh_name: the os-tiles-10 record left alone"
 
 	# backup older than 2 hours: refused, nothing changed
 	touch -t 202001010000 "$W/backups/20261201-1200/backup.json"
