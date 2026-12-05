@@ -29,6 +29,7 @@ file /bin/music @MUSIC@ 755 0 0
 file /bin/settings @SETTINGS@ 755 0 0
 file /bin/usbserial @USBSERIAL@ 755 0 0
 file /bin/usbconsole @USBCONSOLE@ 755 0 0
+file /bin/nano-shot @NANOSHOT@ 755 0 0
 dir /usr/share 755 0 0
 dir /usr/lib 755 0 0
 dir /usr/lib/packed 755 0 0

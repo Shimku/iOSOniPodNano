@@ -9,9 +9,11 @@
 #   android Android/android-1.6.sqfs   that image, no Linux home
 #   android                            Android/.autostart, or the only image
 #   sailfish                           Sailfish/sailfish.sqfs, no Linux home
-#   chat                               the Chat program full screen (term llm),
-#                                      started again if it closes
-#   linux, or nothing                  the Linux home, as before
+#   chat                               the Chat program full screen (term llm)
+#   linux                              the OS tiles' linux.bin (it has
+#                                      /etc/nano-shrc): a shell on the screen
+#                                      (term sh); other bundles: the Linux home
+#   nothing                            the Linux home, as before
 # Nothing is written to the iPod and nothing is left behind for the next
 # start. If the chosen image is missing, the Linux home comes up and says so
 # in the status lines.
@@ -121,6 +123,27 @@ case "$what" in
         echo "nano7-boot: chat ended, restarting the iPod" > /dev/hvc0
         sync
         reboot -f
+        ;;
+    linux)
+        # The Linux tile (kit-11): busybox's shell on the iPod's screen with
+        # term's keyboard, after a hello (/etc/nano-shrc: the kernel, the CPU,
+        # memory, where the iPod's files are). Only in the OS tiles'
+        # linux.bin, which has no Linux home; other bundles go on to theirs.
+        # The iPod's disk is mounted read-only, as for Chat. Leaving (the red
+        # back key, a short Home press, or exit) restarts the iPod.
+        if [ -f /etc/nano-shrc ]; then
+            mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
+            hostname ipod-nano
+            [ -b /dev/nanda ] && mount -t vfat -o ro,iocharset=utf8 /dev/nanda /mnt/ipod 2>/dev/null
+            echo "nano7-boot: linux: a shell on the screen, no Linux home" > /dev/hvc0
+            trap 'reboot -f' TERM
+            trap 'poweroff -f' USR2
+            cd /root
+            HOME=/root ENV=/etc/nano-shrc TERM_HOME_EXITS=1 term sh -i </dev/null >/dev/hvc0 2>&1
+            echo "nano7-boot: the Linux shell ended, restarting the iPod" > /dev/hvc0
+            sync
+            reboot -f
+        fi
         ;;
 esac
 

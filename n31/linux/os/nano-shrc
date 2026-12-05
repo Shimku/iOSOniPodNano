@@ -1,0 +1,12 @@
+# The Linux tile's shell (android/tile/init, target "linux"): busybox's ash
+# reads this first (ENV). A hello, then the prompt. The screen is 54
+# characters wide (term: 432 pixels, 8 x 8 font), so lines stay short.
+PS1='ipod-nano:$PWD# '
+mhz=$(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq 2>/dev/null || echo 0) / 1000 ))
+mem() { awk -v k="$1" '$1 == k":" { print int($2 / 1024) }' /proc/meminfo; }
+echo "Linux $(uname -r) on the iPod nano 7G"
+echo "ARM Cortex-A5 at $mhz MHz, $(mem MemTotal) MB RAM, $(mem MemAvailable) MB free"
+echo "$(busybox | head -n 1 | cut -d' ' -f1-2): ls, top, free, vi, dmesg..."
+echo "The iPod's files (read-only): /mnt/ipod"
+echo "Chat: llm. Leave: the red back key, or Home."
+unset mhz; unset -f mem

@@ -3,9 +3,10 @@
 # (nano7.config + android.config, as android-tile and sailfish-tile) with a
 # small initramfs (os/files.list): busybox, PID 1 (android/tile/init),
 # Android's stage 1 (android/rootfs/init as /bin/android-boot), the sound
-# bridge, Chat (term, llm and its two models) and the USB serial log. No
-# launcher, games, paint or music: /init.linux (os/no-home) only says that
-# nothing could start and waits for Home.
+# bridge, Chat (term, llm and its two models), the Linux tile's shell (term
+# sh with os/nano-shrc) and the USB serial log. No launcher, games, paint or
+# music: /init.linux (os/no-home) only says that nothing could start and
+# waits for Home.
 #   make os-tiles   -> $(OSOUT)/linux-os.bin     (= the kit's iOS/linux.bin, 62 MB level)
 #                      $(OSOUT)/linux-os-bt.bin  (58 MB: the Bluetooth-on level, tests only)
 OSOUT   := $(OUT)/os
@@ -16,7 +17,7 @@ OSKMAKE := $(MAKE) -C $(AKSRC) O=$(OSKOUT) ARCH=arm CROSS_COMPILE=$(CROSS) -j$(J
 
 OS_FILES := $(BBSRC)/busybox $(OUT)/term $(OUT)/llm $(TLLM_DIR)/model-260K.bin $(OUT)/TINY.BIN \
             $(TOUT)/eacpipe android/tile/init android/rootfs/init os/no-home \
-            android/files/iPod_nano_buttons.kl initramfs/usbserial initramfs/usbconsole
+            android/files/iPod_nano_buttons.kl initramfs/usbserial initramfs/usbconsole initramfs/nano-shot os/nano-shrc
 
 $(OSOUT)/initramfs.list: os/files.list $(OS_FILES)
 	mkdir -p $(OSOUT)
@@ -25,7 +26,7 @@ $(OSOUT)/initramfs.list: os/files.list $(OS_FILES)
 	    -e "s#@EACPIPE@#$(TOUT)/eacpipe#; s#@KEYLAYOUT@#$(CURDIR)/android/files/iPod_nano_buttons.kl#" \
 	    -e "s#@TERM@#$(OUT)/term#; s#@LLM@#$(OUT)/llm#; s#@MODEL@#$(TLLM_DIR)/model-260K.bin#" \
 	    -e "s#@TINY21@#$(OUT)/TINY.BIN#; s#@USBSERIAL@#$(CURDIR)/initramfs/usbserial#" \
-	    -e "s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#" os/files.list > $@.tmp
+	    -e "s#@USBCONSOLE@#$(CURDIR)/initramfs/usbconsole#; s#@NANOSHRC@#$(CURDIR)/os/nano-shrc#; s#@NANOSHOT@#$(CURDIR)/initramfs/nano-shot#" os/files.list > $@.tmp
 	! grep -n '@[A-Z0-9]*@' $@.tmp
 	mv $@.tmp $@
 

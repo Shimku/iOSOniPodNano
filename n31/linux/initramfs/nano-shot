@@ -1,0 +1,24 @@
+#!/bin/sh
+# nano-shot [DEV SYS]: what is on the iPod's screen, as text, for the USB
+# serial port: one line "NANO7SHOT BEGIN width height bits-per-pixel
+# bytes-per-line", the framebuffer's visible lines in base64, then
+# "NANO7SHOT END". kit/mac/nano-shot.sh (tools/nano-shot.sh) asks for it
+# with the word "shot" and makes a PNG on the Mac. 16 bits: RGB565
+# (Android's framebuffer here); 32 bits: a8r8g8b8 (the panel's own, as
+# Sailfish, Chat and the Linux tile draw it). Only reads.
+# DEV and SYS: where /dev and /sys are (Android's stage 1 runs this from
+# /ram after switch_root, with its own mounts there); B: busybox to use for
+# the programs (there, the busybox copy in /ram: the old root is gone).
+D=${1:-/dev}; S=${2:-/sys}/class/graphics/fb0; B=${B:-}
+read -r bpp < $S/bits_per_pixel || exit 1
+read -r stride < $S/stride || exit 1
+read -r vs < $S/virtual_size || exit 1
+pan=0,0; [ -r $S/pan ] && read -r pan < $S/pan
+# the visible size from the first mode ("U:240x432p-0"), else the whole buffer
+m=; [ -r $S/modes ] && read -r m < $S/modes
+m=${m#*:}; m=${m%%p*}; w=${m%x*}; h=${m#*x}
+case "$w$h" in *[!0-9]*|"") w=${vs%,*}; h=${vs#*,} ;; esac
+y=${pan#*,}
+echo "NANO7SHOT BEGIN $w $h $bpp $stride"
+$B dd if=$D/fb0 bs=$stride skip=$y count=$h 2>/dev/null | $B base64
+echo "NANO7SHOT END"

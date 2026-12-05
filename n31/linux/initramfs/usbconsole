@@ -6,6 +6,8 @@
 #          reading on the computer is lost; nano-usb-log.sh sends this
 #          when it starts)
 #   shell  a shell on the port; "exit" in it goes back to the log
+#   shot   what is on the screen (nano-shot; kit/mac/nano-shot.sh makes a
+#          PNG of it), then the log again from the start
 # Everything else is ignored, such as lines a computer echoes back (a
 # plain cat with echo left on). Echoed text can leave half a line here, so
 # a Return first makes sure the word is read on a line of its own.
@@ -25,9 +27,10 @@ while true; do
     while read -r line; do
         case "$(echo "$line" | tr -d '\r')" in
         shell) break ;;
-        log)
+        log|shot)
             kill $lp 2>/dev/null
             wait $lp 2>/dev/null
+            [ "$(echo "$line" | tr -d '\r')" = shot ] && nano-shot >$P 2>/dev/null
             log >$P 2>&1 &
             lp=$! ;;
         esac
